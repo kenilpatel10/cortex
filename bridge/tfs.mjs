@@ -64,11 +64,11 @@ async function tfsMake(f, check) {
 }
 /** Every /api/tfs/... request. All of them only read. */
 export async function tfsRoute(req, res, pth, send) {
-  if (req.method === 'GET' && (pth === '/api/tfs/mine' || pth === '/api/tfs/similar' || pth === '/api/tfs/version' || pth === '/api/tfs/item')) {
+  if (req.method === 'GET' && (pth === '/api/tfs/mine' || pth === '/api/tfs/of' || pth === '/api/tfs/similar' || pth === '/api/tfs/version' || pth === '/api/tfs/item')) {
     // Read-only TFS queries (WIQL): the work items assigned to you, and older tickets that look like one (who handled them). Nothing is written.
     const api = await tfsApi(); if (api.error) return send(res, 200, { ok: false, configured: api.configured, items: [], error: api.error })
     const { call } = api
-    const q = new URL(req.url, 'http://x').searchParams, key = pth + '|' + (pth === '/api/tfs/version' ? q.get('v') : pth === '/api/tfs/similar' ? q.get('kw') + '|' + q.get('x') : '')
+    const q = new URL(req.url, 'http://x').searchParams, key = pth + '|' + (pth === '/api/tfs/of' ? q.get('who') : pth === '/api/tfs/version' ? q.get('v') : pth === '/api/tfs/similar' ? q.get('kw') + '|' + q.get('x') : '')
     const hit = TFSQ.get(key); if (hit && Date.now() - hit.at < 120000) return send(res, 200, hit.v)
     const F = 'System.Title,System.WorkItemType,System.State,System.AssignedTo,Microsoft.VSTS.Common.Priority,System.AreaPath,System.IterationPath,System.ChangedDate,System.CreatedDate,System.Tags,Custom.FixVersion'
     const nm = (v) => (v && typeof v === 'object' ? v.displayName : v) || ''
@@ -85,6 +85,9 @@ export async function tfsRoute(req, res, pth, send) {
       }
       let wiql; const ver = pth === '/api/tfs/version' ? String(q.get('v') || '') : ''; if (pth === '/api/tfs/version' && !/^\d{1,2}(\.\d{1,3}){1,3}$/.test(ver)) return send(res, 400, { error: 'bad version' })
       if (ver) wiql = `SELECT [System.Id] FROM WorkItems WHERE [Custom.FixVersion] = '${ver}' AND [System.State] <> 'Removed' ORDER BY [System.ChangedDate] DESC`
+      // the open tickets of one person, by the name TFS shows for them. Letters, spaces, dots and hyphens only, so nothing else can get into the query
+      else if (pth === '/api/tfs/of') { const who = String(q.get('who') || '').trim(); if (!/^[\p{L}][\p{L} .-]{1,60}$/u.test(who)) return send(res, 400, { error: 'bad name' })
+        wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = '${who}' AND [System.State] NOT IN ('Closed','Done','Removed','Resolved','Completed','Verified','Wont Fix','Rejected','Cancelled','Cancel') ORDER BY [Microsoft.VSTS.Common.Priority] ASC, [System.ChangedDate] DESC` }
       else if (pth === '/api/tfs/mine') wiql = "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed','Done','Removed','Resolved','Completed','Verified','Wont Fix','Rejected','Cancelled','Cancel') ORDER BY [Microsoft.VSTS.Common.Priority] ASC, [System.ChangedDate] DESC"
       else {
         const kws = String(q.get('kw') || '').split(',').map((k) => k.trim()).filter((k) => /^[A-Za-z0-9][A-Za-z0-9 ]{2,24}$/.test(k)).slice(0, 4); if (!kws.length) return send(res, 200, { ok: true, configured: true, items: [] })
@@ -92,7 +95,7 @@ export async function tfsRoute(req, res, pth, send) {
       }
       let r = await call('POST', '/_apis/wit/wiql?api-version=5.0', { query: wiql }); if (r.status === 400 || r.status === 404) r = await call('POST', '/_apis/wit/wiql', { query: wiql })
       if (r.status !== 200) { const out = { ok: false, configured: true, items: [], error: [401, 203, 302].includes(r.status) ? 'TFS rejected the token' : 'TFS answered ' + r.status }; return send(res, 200, out) }
-      const ex = String(q.get('x') || ''), found = (JSON.parse(r.body).workItems || []).map((w) => String(w.id)).filter((i) => i !== ex), ids = found.slice(0, ver ? 600 : pth === '/api/tfs/mine' ? 60 : 25)
+      const ex = String(q.get('x') || ''), found = (JSON.parse(r.body).workItems || []).map((w) => String(w.id)).filter((i) => i !== ex), ids = found.slice(0, ver ? 600 : pth === '/api/tfs/mine' || pth === '/api/tfs/of' ? 60 : 25)
       let items = []
       for (let at = 0; at < ids.length; at += 150) { const part = ids.slice(at, at + 150) // TFS gives at most 200 at a time
         let d = await call('GET', `/_apis/wit/workitems?ids=${part.join(',')}&fields=${F}&errorPolicy=omit&api-version=5.0`); if (d.status === 400 || d.status === 404) d = await call('GET', `/_apis/wit/workitems?ids=${part.join(',')}&fields=${F}&errorPolicy=omit`)

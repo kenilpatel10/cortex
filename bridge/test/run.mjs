@@ -49,7 +49,7 @@ const lines = (f) => existsSync(path.join(T, f)) ? readFileSync(path.join(T, f),
 const t = {
   dir: T, shop, post, state, bridge: (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json()),
   phoneGet: (p) => fetch(`http://127.0.0.1:${phonePort}${p}`).then(async (r) => ({ status: r.status, type: r.headers.get('content-type') || '', size: (await r.arrayBuffer()).byteLength })),
-  mock: `http://127.0.0.1:${m.port}`, B, phoneUrl: `http://127.0.0.1:${phonePort}`,
+  mock: `http://127.0.0.1:${m.port}`, cadFile: path.join(T, 'no-sign-ins', 'cadence.json'), B, phoneUrl: `http://127.0.0.1:${phonePort}`,
   /** A request as the phone would make it. */
   phone: (p, b, token) => fetch(`http://127.0.0.1:${phonePort}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(b || {}) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), made: m.made, get: (p) => fetch(B + p).then((r) => r.json()),
   hive: () => lines('hive.log').map((l) => JSON.parse(l)), requests: () => lines('requests.log'), teams: () => lines('teams.log').map((l) => JSON.parse(l)), aos: () => lines('aos.log'),
@@ -60,21 +60,23 @@ const t = {
 }
 for (let i = 0; i < 80; i++) { try { await state(); break } catch { await sleep(250) } if (i === 79) { console.error('The test bridge did not start.\n' + berr.slice(-800)); stop(); process.exit(1) } }
 
-if (process.argv.includes('--serve')) { console.log('PHONE ' + phonePort); console.log('MOCK ' + m.port); console.log('BRIDGE ' + port + '  (pretend TFS, hub and Hivemind; stop with Ctrl+C)'); await new Promise(() => {}) }
+if (process.argv.includes('--serve')) { if (process.argv.includes('--cadence')) mkdirSync(path.join(T, 'no-sign-ins'), { recursive: true }), writeFileSync(path.join(T, 'no-sign-ins', 'cadence.json'), JSON.stringify({ cookie: 'cad=1', url: `http://127.0.0.1:${m.port}/cad` })) // the pretend Cadence, for the phone's team screens
+    console.log('PHONE ' + phonePort); console.log('MOCK ' + m.port); console.log('BRIDGE ' + port + '  (pretend TFS, hub and Hivemind; stop with Ctrl+C)'); await new Promise(() => {}) }
 let bad = 0, n = 0
 for (const c of cases) {
   if (only.length && !only.some((w) => c.name.includes(w))) continue
   if (live && c.fixed) continue
   n++; const errs = [], hive0 = t.hive().length, req0 = t.requests().length, tm0 = t.teams().length; let r, j
   try {
-    r = await post(c.make ? { do: 'make', said: c.say, ctx: c.ctx || {}, ...c.make } : { do: 'plan', text: c.say, ctx: c.ctx || {}, ...(live ? {} : { form: c.form }) }); j = r.job
+    // a case is a sentence with what must come of it, or a story of its own (run): a story that is never run would pass whatever it says
+    r = c.run ? {} : await post(c.make ? { do: 'make', said: c.say, ctx: c.ctx || {}, ...c.make } : { do: 'plan', text: c.say, ctx: c.ctx || {}, ...(live ? {} : { form: c.form }) }); j = r.job
     const e = c.expect || {}
     if (e.say && !(r.say && e.say.test(r.say))) errs.push(`expected an answer like ${e.say}, got ${JSON.stringify(r.say ?? r.why ?? (j ? 'a job: ' + j.title : r))}`)
     if (e.none && !r.none) errs.push('expected it to be left to the normal answer, got ' + JSON.stringify(r).slice(0, 200))
     if (e.steps) { const got = (j?.steps || []).map((s) => s.kind).join(','); if (!j || j.state !== 'ready') errs.push(`expected a job waiting to start with steps ${e.steps}, got ${j ? j.state + ' ' + got : JSON.stringify(r.say ?? r).slice(0, 200)}`); else if (got !== e.steps) errs.push(`expected steps ${e.steps}, got ${got}`) }
     if (e.waits !== undefined && j) { const w = !j.startsAt; if (w !== e.waits) errs.push(e.waits ? 'expected it to wait for a press, but it counts down' : 'expected a countdown, but it waits for a press') }
     if (e.held && !r.held) errs.push('expected the instruction to be held for a press')
-    if (!errs.length && c.check) { const x = await c.check(t, r, { hive: () => t.hive().slice(hive0), requests: () => t.requests().slice(req0), teams: () => t.teams().slice(tm0) }); if (x) errs.push(x) }
+    if (!errs.length && (c.check || c.run)) { const x = await (c.check || c.run)(t, r, { hive: () => t.hive().slice(hive0), requests: () => t.requests().slice(req0), teams: () => t.teams().slice(tm0) }); if (x) errs.push(x) }
   } catch (x) { errs.push('threw: ' + (x.stack || x)) }
   // each case starts clean, unless it says the next one builds on it
   if (!c.keep) for (const x of await state().catch(() => [])) await post({ do: x.state === 'ready' ? 'cancel' : 'finish', id: x.id })

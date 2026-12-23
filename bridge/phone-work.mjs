@@ -6,7 +6,8 @@
 //   start a task on this computer's screen (DeskDive) and steer it, when the third switch is on: see its steps, stop it, and answer when it asks. One small picture of the screen is sent only when the phone asks for it (Show me) while a task works, and is kept nowhere,
 //   and read six pages: reviews, your tickets, the Agent OS board, the bell's history, the team's open pull requests, and Claude usage.
 // What it is given: jobs, terminal names and conversations, your tickets, open pull requests, Agent OS tasks and bell notices as short lines, today's plan, usage numbers.
-// What it never gets: chats, leave, other people's days and hours, files, a shell, or any other route of the bridge. The pages only read; nothing in them changes anything.
+//   and open one person of the team: their Cadence day (tasks, hours, standup, overdue), their open tickets and their pull requests. The lead asked for this on 2026-12-23; before that, other people's days stayed on the computer.
+// What it never gets: chats, leave, files, a shell, or any other route of the bridge. The pages only read; nothing in them changes anything.
 let D = {}
 export const workInit = (deps) => { D = deps }
 const s = (v, n = 1500) => String(v ?? '').trim().slice(0, n)
@@ -87,15 +88,55 @@ async function pr(id, again) {
     threads: p.threadList ? p.threadList.map((t) => ({ open: !!t.open, where: t.file ? s(t.file, 200) + (t.line ? ':' + t.line : '') : '', by: s(t.by, 60), text: s(t.text, 600), at: t.at, replies: t.replies, last: t.last ? { by: s(t.last.by, 60), text: s(t.last.text, 300) } : null })) : null,
     desc: s(p.description, 4000), wi: (p.wi || []).slice(0, 12).map((x) => s(x, 12)) } }
 }
+// ---- the team: everyone with an open pull request or a Cadence day today, and one person in full.
+// From open pull requests, the person's Cadence day (the tasks they planned and logged, their standup, what is overdue) and their open tickets in TFS. All of it only reads. Leave is never given.
+const words = (x) => String(x || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean)
+/** Azure names and Cadence names differ a little: the same full name, or the same first and last name, or a single name that is the other's first. */
+const samePerson = (a, b) => { const x = words(a), y = words(b); return !!x.length && !!y.length && (x.join(' ') === y.join(' ') || (x.length > 1 && y.length > 1 && x[0] === y[0] && x.at(-1) === y.at(-1)) || ((x.length === 1 || y.length === 1) && x[0] === y[0])) }
+const initials = (n) => { const w = words(n); return (w.length > 1 ? w[0][0] + w.at(-1)[0] : (w[0] || '?').slice(0, 2)).toUpperCase() }
+const DAY = 8, hrs = (n) => String(Math.round(n * 100) / 100)
+const dayOf = (u) => { const t = u.tasks || [], planned = t.reduce((a, k) => a + (+k.est || +k.actual || 0), 0), done = t.filter((k) => k.status === 'DONE').length; return { n: t.length, done, planned: +hrs(planned), spent: +hrs(t.reduce((a, k) => a + (k.status === 'DONE' ? +k.actual || +k.est || 0 : 0), 0)), pct: Math.min(100, Math.round(planned / DAY * 100)), state: !t.length ? 'none' : planned > DAY + 0.01 ? 'over' : planned >= DAY - 1 ? 'full' : 'light' } }
+async function teamData() {
+  const [az, cad] = await Promise.all([once('azure', 60000, () => D.get('/api/azure')), once('cadteam', 60000, () => D.get('/api/cadence/team?date=' + ymd()))])
+  if (!cad?.ok) kept.delete('cadteam') // not kept while it does not answer: it is asked again the next time
+  const prs = az?.ok ? az.prs || [] : [], people = [], get = (name, make) => { let v = people.find((x) => samePerson(x.name, name)); if (!v && make) people.push(v = { name: clean(name), prs: [], owes: [], cad: null }); return v }, clean = (n) => s(String(n).replace(/\s+/g, ' '), 60)
+  for (const u of cad?.ok ? (cad.users || []).filter((u) => !u.self && u.name) : []) get(u.name, true).cad = u
+  for (const p of prs) if (p.author) { const v = get(p.author, true); v.name = clean(p.author); v.prs.push(p) } // the name Azure shows is the one TFS knows
+  for (const p of prs) for (const r of p.reviewers || []) if (!r.vote && !samePerson(r.name, p.author)) get(r.name, false)?.owes.push(p) // a review they were asked for and have not given
+  for (const x of people) { x.wait = x.prs.filter((p) => p.isMyReview && !p.myVote).length; x.bad = x.prs.filter((p) => p.mergeStatus === 'conflicts').length; x.day = x.cad ? dayOf(x.cad) : null }
+  people.sort((a, b) => b.wait - a.wait || b.bad - a.bad || b.prs.length - a.prs.length || a.name.localeCompare(b.name))
+  return { az: !!az?.ok, cad: !!cad?.ok, cadWhy: cad?.ok ? '' : cad?.off || cad?.configured === false ? 'Cadence is not connected on your computer, so days are not shown.' : 'Cadence could not be read, so days are not shown.', people, prs }
+}
+const prLine = (p) => ({ id: 'PR ' + p.id, t: s(p.title, 130), sub: [s(p.repo, 40), s(p.author, 40)].filter(Boolean).join(' · '), at: Date.parse(p.createdAt) || 0, go: 'pr:' + p.id,
+  tags: [p.isMyReview && !p.myVote ? tag('waits for you', 'warn') : p.myVote > 0 ? tag('you approved', 'ok') : null, p.mergeStatus === 'conflicts' ? tag('conflicts', 'bad') : null, p.threads?.active ? tag(plural(p.threads.active, 'open comment')) : null].filter(Boolean) })
+async function member(name) {
+  const t = await teamData(), x = /^[\p{L}][\p{L} .'-]{0,60}$/u.test(String(name ?? '')) ? t.people.find((q) => q.name === name) || t.people.find((q) => samePerson(q.name, name)) : null; if (!x) return { ok: false, why: 'That person is not in the team list any more.' }
+  // the name asked of TFS and Cadence is the one from the lists, never the phone's own words
+  const [tk, ex] = await Promise.all([once('of' + x.name, 120000, () => D.get('/api/tfs/of?who=' + encodeURIComponent(x.name))), x.cad?.id ? once('cu' + x.cad.id, 60000, () => D.get(`/api/cadence/user?id=${encodeURIComponent(x.cad.id)}&date=${ymd()}`)) : null])
+  const items = tk?.ok ? tk.items || [] : null, KIND = { YESTERDAY: 'Yesterday', TODAY: 'Today', BLOCKER: 'Blocked by' }, ORDER = { IN_PROGRESS: 0, TODO: 1, DONE: 2 }
+  return { ok: true, m: { name: x.name, ini: initials(x.name), prs: x.prs.slice(0, 40).map(prLine), owes: x.owes.slice(0, 40).map(prLine),
+    facts: [
+      ...(x.day ? [{ k: 'Planned today', v: x.day.n ? hrs(x.day.planned) + ' h' : 'Nothing', sub: x.day.n ? 'of ' + DAY : '', c: x.day.state === 'none' || x.day.state === 'over' ? 'warn' : '' }, { k: 'Tasks done', v: x.day.n ? `${x.day.done} of ${x.day.n}` : '–', sub: x.day.spent ? hrs(x.day.spent) + ' h' : '' }] : []),
+      { k: 'Open pull requests', v: String(x.prs.length), sub: x.bad ? x.bad + ' with conflicts' : '', c: x.bad ? 'bad' : '' }, { k: 'Reviews they owe', v: String(x.owes.length) },
+      ...(items ? [{ k: 'Open work items', v: String(tk.total ?? items.length) }] : []),
+    ],
+    day: x.cad ? { ...x.day, tasks: [...(x.cad.tasks || [])].sort((a, b) => (ORDER[a.status] ?? 1) - (ORDER[b.status] ?? 1)).slice(0, 40).map((k) => ({ t: s(k.title, 200), st: k.status === 'DONE' ? 'done' : k.status === 'IN_PROGRESS' ? 'doing' : 'todo', est: +k.est || 0, act: +k.actual || 0, cat: s(k.cat, 40), extra: !!k.unplanned })),
+      standup: ex?.ok && ex.standup ? (ex.standup.items || []).slice(0, 12).map((i) => ({ k: KIND[i.type] || s(i.type, 20), t: s(i.text, 400) })) : null, overdue: ex?.ok ? (ex.overdue || []).slice(0, 15).map((o) => ({ t: s(o.title, 200), date: s(o.date, 10) })) : [] } : null,
+    dayWhy: x.cad ? '' : t.cad ? `${x.name} is not among the people your Cadence sign-in can see.` : t.cadWhy,
+    items: items ? items.slice(0, 40).map((i) => ({ id: s(i.id, 12), t: s(i.title, 160), type: s(i.type, 30), state: s(i.state, 30), pr: +i.priority || 0, ver: s(i.fixVersion, 20) })) : null,
+    itemsWhy: items ? '' : tk?.configured === false ? 'TFS is not set up on your computer.' : s(tk?.error, 200) || 'TFS could not be read.' } }
+}
 async function page(name) {
   if (name === 'reviews' || name === 'team') {
     const az = await once('azure', 60000, () => D.get('/api/azure')), prs = az?.prs || []; if (!az?.ok) return { ok: true, title: name === 'team' ? 'Team' : 'Reviews', sub: '', note: 'Pull requests could not be read. The office network may not be reachable from your computer.', groups: [] }
     const row = (p) => ({ id: 'PR ' + p.id, t: s(p.title, 130), sub: [s(p.repo, 40), s(p.author, 40)].filter(Boolean).join(' · '), at: Date.parse(p.createdAt) || 0, q: `what is the state of pull request ${p.id}, and what is left before it can merge?`, go: 'pr:' + p.id, // a tap opens the pull request itself; the question stays for Search
       tags: [p.myVote > 0 ? tag('you approved', 'ok') : p.myVote < 0 ? tag('you asked for changes', 'warn') : null, p.mergeStatus === 'conflicts' ? tag('conflicts', 'bad') : null, p.threads?.awaitingMe ? tag(plural(p.threads.awaitingMe, 'comment') + ' for you', 'warn') : p.threads?.active ? tag(plural(p.threads.active, 'open comment')) : null, p.ci && p.ci !== 'none' ? tag('build ' + p.ci, /fail|broken|red/i.test(p.ci) ? 'bad' : /succ|pass|green/i.test(p.ci) ? 'ok' : '') : null].filter(Boolean) })
     if (name === 'reviews') { const mine = prs.filter((p) => p.isMyReview && !p.myVote); return { ok: true, title: 'Reviews', hint: 'Tap a pull request to open it.', sub: `${plural(mine.length, 'pull request')} wait for you · ${prs.length} open`, groups: [{ name: 'Waiting for your review', items: mine.map(row), none: 'Nothing waits for your review.' }, { name: 'Other open pull requests', items: prs.filter((p) => !mine.includes(p)).slice(0, 40).map(row) }] } }
-    const by = new Map(); for (const p of prs) by.set(p.author, [...(by.get(p.author) || []), p])
-    const people = [...by].map(([who, l]) => ({ who, l, wait: l.filter((p) => p.isMyReview && !p.myVote).length, bad: l.filter((p) => p.mergeStatus === 'conflicts').length })).sort((a, b) => b.wait - a.wait || b.l.length - a.l.length)
-    return { ok: true, title: 'Team', sub: `${people.length} ${people.length === 1 ? 'person' : 'people'} with open pull requests`, note: 'From open pull requests only. Leave and hours stay on your computer.', groups: [{ name: 'Open pull requests by person', items: people.slice(0, 40).map((x) => ({ t: s(x.who, 60), sub: x.l.slice(0, 3).map((p) => 'PR ' + p.id).join(', ') + (x.l.length > 3 ? ' and ' + (x.l.length - 3) + ' more' : ''), n: x.l.length, q: `what is ${x.who} working on, and is anything of theirs blocked?`, tags: [x.wait ? tag(plural(x.wait, 'review') + ' for you', 'warn') : null, x.bad ? tag(x.bad + ' with conflicts', 'bad') : null].filter(Boolean) })) }] }
+    const tm = await teamData(), nop = tm.people.filter((x) => x.day?.state === 'none').length
+    return { ok: true, title: 'Team', hint: 'Tap a person to see their day, work items and pull requests.', sub: `${plural(tm.people.length, 'person').replace('persons', 'people')} · ${plural(prs.length, 'open pull request')}`, note: tm.cad ? undefined : tm.cadWhy,
+      team: { cad: tm.cad, sum: [{ k: 'People', v: String(tm.people.length) }, { k: 'Open pull requests', v: String(prs.length) }, { k: 'Wait for your review', v: String(prs.filter((p) => p.isMyReview && !p.myVote).length), c: prs.some((p) => p.isMyReview && !p.myVote) ? 'warn' : '' }, ...(tm.cad ? [{ k: 'No plan today', v: String(nop), c: nop ? 'warn' : '' }] : [])],
+        people: tm.people.slice(0, 80).map((x) => ({ name: x.name, ini: initials(x.name), prs: x.prs.length, wait: x.wait, bad: x.bad, owes: x.owes.length, day: x.day })) },
+      groups: [{ name: 'People', items: tm.people.slice(0, 80).map((x) => ({ t: x.name, sub: [x.prs.length ? plural(x.prs.length, 'pull request') : '', x.day ? (x.day.n ? `${hrs(x.day.planned)} h planned` : 'no plan today') : ''].filter(Boolean).join(' · '), n: x.prs.length, go: 'tm:' + x.name, q: `what is ${x.name} working on, and is anything of theirs blocked?`, tags: [x.wait ? tag(plural(x.wait, 'review') + ' for you', 'warn') : null, x.bad ? tag(x.bad + ' with conflicts', 'bad') : null].filter(Boolean) })) }] }
   }
   if (name === 'tickets') {
     const m = await once('mine', 60000, () => D.get('/api/tfs/mine')); if (!m?.ok) return { ok: true, title: 'Tickets', sub: '', note: m?.configured === false ? 'TFS is not set up on your computer.' : 'TFS could not be read. The office network may not be reachable from your computer.', groups: [] }
@@ -220,6 +261,7 @@ async function answer(p, b, t) {
   if (p === 'page') return page(String(b.name || ''))
   if (p === 'pr') return pr(b.id, b.fresh === true)
   if (p === 'review') return review(b)
+  if (p === 'member') return member(b.name)
   if (p === 'session') { // the conversation of one terminal, newest last
     if (!TILE.test(b.tile || '')) return { ok: false, why: 'Which terminal?' }
     const r = await D.get('/api/term/transcript?tile=' + encodeURIComponent(b.tile)); if (!r || r.error) return { ok: false, why: 'That terminal is not there any more.' }

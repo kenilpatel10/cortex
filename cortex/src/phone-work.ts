@@ -20,7 +20,7 @@ interface Pr { id: number; title: string; repo: string; author: string; source: 
 interface Row { go?: string; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
 interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
 interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
-interface Got { pr?: Pr; hint?: string; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
+interface Got { pr?: Pr; hint?: string; team?: TeamV; m?: Member; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
 interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
 export type Tab = 'brain' | 'work' | 'sessions' | 'home'
 type Seg = 'need' | 'run' | 'done'
@@ -176,6 +176,7 @@ async function openPage(name: string, again = false) {
   if (!r.groups) { box.innerHTML = `<p class="empty">${esc(r.say ?? r.error ?? 'That page could not be read.')}</p>`; return }
   p.querySelector('header b')!.textContent = r.title ?? PAGES[name]!; p.querySelector('header small')!.textContent = r.sub ?? ''
   const row = (x: Row) => { const inner = `${x.dot !== undefined ? `<i class="dot ${x.dot}"></i>` : x.id ? `<i class="id">${esc(x.id)}</i>` : ''}<span><b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.tags?.length ? `<div class="tg">${x.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}${x.pct != null ? `<div class="bar" role="progressbar" aria-valuenow="${x.pct}" aria-valuemin="0" aria-valuemax="100"><i class="${x.pct >= 90 ? 'bad' : x.pct >= 70 ? 'warn' : ''}" style="width:${Math.max(2, Math.min(100, x.pct))}%"></i></div>` : ''}</span><em>${x.pct != null ? x.pct + '%' : x.n != null ? x.n : ago(x.at)}</em>`; const to = x.go ?? (x.q ? 'q:' + x.q : ''); return to ? `<button class="rw${x.go ? ' nx' : ''}" data-go="${esc(to)}">${inner}${x.go ? `<i class="ch">${pi('next', 16)}</i>` : ''}</button>` : `<div class="rw">${inner}</div>` }
+  if (r.team) return drawTeam(box, r.team, r.note)
   box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? `<p class="empty">${esc(r.hint ?? 'Tap a line to ask Cortex about it.')}</p>` : '')
 }
 
@@ -272,6 +273,56 @@ function prClick(e: Event) {
   else if (k === 'adopt' && x.review) void rvDo({ do: 'adopt', rid: x.review.id, sid: a.dataset.sid })
   else if (k === 'post') void openPost(); else if (k === 'send') void sendPost()
   else if (k === 'unpost') { prPlan = null; prMsg = ''; drawPr() } else if (k === 'posted') { prPlan = null; prDone = null; prTab = 'review'; void openPr(prId, true) }
+}
+
+// ---- the team: a card per person, and one person in three tabs (Today, Work items, Pull requests). It only reads.
+interface Mate { name: string; ini: string; prs: number; wait: number; bad: number; owes: number; day: { n: number; done: number; planned: number; pct: number; state: string } | null }
+interface TeamV { cad: boolean; sum: { k: string; v: string; c?: string }[]; people: Mate[] }
+interface Member { name: string; ini: string; prs: Row[]; owes: Row[]; facts: { k: string; v: string; sub?: string; c?: string }[]; dayWhy: string; itemsWhy: string
+  day: { n: number; done: number; planned: number; pct: number; state: string; tasks: { t: string; st: string; est: number; act: number; cat: string; extra: boolean }[]; standup: { k: string; t: string }[] | null; overdue: { t: string; date: string }[] } | null
+  items: { id: string; t: string; type: string; state: string; pr: number; ver: string }[] | null }
+type TmTab = 'day' | 'items' | 'prs'
+let tmName = '', tmX: Member | null = null, tmTab: TmTab = 'day', teamQ = ''
+const hue = (n: string) => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360; return h }
+const face = (ini: string, name: string) => `<i class="av" style="--h:${hue(name)}">${esc(ini)}</i>`
+const dayLine = (d: Mate['day']) => !d ? '' : d.n ? `<div class="ld2"><div class="bar"><i class="${d.state === 'over' ? 'warn' : ''}" style="width:${d.pct}%"></i></div><small>${d.planned} h planned · ${d.done} of ${d.n} done</small></div>` : '<small class="np">No plan today</small>'
+function drawTeam(box: HTMLElement, t: TeamV, note?: string) {
+  const q = teamQ.trim().toLowerCase(), list = q ? t.people.filter((p) => p.name.toLowerCase().includes(q)) : t.people, need = list.filter((p) => p.wait || p.bad), rest = list.filter((p) => !p.wait && !p.bad)
+  const card = (p: Mate) => `<button class="tm" data-go="tm:${esc(p.name)}">${face(p.ini, p.name)}<span><b>${esc(p.name)}</b><small>${esc([p.prs ? `${p.prs} pull request${p.prs === 1 ? '' : 's'}` : 'No open pull request', p.owes ? `owes ${p.owes} review${p.owes === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '))}</small>${p.wait || p.bad ? `<div class="tg">${p.wait ? `<u class="warn">${p.wait} wait${p.wait === 1 ? 's' : ''} for you</u>` : ''}${p.bad ? `<u class="bad">${p.bad} with conflicts</u>` : ''}</div>` : ''}${dayLine(p.day)}</span><i class="ch">${pi('next', 16)}</i></button>`
+  const grp = (name: string, l: Mate[]) => l.length ? `<h2>${name}<b>${l.length}</b></h2><div class="tml">${l.map(card).join('')}</div>` : ''
+  const had = document.activeElement?.id === 'teamq'
+  box.innerHTML = `<div class="prf tsum">${t.sum.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b></div>`).join('')}</div>${note ? `<p class="empty">${esc(note)}</p>` : ''}`
+    + (t.people.length > 6 ? `<input id="teamq" type="search" placeholder="Find a person" aria-label="Find a person" autocomplete="off" value="${esc(teamQ)}">` : '')
+    + (list.length ? grp('Needs you', need) + grp(need.length ? 'Everyone else' : 'People', rest) : `<p class="empty">${t.people.length ? 'Nobody by that name.' : 'Nobody has an open pull request or a Cadence day today.'}</p>`)
+  const i = box.querySelector<HTMLInputElement>('#teamq'); if (i) { i.addEventListener('input', () => { teamQ = i.value; drawTeam(box, t, note) }); if (had) { i.focus(); i.setSelectionRange(i.value.length, i.value.length) } }
+}
+const closeTm = () => { tmName = ''; tmX = null; $('#tmd').hidden = true }
+async function openTm(name: string, again = false) {
+  if (tmName !== name) tmTab = 'day'; tmName = name; const p = $('#tmd'), box = $('#tmb'); p.hidden = false
+  if (!again) { p.querySelector('header b')!.textContent = name; p.querySelector('header small')!.textContent = 'Team'; box.innerHTML = ld(`Reading ${esc(name.split(' ')[0] ?? name)}’s day, work items and pull requests…`); minis(box); box.scrollTop = 0; $('#tma').hidden = true; $('#tmt').hidden = true }
+  const r = await call('member', { name }); if (tmName !== name) return
+  if (!r.ok || !r.m) { box.innerHTML = `<p class="empty">${esc(r.why ?? 'That person could not be read.')}</p>`; $('#tma').hidden = true; $('#tmt').hidden = true; return }
+  tmX = r.m; drawTm()
+}
+function drawTm() {
+  const x = tmX; if (!x) return; const box = $('#tmb'), tabs = $('#tmt'), bar = $('#tma'), top = box.scrollTop, first = x.name.split(' ')[0] ?? x.name
+  const sec = (name: string, n: number | null, body: string) => `<h2>${esc(name)}${n ? `<b>${n}</b>` : ''}</h2>${body}`, none = (t: string) => `<p class="empty">${esc(t)}</p>`
+  const prRow = (r: Row) => `<button class="rw nx" data-go="${esc(r.go ?? '')}"><i class="id">${esc(r.id ?? '')}</i><span><b>${esc(r.t)}</b><small>${esc(r.sub ?? '')}${r.at ? ' · ' + esc(since(r.at)) : ''}</small>${r.tags?.length ? `<div class="tg">${r.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}</span><i class="ch">${pi('next', 16)}</i></button>`
+  tabs.hidden = false; tabs.innerHTML = ([['day', 'Today', x.day?.n ?? 0], ['items', 'Work items', x.items?.length ?? 0], ['prs', 'Pull requests', x.prs.length + x.owes.length]] as [TmTab, string, number][]).map(([k, t, n]) => `<button data-tmtab="${k}" aria-selected="${tmTab === k}">${t}${n ? `<b>${n}</b>` : ''}</button>`).join('')
+  const d = x.day, ST: Record<string, [string, string]> = { done: ['check', 'ok'], doing: ['play', 'act'], todo: ['dot', ''] }
+  const byState = new Map<string, NonNullable<Member['items']>>(); for (const i of x.items ?? []) byState.set(i.state, [...(byState.get(i.state) ?? []), i])
+  const body: Record<TmTab, () => string> = {
+    day: () => `<div class="tmh">${face(x.ini, x.name)}<span><h1>${esc(x.name)}</h1>${d ? `<p>${d.n ? `${d.planned} h planned of 8 · ${d.done} of ${d.n} done` : 'Has not planned today yet'}</p>` : ''}</span></div>${d && d.n ? `<div class="bar big"><i class="${d.state === 'over' ? 'warn' : ''}" style="width:${d.pct}%"></i></div>` : ''}`
+      + `<div class="prf">${x.facts.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b>${f.sub ? `<em>${esc(f.sub)}</em>` : ''}</div>`).join('')}</div>`
+      + (d ? (d.standup ? sec('Standup', null, d.standup.map((s) => `<div class="su"><small>${esc(s.k)}</small><p>${esc(s.t)}</p></div>`).join('')) : '')
+        + sec('Plan for today', d.n, d.tasks.length ? d.tasks.map((k) => `<div class="dl ${k.st}"><i class="${ST[k.st]?.[1] ?? ''}">${pi(ST[k.st]?.[0] ?? 'dot', k.st === 'todo' ? 9 : 15)}</i><span>${esc(k.t)}<small>${esc([k.cat, k.extra ? 'not planned' : ''].filter(Boolean).join(' · '))}</small></span><em>${k.st === 'done' && k.act ? k.act : k.est} h</em></div>`).join('') : none(`${first} has no task in Cadence for today.`))
+        + (d.overdue.length ? sec('Overdue', d.overdue.length, d.overdue.map((o) => `<div class="rw"><i class="dot warn"></i><span><b>${esc(o.t)}</b><small>planned for ${esc(o.date)}</small></span></div>`).join('')) : '')
+        : none(x.dayWhy || 'The day could not be read from Cadence.')),
+    items: () => x.items ? (x.items.length ? [...byState].sort((a, b) => b[1].length - a[1].length).map(([st, l]) => sec(st, l.length, l.map((i) => `<button class="rw" data-go="q:what is ${esc(i.id)}?"><i class="id">${esc(i.id)}</i><span><b>${esc(i.t)}</b><small>${esc([i.type, i.ver].filter(Boolean).join(' · '))}</small></span>${i.pr ? `<em>P${i.pr}</em>` : ''}</button>`).join(''))).join('') + '<p class="empty">Tap one to ask Cortex about it.</p>' : none(`No open work item is assigned to ${first} in TFS.`)) : none(x.itemsWhy || 'TFS could not be read.'),
+    prs: () => sec('Their pull requests', x.prs.length, x.prs.length ? x.prs.map(prRow).join('') : none(`${first} has no open pull request.`)) + sec('Reviews they owe', x.owes.length, x.owes.length ? x.owes.map(prRow).join('') : none('Nothing waits for their review.')),
+  }
+  box.innerHTML = body[tmTab](); box.scrollTop = top
+  bar.innerHTML = `<button class="pri" data-go="q:what is ${esc(x.name)} working on today, and is anything of theirs stuck?">${pi('msg', 17)}Ask about ${esc(first)}</button><button data-tmsay="${esc(first)}">${pi('up', 16)}Message</button>`; bar.hidden = false
 }
 
 // ---- ask: what you said and what Cortex made of it, newest last. A job that comes out of it is started, changed or cancelled right here
@@ -374,8 +425,8 @@ function notice() {
 }
 /** Go to something by its short name: a tab, `s:` a session, `j:` a job, `q:` a question. */
 function goTo(g: string) {
-  if (g.startsWith('pr:')) return void openPr(Number(g.slice(3)))
-  if (g.startsWith('q:')) { closePr(); return void ask(g.slice(2)) } if (g.startsWith('s:')) return void openSession(g.slice(2))
+  if (g.startsWith('pr:')) return void openPr(Number(g.slice(3))); if (g.startsWith('tm:')) return void openTm(g.slice(3))
+  if (g.startsWith('q:')) { closePr(); closeTm(); return void ask(g.slice(2)) } if (g.startsWith('s:')) return void openSession(g.slice(2))
   if (g.startsWith('j:')) { const j = jobs.find((x) => x.id === g.slice(2)); if (j) { seg = segOf(j); segPick = true; opened.add(j.id) } askOpen(false); $('#pg').hidden = true; pgName = ''; return go('work') }
   go(g as Tab)
 }
@@ -411,6 +462,10 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
   $('[data-prx]').addEventListener('click', () => { if (prPlan && !prDone) { prPlan = null; prMsg = ''; drawPr() } else closePr() }); $('[data-prr]').addEventListener('click', () => { if (prId && !prPlan) void openPr(prId, true) })
   $('#prd').addEventListener('click', prClick)
+  $('[data-tmx]').addEventListener('click', closeTm); $('[data-tmr]').addEventListener('click', () => { if (tmName) void openTm(tmName, true) })
+  $('#tmd').addEventListener('click', (e) => { const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-tmtab]'), say = t.closest<HTMLElement>('[data-tmsay]')
+    if (tab) { tmTab = tab.dataset.tmtab as TmTab; drawTm(); $('#tmb').scrollTop = 0 }
+    else if (say) { closeTm(); $('#pg').hidden = true; pgName = ''; askOpen(true); const i = $<HTMLInputElement>('#ask input'); i.value = `tell ${say.dataset.tmsay} `; i.focus() } }) // the words are yours: it is sent only after you finish the sentence and it is read back
   $('#prd').addEventListener('change', (e) => { const c = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pk]'); if (!c) return; if (c.checked) prPick.add(c.dataset.pk!); else prPick.delete(c.dataset.pk!); prSure = 0; drawPr() })
   $('#prd').addEventListener('toggle', (e) => { const d = e.target as HTMLDetailsElement, k = d.dataset?.fd; if (k) { if (d.open) fdOpen.add(k); else fdOpen.delete(k) } }, true)
   // tiles and rows: go to a tab, a page, a session, a job, or ask the question written on them

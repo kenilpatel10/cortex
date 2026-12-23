@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, rmSync, writeFileSync } from 'node:fs'
 // One case = one sentence typed in Ask, the form the AI is expected to fill for it, and what must come out.
 // To add a case: copy one, write the sentence the way it is really typed (typos included), and say what must happen.
 //   expect.say    the answer must match this            expect.steps  the job's steps, in order
@@ -486,10 +486,30 @@ export default [
           if (!j || j.how !== 'rules' || j.branch !== 'feature/pr-branch' || j.fresh || j.steps.map((s) => s.kind).join() !== 'folder,claude') return 'the review did not become a job by rule on the branch of the pull request: ' + JSON.stringify(j || a).slice(0, 300)
           await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
           const n9 = await t.post({ do: 'plan', text: 'review pull request 999', ctx: {}, form: 'rules' }); if (n9.ok || n9.job) return 'a pull request that is not open was planned by rule' }
+        // the team. Without Cadence it is the people with open pull requests, and it says why days are missing
+        { const T = () => t.phone('/p/work/page', { name: 'team' }, t.token), M = (name) => t.phone('/p/work/member', { name }, t.token), t0 = await T()
+          if (!t0.team || t0.team.cad || !/Cadence/.test(t0.note || '') || t0.team.people.map((x) => x.name).join() !== 'Jay Shah' || t0.team.people[0].day !== null || t0.groups[0].items[0].go !== 'tm:Jay Shah') return 'the team without Cadence is wrong: ' + JSON.stringify(t0).slice(0, 400)
+          const m0 = (await M('Jay Shah')).m; if (!m0 || m0.day !== null || !/Cadence/.test(m0.dayWhy) || m0.prs[0]?.go !== 'pr:722' || m0.items?.map((i) => i.id).join() !== '37101') return 'a person without Cadence is wrong: ' + JSON.stringify(m0).slice(0, 400)
+          // with Cadence: its members join the list, matched to the Azure names; a day is summed; one person is given in full
+          writeFileSync(t.cadFile, JSON.stringify({ cookie: 'cad=1', url: t.mock + '/cad' }))
+          try {
+            const t1 = await T(), jay = t1.team?.people.find((x) => x.name === 'Jay Shah'), mina = t1.team?.people.find((x) => x.name === 'Mina Patel')
+            if (!t1.team?.cad || t1.note || t1.team.people.length !== 2 || t1.team.people.some((x) => /Test Lead/.test(x.name)) || jay?.day?.planned !== 6 || jay.day.done !== 1 || jay.day.n !== 3 || jay.prs !== 1 || jay.wait !== 1 || jay.ini !== 'JS' || mina?.day?.state !== 'none' || !t1.team.sum.some((x) => x.k === 'No plan today' && x.v === '1')) return 'the team with Cadence is wrong: ' + JSON.stringify(t1.team).slice(0, 500)
+            const m = (await M('Jay Shah')).m, d = m?.day
+            if (!d || d.tasks.map((k) => k.st).join() !== 'doing,todo,done' || !d.tasks[1].extra || d.tasks[2].act !== 2.5 || d.tasks[2].cat !== 'Development' || d.standup?.map((x) => x.k).join() !== 'Today,Blocked by' || d.overdue[0]?.date !== '2026-12-19') return 'the day of a person is wrong: ' + JSON.stringify(d).slice(0, 400)
+            if (!m.facts.some((f) => f.k === 'Planned today' && f.v === '6 h') || !m.facts.some((f) => f.k === 'Open work items' && f.v === '1') || m.items[0].t !== 'Login page keeps spinning' || m.owes.length) return 'the facts or tickets of a person are wrong: ' + JSON.stringify(m.facts)
+            const mi = (await M('Mina Patel')).m; if (!mi || mi.day.n !== 0 || mi.prs.length || mi.items?.length !== 0) return 'a person with nothing today is wrong: ' + JSON.stringify(mi).slice(0, 300)
+            // a name that is not in the lists is refused and asks nothing of TFS; the query for a person takes letters only
+            const asked = () => t.requests().filter((l) => /wiql/.test(l) && /AssignedTo\] = '/.test(l)).length, n0 = asked()
+            for (const bad of ["x' OR 1=1 --", 'Nobody Here', '', 'Jay Shah\' OR [System.Id] > 0']) { const r = await M(bad); if (r.ok) return 'a person who is not in the team was given: ' + bad }
+            if (asked() !== n0) return 'a name from the phone reached the TFS query'
+            const raw = await t.get('/api/tfs/of?who=' + encodeURIComponent("a' OR 1=1")); if (raw.items || !raw.error) return 'the ticket query took a name with a quote: ' + JSON.stringify(raw).slice(0, 200)
+          } finally { rmSync(t.cadFile, { force: true }) } }
         const tk = await t.phone('/p/work/page', { name: 'tickets' }, t.token); if (!tk.groups.length || !tk.groups[0].items[0].id) return 'the pretend tickets are not on the page: ' + JSON.stringify(tk).slice(0, 200)
         if ((await t.phone('/p/work/page', { name: 'chats' }, t.token)).status !== 404 || (await t.phone('/p/work/page', { name: '../api/teams' }, t.token)).status !== 404) return 'a page that does not exist was answered'
         const g = (await t.phone('/p/work/state', {}, t.token)).glance; if (typeof g.aos !== 'number' || typeof g.alerts !== 'number' || typeof g.limit !== 'number') return 'the home numbers are not complete: ' + JSON.stringify(g)
-        if (t.requests().slice(before).some((l) => /^(POST|PATCH|PUT|DELETE)/.test(l))) return 'reading a page wrote something'
+        // nothing was written but what this story pressed for itself: the review actions above. A question to TFS (wiql) is a read that happens to be a POST
+        const wrote = t.requests().slice(before).filter((l) => /^(POST|PATCH|PUT|DELETE)/.test(l) && !/\/_apis\/wit\/wiql/.test(l) && !/\/hub\/api\/(reviews\/\d+\/(findings|post|cancel)|prs\/r1\/722\/review)/.test(l)); if (wrote.length) return 'reading a page wrote something: ' + wrote[0].slice(0, 200)
       } finally { await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
     } },
   { name: 'phone: a task on the screen needs its own switch, starts only on a press, and can be stopped and answered',
@@ -547,7 +567,7 @@ export default [
     } },
   { name: 'phone: what you say is turned into text by the computer alone, and only for a paired phone with Work on',
     run: async (t) => {
-      const say = (token, type = 'audio/webm', n = 4000) => fetch(t.phoneUrl + '/p/voice', { method: 'POST', headers: { 'content-type': type, ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: Buffer.alloc(n, 7) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))
+      const say = (token, type = 'audio/webm', n = 4000) => fetch(t.phoneUrl + '/p/voice', { method: 'POST', headers: { 'content-type': type, ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: Buffer.alloc(n, 7) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }), (e) => ({ status: 0, error: 'the connection broke: ' + (e.cause?.code || e.message) }))
       const take = (h = { 'x-lead-hub': '1' }) => fetch(t.B + '/api/phone/voice', { headers: h }).then(async (r) => ({ status: r.status, id: r.headers.get('x-voice-id'), type: r.headers.get('content-type'), size: (await r.arrayBuffer()).byteLength }))
       await t.bridge('/api/phone', { on: true })
       try {

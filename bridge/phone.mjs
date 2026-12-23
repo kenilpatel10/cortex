@@ -68,7 +68,12 @@ async function handle(req, res) {
       me.seen = Date.now(); const r = await work(p.slice(8), await body(req, 30000), { inbox: (kind, t) => { st.inbox.push({ id: 'w' + randomBytes(6).toString('hex'), kind, t: String(t).trim().slice(0, 1000) }); st.inbox = st.inbox.slice(-200); save() } }); return r ? out(res, 200, r) : out(res, 404, {})
     }
     out(res, 404, {})
-  } catch { out(res, 400, { error: 'bad request' }) }
+  } catch (e) {
+    // Refused before all of it was read (too long, or not what was expected): the rest of what the phone is still sending must not be taken for its next request,
+    // so this connection ends here and the phone opens a new one
+    const long = e?.message === 'too long'; if (!res.headersSent) { res.setHeader('connection', 'close'); out(res, 400, { error: long ? 'That is too long to send.' : 'bad request' }) }
+    if (!req.complete) res.once('finish', () => req.destroy())
+  }
 }
 // ---- voice. The recording waits here, in memory only, until Cortex on this computer takes it; it is never written to disk.
 const raw = async (req, max) => { const a = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Error('too long'); a.push(c) } return Buffer.concat(a) }

@@ -37,7 +37,15 @@ export function mock(dir) {
     // TFS
     if (p === '/Org/_apis/connectionData') return J(200, { authenticatedUser: { providerDisplayName: 'Test Lead', properties: { Account: { $value: 'lead@example.test' } } } })
     if (p.endsWith('/_apis/wit/workitemtypes')) return J(200, { value: ['Bug', 'Task', 'User Story', 'Feature', 'Improvement', 'Epic', 'Test Case'].map((name) => ({ name })) })
-    if (p.endsWith('/_apis/wit/wiql')) return J(200, { workItems: /Twin title/.test(b) ? [{ id: 59999 }] : /@Me|FixVersion/.test(b) ? [{ id: 37101 }, { id: 37200 }] : [] })
+    if (p.endsWith('/_apis/wit/wiql')) return J(200, { workItems: /Twin title/.test(b) ? [{ id: 59999 }] : /@Me|FixVersion/.test(b) ? [{ id: 37101 }, { id: 37200 }] : /AssignedTo\] = 'Jay Shah'/.test(b) ? [{ id: 37101 }] : [] })
+    // a pretend Cadence: a manager who sees two members. Jay planned a day and wrote a standup; Mina planned nothing
+    if (p.startsWith('/cad/') && q.headers.cookie !== 'cad=1') return J(401, {})
+    if (p === '/cad/api/auth/session') return J(200, { user: { id: 'u0', name: 'Test Lead', role: 'MANAGER' } })
+    if (p === '/cad/api/users') return J(200, [{ id: 'u1', name: 'Jay  Shah', role: 'MEMBER' }, { id: 'u2', name: 'Mina Patel', role: 'MEMBER' }, { id: 'u0', name: 'Test Lead', role: 'MANAGER' }])
+    if (p === '/cad/api/categories') return J(200, [{ id: 'c1', name: 'Development' }])
+    if (p === '/cad/api/tasks' && u.searchParams.get('scope') === 'overdue') return J(200, u.searchParams.get('userId') === 'u1' ? [{ title: 'Write the release note', date: '2026-12-19T00:00:00Z', status: 'TODO' }] : [])
+    if (p === '/cad/api/tasks') return J(200, u.searchParams.get('userId') === 'u1' ? [{ id: 't1', title: 'Checkout total fix', status: 'DONE', estimatedHours: 3, actualHours: 2.5, categoryId: 'c1' }, { id: 't2', title: 'Review comments on PR 722', status: 'IN_PROGRESS', estimatedHours: 2, categoryId: 'c1' }, { id: 't3', title: 'Hotfix call', status: 'TODO', estimatedHours: 1, unplanned: true }] : [])
+    if (p === '/cad/api/standup') return J(200, u.searchParams.get('userId') === 'u1' ? [{ submittedAt: '2026-12-23T04:00:00Z', items: [{ type: 'TODAY', text: 'Finish the checkout fix' }, { type: 'BLOCKER', text: 'Waiting for the API change' }] }] : [])
     if (/\/_apis\/wit\/workitems$/i.test(p) && q.method === 'GET') return J(200, { value: String(u.searchParams.get('ids') || '').split(',').filter((i) => KNOWN[i]).map((i) => ({ id: +i, fields: KNOWN[i] })) })
     let m = /\/_apis\/wit\/workitems\/(\d+)(\/updates)?$/i.exec(p)
     if (m && q.method === 'GET') { if (m[2]) return J(200, { value: [] }); const f = KNOWN[m[1]] || made.find((x) => x.id === +m[1])?.fields; return f ? J(200, { id: +m[1], fields: f }) : J(404, { message: 'not found' }) }
