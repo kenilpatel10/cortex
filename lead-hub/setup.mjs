@@ -19,12 +19,13 @@ S.profile = { name: '', org: '', ...(S.profile || {}) }; S.on = S.on || {}; S.ur
 S.roots = Array.isArray(S.roots) ? S.roots.filter((p) => typeof p === 'string' && p) : []; S.work = typeof S.work === 'string' ? S.work : ''
 // where project folders are looked for by name, and where the folder of each branch is made. Setup shows both; an environment variable set outside still wins
 const ENV_ROOTS = process.env.CORTEX_ROOTS || '', ENV_WORK = process.env.CORTEX_WORK || ''
-const DEF_ROOTS = [path.join(os.homedir(), 'demo'), path.join(os.homedir(), 'Develop')], DEF_WORK = path.join(os.homedir(), 'cortex-work')
+// with nothing chosen: the usual places people keep code, those that exist
+const DEF_ROOTS = ['demo', 'Develop', 'projects', 'code', 'dev', 'src', 'repos', 'workspace', 'work', 'git'].map((n) => path.join(os.homedir(), n)).filter((p) => { try { return statSync(p).isDirectory() } catch { return false } }), DEF_WORK = path.join(os.homedir(), 'cortex-work')
 const keep = () => write('settings.json', S)
 
 // what was chosen in Setup becomes the default before the bridge reads its addresses
 { const u = S.urls, set = (k, v) => { if (v && !process.env[k]) process.env[k] = v }
-  set('CORTEX_ROOTS', S.roots.join(':')); set('CORTEX_WORK', S.work)
+  set('CORTEX_ROOTS', (S.roots.length ? S.roots : DEF_ROOTS).join(':')); set('CORTEX_WORK', S.work)
   set('AOS_URL', u.aos); set('AOS_DIR', u.aosDir); set('CADENCE_URL', u.cadence); set('TFS_BASE', u.tfs)
   if (S.repos.length) process.env.LEAD_REPOS = [process.env.LEAD_REPOS, ...S.repos].filter(Boolean).join(':') }
 
