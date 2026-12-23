@@ -15,10 +15,13 @@ export default {
     'brief: keep every fact, name and number the lead gave, add nothing new, no greeting. Keep "push", "commit" or "raise a PR" only if the lead said it.',
   ],
   match: () => true,
-  quickDoes: '"open claude in shop": a plain session in that project. "fix 37101 in shop", "check 51234 in shop": one ticket that TFS has, one project named exactly, and one plain verb. Fix makes its branch and opens Claude to change code; check, review or look opens Claude to read only.',
+  quickDoes: '"review pull request 722", "check pr 722": an open pull request, reviewed on its own branch with nothing changed. "open claude in shop": a plain session in that project. "fix 37101 in shop", "check 51234 in shop": one ticket that TFS has, one project named exactly, and one plain verb. Fix makes its branch and opens Claude to change code; check, review or look opens Claude to read only.',
   quick(t, c) {
     const open = /^(?:please )?(?:open|start|new) (?:a |new )?(?:claude|session|terminal)(?: session| terminal)? (?:in|for|on) ([\w.-]+)$/.exec(t), op = open && c.pj.find((p) => p.name.toLowerCase() === open[1])
     if (op) return { act: 'new', ticket: '', project: op.name, claude: true, change_code: false, title: 'Claude in ' + op.name, brief: 'The lead opened this session from the phone and will tell you what to do next. Wait for the instruction.' }
+    // one open pull request and one plain verb: a review that reads and changes nothing. One that is not open, or with more words, goes to the AI as before
+    const rv = /^(?:please )?(?:review|check|look at) (?:the )?(?:pr|pull request) ?#?(\d{2,6})$/.exec(t)
+    if (rv && c.pr && String(c.pr.id) === rv[1]) return { act: 'new', ticket: '', project: c.pr.repo, claude: true, change_code: false, title: 'Review PR ' + c.pr.id, brief: `Review pull request ${c.pr.id}${c.pr.title ? ` "${String(c.pr.title).slice(0, 120)}"` : ''} in ${c.pr.repo}. Do not change any code: report what you find.` }
     const n = numbers(t), m = /^(?:please )?(fix|solve|resolve|check|review|look at|look into|analyse|analyze|investigate)\b/.exec(t); if (!m || n.length !== 1 || c.prN) return null
     const words = t.split(/[^\w.-]+/), tk = c.cand.find((x) => String(x.id) === n[0]), ps = c.pj.filter((p) => words.includes(p.name.toLowerCase())); if (!tk || ps.length !== 1) return null
     // nothing else may be left in the sentence: an extra word is an extra wish, and that is for the AI

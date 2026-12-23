@@ -63,7 +63,7 @@ export async function setupState(deps, check = false) {
   const conns = await Promise.all(CONNS.map(async (c) => {
     const fields = c.fields.map((f) => ({ k: f.k, label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, ...(f.secret ? { has: !!val(f) } : { value: String(val(f)) }) }))
     const on = isOn(c.id), st = check && on && deps.check[c.id] ? await Promise.race([deps.check[c.id]().catch((e) => ({ ok: false, text: String(e.message || e).slice(0, 160) })), new Promise((r) => setTimeout(() => r({ ok: false, text: 'It did not answer within 15 seconds.' }), 15000))]) : null
-    return { id: c.id, name: c.name, what: c.what, note: c.note || '', sw: !!c.sw, on, fields, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
+    return { id: c.id, name: c.name, icon: c.icon || '', what: c.what, note: c.note || '', sw: !!c.sw, on, fields, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
   }))
   return { ok: true, fresh, done: !!S.done, profile: S.profile, conns, repos: S.repos.map((p) => ({ path: p, ok: isDir(p) })), areas: Array.isArray(S.areas) ? S.areas : [], notes: String(S.notes || ''), folders: { roots: (ENV_ROOTS ? ENV_ROOTS.split(':').filter(Boolean) : S.roots.length ? S.roots : DEF_ROOTS).map((p) => ({ path: p, ok: isDir(p) })), work: ENV_WORK || S.work || DEF_WORK, own: S.roots.length > 0, fixed: !!(ENV_ROOTS || ENV_WORK) }, tools: check ? await deps.tools() : undefined, dir: DIR }
 }

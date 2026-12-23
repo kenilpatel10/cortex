@@ -31,7 +31,7 @@ for (const s of skipped) console.error(`connection ${s.file} was skipped: ${s.wh
 const find = (id) => all.find((c) => c.id === id)
 const isSet = (c, cfg) => (typeof c.ready === 'function' ? !!c.ready(cfg) : c.fields.filter((f) => !f.optional).every((f) => cfg[f.k]))
 /** For Setup: each connection as an entry of its list, its values kept in ~/.cortex/<id>.json. */
-export const connDefs = () => all.map((c) => ({ id: c.id, name: c.name, what: c.what || '', note: c.note || '', sw: true, fields: c.fields.map((f) => ({ k: f.k, at: c.id + '.json', label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, url: !!f.url })) }))
+export const connDefs = () => all.map((c) => ({ id: c.id, name: c.name, icon: c.icon || '', what: c.what || '', note: c.note || '', sw: true, fields: c.fields.map((f) => ({ k: f.k, at: c.id + '.json', label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, url: !!f.url })) }))
 /** For the Connected screen: what there is to show. No value of any field is in here. */
 export const connAbout = (isOn) => ({ ok: true, conns: all.map((c) => ({ id: c.id, name: c.name, what: c.what || '', icon: c.icon || 'link', own: !!c.own, on: isOn(c.id), set: isSet(c, cfgOf(c.id)), lists: c.lists.map((l) => ({ id: l.id, title: l.title, empty: l.empty || 'Nothing here', as: l.as === 'cards' ? 'cards' : 'table', columns: l.columns.map((x) => ({ k: x.k, label: x.label, type: x.type || 'text', ...(x.href ? { href: x.href } : {}) })) })) })), skipped })
 export async function connCheck(id) {

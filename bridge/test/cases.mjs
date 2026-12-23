@@ -451,6 +451,14 @@ export default [
           const r = await t.phone('/p/work/page', { name }, t.token); if (r.status !== 200 || !r.ok || !r.title || !Array.isArray(r.groups)) return name + ' has not the shape of a page: ' + JSON.stringify(r).slice(0, 200)
           for (const g of r.groups) for (const i of g.items) if (typeof i.t !== 'string' || (i.tags || []).some((x) => typeof x.t !== 'string')) return name + ' has a row the phone cannot draw: ' + JSON.stringify(i).slice(0, 160)
         }
+        // a pull request can be sent for review and opened from its row; the review is a job by rule, on the branch of the pull request, and changes nothing
+        { const rv = await t.phone('/p/work/page', { name: 'reviews' }, t.token), row = rv.groups.flatMap((g) => g.items).find((i) => i.id === 'PR 722'), acts = row?.acts || []
+          if (acts.find((a) => a.go)?.go !== 'q:review pull request 722' || acts.find((a) => a.url)?.url !== 'https://dev.azure.com/Org/Proj/_git/shop/pullrequest/722') return 'a pull request row cannot be reviewed or opened from the phone: ' + JSON.stringify(row).slice(0, 300)
+          if (rv.groups.flatMap((g) => g.items).some((i) => (i.acts || []).some((a) => a.url && !/^https:\/\//.test(a.url)))) return 'a row offers a link that is not https'
+          const a = await t.phone('/p/work/ask', { text: 'review pull request 722', auto: false }, t.token), j = a.job && (await t.state()).find((x) => x.id === a.job.id)
+          if (!j || j.how !== 'rules' || j.branch !== 'feature/pr-branch' || j.fresh || j.steps.map((s) => s.kind).join() !== 'folder,claude') return 'the review did not become a job by rule on the branch of the pull request: ' + JSON.stringify(j || a).slice(0, 300)
+          await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
+          const no = await t.post({ do: 'plan', text: 'review pull request 999', ctx: {}, form: 'rules' }); if (no.ok || no.job) return 'a pull request that is not open was planned by rule' }
         const tk = await t.phone('/p/work/page', { name: 'tickets' }, t.token); if (!tk.groups.length || !tk.groups[0].items[0].id) return 'the pretend tickets are not on the page: ' + JSON.stringify(tk).slice(0, 200)
         if ((await t.phone('/p/work/page', { name: 'chats' }, t.token)).status !== 404 || (await t.phone('/p/work/page', { name: '../api/teams' }, t.token)).status !== 404) return 'a page that does not exist was answered'
         const g = (await t.phone('/p/work/state', {}, t.token)).glance; if (typeof g.aos !== 'number' || typeof g.alerts !== 'number' || typeof g.limit !== 'number') return 'the home numbers are not complete: ' + JSON.stringify(g)

@@ -5,7 +5,7 @@ import { setModules } from '../core/triage'
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
 interface Field { k: string; label: string; ph: string; help: string; secret: boolean; has?: boolean; value?: string }
-interface Conn { id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string }
+interface Conn { icon?: string; id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string }
 interface Area { who: string; area: string; words: string }
 interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
 
@@ -31,7 +31,7 @@ export function mountSetup(app: HTMLElement): void {
   const connHtml = (c: Conn) => {
     const isOpen = open === c.id
     return `<div class="sc${isOpen ? ' open' : ''}${c.sw && !c.on ? ' scoff' : ''}" data-c="${c.id}">
-      <button class="sch" data-open="${c.id}" aria-expanded="${isOpen}"><i>${li(ICON[c.id] ?? 'link', 18)}</i><span><b>${esc(c.name)}</b><small>${esc(c.what)}</small></span>${pill(c)}<s>${li('chevron', 15)}</s></button>
+      <button class="sch" data-open="${c.id}" aria-expanded="${isOpen}"><i>${li(ICON[c.id] ?? (c.icon || 'link'), 18)}</i><span><b>${esc(c.name)}</b><small>${esc(c.what)}</small></span>${pill(c)}<s>${li('chevron', 15)}</s></button>
       ${isOpen ? `<div class="scb">
         ${c.text && !(c.sw && !c.on) ? `<p class="sst ${c.ok ? 'ok' : c.idle ? 'idle' : 'bad'}">${li(c.ok ? 'check-circle' : 'alert', 14)}<span>${esc(c.text)}</span></p>` : ''}
         ${c.note ? `<p class="snote">${esc(c.note)}</p>` : ''}

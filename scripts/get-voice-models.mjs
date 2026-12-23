@@ -10,7 +10,7 @@ import { Readable } from 'node:stream'
 import os from 'node:os'
 import path from 'node:path'
 
-const DIR = path.join(process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), 'models')
+const DIR = path.join(os.homedir(), '.cortex', 'models') // the one place the bridge reads them from
 const FILES = ['config.json', 'generation_config.json', 'preprocessor_config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']
 const MODELS = ['onnx-community/moonshine-base-ONNX', ...(process.argv.includes('--fast') ? [] : ['Xenova/whisper-base'])]
 const mb = (n) => (n / 1048576).toFixed(1) + ' MB'

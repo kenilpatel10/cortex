@@ -7,7 +7,7 @@ export function mock(dir) {
     const u = new URL(q.url, 'http://x'), p = u.pathname, J = (c, o) => { s.writeHead(c, { 'content-type': 'application/json' }); s.end(JSON.stringify(o)) }
     log(`${q.method} ${q.url} auth=${q.headers.authorization ? 'yes' : 'no'} ${q.method === 'POST' ? b.slice(0, 2000) : ''}`)
     // the hub: open pull requests
-    if (p === '/hub/api/prs') return J(200, [{ id: 722, repoId: 'r1', repoName: 'shop', title: 'Feature 50358: checkout total', source: 'feature/pr-branch', target: 'master', author: { name: 'Jay Shah' } }, { id: 800, repoId: 'r2', repoName: 'not-on-this-computer', title: 'Other', source: 'feature/other', target: 'master' }])
+    if (p === '/hub/api/prs') return J(200, [{ id: 722, repoId: 'r1', repoName: 'shop', title: 'Feature 50358: checkout total', source: 'feature/pr-branch', target: 'master', author: { name: 'Jay Shah' }, webUrl: 'https://dev.azure.com/Org/Proj/_git/shop/pullrequest/722' }, { id: 800, repoId: 'r2', repoName: 'not-on-this-computer', title: 'Other', source: 'feature/other', target: 'master' }])
     if (p.startsWith('/hub/')) return J(200, {})
     // GitHub
     if (p.startsWith('/gh/') && q.headers.authorization !== 'Bearer GH-TOKEN-1') return J(401, { message: 'Bad credentials' })
