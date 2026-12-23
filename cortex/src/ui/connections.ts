@@ -8,7 +8,7 @@ export function mountConnections(parent: HTMLElement, pill: HTMLElement, refresh
   const pop = h('div', 'conn glass'); pop.hidden = true; parent.appendChild(pop)
   const draw = () => {
     const o = store.get('org'), s = o?.sources ?? []
-    patch(pop, `<header><b>Connections</b><button data-refresh>Refresh now</button></header>` + (o?.source === 'mock' ? '<p class="warn">Bridge is not reachable, so this is sample data. Start it with <code>./lead-hub.sh</code>.</p>' : '') +
+    patch(pop, `<header><b>Connections</b><button data-refresh>Refresh now</button></header>` + (o?.source === 'mock' ? '<p class="warn">Cortex cannot reach its helper program, so this is sample data. Close Cortex and open it again.</p>' : '') +
       s.map((x) => `<div class="src ${x.state}"><i></i><div><b>${esc(x.name)}</b><span>${esc(x.detail)}</span>${x.fix ? `<code data-copy="${esc(x.fix)}" title="Click to copy">${esc(x.fix)}</code>` : ''}</div>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</div>`).join(''))
   }
   pill.addEventListener('click', () => { pop.hidden = !pop.hidden; draw() })

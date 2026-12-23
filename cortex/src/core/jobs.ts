@@ -1,13 +1,13 @@
 import { pushLocal } from './notify'
 import { aosSignIn } from './aos'
 
-/** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (lead-hub/jobs.mjs) does the steps and follows them; this is its live state. */
+/** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (bridge/jobs.mjs) does the steps and follows them; this is its live state. */
 export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
 export interface Job {
   id: string; at: number; /** done: finished, with nothing left to follow (a sent message). */ state: 'ready' | 'running' | 'active' | 'done'; title: string; said: string; steps: JobStep[]; grave?: boolean; startsAt?: number; pending?: string
   ticket?: string; tfs?: { title: string; type: string; state: string }; project?: { name: string } | null; branch?: string; fresh?: boolean; change?: boolean; folder?: string; tile?: string; server?: { port: number; url: string }
   told?: { at: number; text: string }[]
-  /** Which kind of job this is (lead-hub/jobs/kinds), and how long it counts down. */
+  /** Which kind of job this is (bridge/jobs/kinds), and how long it counts down. */
   kind?: string; auto?: number
   /** A new TFS item: what will be created, the kinds TFS has, and the line of facts under it. */
   make?: Record<string, string>; kinds?: string[]; facts?: string; twin?: string

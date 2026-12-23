@@ -144,7 +144,7 @@ async function sync_(force = false) {
   try { setOrg(await live.load(force)); adapter = live; store.set('sync', { state: 'ok', at: Date.now() }) }
   catch (e) {
     if (!store.get('org')) { store.set('org', await snapshot(mock, 'mock')); adapter = mock }
-    store.set('sync', { state: navigator.onLine ? 'error' : 'offline', at: Date.now(), error: 'Bridge not reachable: start it with ./lead-hub.sh' })
+    store.set('sync', { state: navigator.onLine ? 'error' : 'offline', at: Date.now(), error: 'Cortex cannot reach its helper program. Close Cortex and open it again.' })
     if (store.get('org')?.source === 'mock' && !retry) retry = window.setTimeout(() => { retry = 0; void sync_() }, 5000) // keep trying until real data arrives
   }
 }

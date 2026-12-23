@@ -1,4 +1,4 @@
-// The saved checks for the works (lead-hub/works). Each case is a story: an item is added, started, and a pretend worker
+// The saved checks for the works (bridge/works). Each case is a story: an item is added, started, and a pretend worker
 // writes evidence files the way a Claude terminal would. Everything runs on the throwaway project of test/run.mjs.
 //   node test/run.mjs works      only these
 // To add a case: { name: 'works: ...', run(t, since) } returning a sentence when something is wrong.

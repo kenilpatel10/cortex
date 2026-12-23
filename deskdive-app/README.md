@@ -4,7 +4,7 @@
 in a throwaway Docker container, because the project's ready-made v0.2.0 download needs a newer system than Ubuntu 24.04.
 The source that was read and built is in `../vendor-review/DeskDive`.
 
-Cortex starts it only while a screen task runs (`lead-hub/desk.mjs`), with no model and no API keys. Claude does the thinking.
+Cortex starts it only while a screen task runs (`bridge/desk.mjs`), with no model and no API keys. Claude does the thinking.
 It is started as `deskdive mcp --headless`: DeskDive's own bar (the pill) stays off, and Cortex shows its own sign instead (the brain at the top centre with Stop,
 a box to type in, and the marks on the screen: `cortex/desktop/askbar.cjs`). Without Cortex's overlay (`CORTEX_NO_OVERLAY`) it is started with its pill as before.
 It needs the "Ubuntu on Xorg" login. On Wayland it sees a black screen.

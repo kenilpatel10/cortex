@@ -1,7 +1,7 @@
 import { getDay, ymd } from './dayapi'
 import type { OrgSnapshot } from './models'
 
-/** Counts of your own Claude use on this computer (see lead-hub/usage.mjs). */
+/** Counts of your own Claude use on this computer (see bridge/usage.mjs). */
 export interface Usage { ok: boolean; error?: string; at: number; today: string; windowDays: number; h5: { out: number; replies: number }; days: Record<string, { out: number; in: number; cache: number; replies: number }>; models: Record<string, { out: number; replies: number }>; projects: Record<string, { out: number; replies: number }>; skills: [string, number][] }
 export const loadUsage = async (): Promise<Usage | null> => { try { return (await (await fetch('/api/usage', { cache: 'no-store' })).json()) as Usage } catch { return null } }
 

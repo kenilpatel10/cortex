@@ -1,5 +1,5 @@
 // The phone app at phone size, against the pretend bridge: every tab, Ask, a job, a list, a session and the day.
-//   node test/page/phone.mjs <bridge port> <phone port> <out dir>     (ports from `node test/run.mjs --serve` in lead-hub; never the real ones)
+//   node test/page/phone.mjs <bridge port> <phone port> <out dir>     (ports from `node test/run.mjs --serve` in bridge; never the real ones)
 // Prints what each step saw and ends with FAILED lines, if any. Pictures are saved in <out dir>.
 import { writeFileSync, mkdirSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import path from 'node:path'
 const [bp, pp, out] = process.argv.slice(2); if (!bp || !pp || !out || bp === '4318' || pp === '4320') { console.error('usage: phone.mjs <pretend bridge port> <pretend phone port> <out dir>'); process.exit(1) }

@@ -1,6 +1,6 @@
 import { desktop } from './notify'
 
-/** Cortex on your screen: the state of the one task that may be using your screen, and the few things you can ask of it. DeskDive does the looking and clicking; the bridge (lead-hub/drive.mjs) plans and asks. */
+/** Cortex on your screen: the state of the one task that may be using your screen, and the few things you can ask of it. DeskDive does the looking and clicking; the bridge (bridge/drive.mjs) plans and asks. */
 export type ScreenMode = 'guide' | 'step' | 'drive'
 export interface ScreenAsk { id: string; kind: 'allow' | 'ask' | 'paused' | 'yours'; text: string; why?: string; typed?: string }
 export interface ScreenStep { text: string; state: 'done' | 'failed' | 'refused' | 'shown'; why?: string }

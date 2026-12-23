@@ -6,7 +6,7 @@ Install and first start are described in the README one folder up.
     npm ci
     npm run build         # type check and production build into dist/
     npm test              # routing and no-AI tests
-    npm run desktop:run   # the desktop app; it starts the bridge in ../lead-hub by itself
+    npm run desktop:run   # the desktop app; it starts the bridge in ../bridge by itself
     npm run dev           # the screen alone on http://localhost:5180, with sample data when the bridge is not running
 
 - `src/views/` one file per view, registered in `views/registry.ts`

@@ -1,6 +1,6 @@
 import { pushLocal } from './notify'
 
-/** The works: any bug, improvement or question, worked through a playbook of principles. The bridge (lead-hub/works) keeps the items and judges each step's evidence; this is its live state. */
+/** The works: any bug, improvement or question, worked through a playbook of principles. The bridge (bridge/works) keeps the items and judges each step's evidence; this is its live state. */
 export type StepState = 'todo' | 'done' | 'skipped' | 'blocked' | 'rejected' | 'waiting'
 export interface WStep { id: string; stage: string; title: string; must: boolean; principles: string[]; skills: string[]; needs: string[]; /** The project's own rules that apply to this step. */ house?: string[]; state: StepState; note: string; evidence?: string; named?: string[]; at?: number }
 export interface WLog { at: string; step: string; decision: string; reason: string; evidence: string; result: string }

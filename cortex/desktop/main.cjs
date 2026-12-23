@@ -8,7 +8,7 @@ const { app, BrowserWindow, Menu, Tray, nativeImage, shell, session, ipcMain, gl
 if (process.platform === 'linux') { app.commandLine.appendSwitch('class', 'cortex'); try { app.setDesktopName('cortex.desktop') } catch { /* older Electron */ } }
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process')
 const aos = require('./aos.cjs')
-const ROOT = path.join(__dirname, '..'), DIST = path.join(ROOT, 'dist'), BRIDGE = path.resolve(ROOT, '..', 'lead-hub', 'bridge.mjs'), BPORT = +(process.env.LEAD_HUB_PORT || 4318), PORT = +(process.env.CORTEX_PORT || 5181)
+const ROOT = path.join(__dirname, '..'), DIST = path.join(ROOT, 'dist'), BRIDGE = path.resolve(ROOT, '..', 'bridge', 'bridge.mjs'), BPORT = +(process.env.LEAD_HUB_PORT || 4318), PORT = +(process.env.CORTEX_PORT || 5181)
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.glsl': 'text/plain' }
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'cortex.desktop')
 const hiddenStart = process.argv.includes('--hidden')

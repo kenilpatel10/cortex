@@ -49,13 +49,13 @@ On its first start Cortex adds itself to "start at login". Turn that off from it
 | Folder | What it is |
 | --- | --- |
 | `cortex/` | The app: screen (Vite, TypeScript, Three.js) and the desktop shell (Electron, `desktop/main.cjs`) |
-| `lead-hub/` | The helper program ("bridge") on port 4318 that reads your services, runs jobs and Works, and serves the phone on 4320. Plain Node, no packages |
+| `bridge/` | The helper program ("bridge") on port 4318 that reads your services, runs jobs and Works, and serves the phone on 4320. Plain Node, no packages |
 | `deskdive-app/` | DeskDive, the screen-control program (built from https://github.com/lymvista/DeskDive, MIT or Apache-2.0), with our small patch |
 | `scripts/` | Helper scripts |
 
 ## For developers
 
-    cd lead-hub && node test/run.mjs      # bridge tests, against pretend services only
+    cd bridge && node test/run.mjs         # bridge tests, against pretend services only
     cd cortex && npm test && npm run build
     cd cortex && npm run dev              # the screen alone on http://localhost:5180
 
