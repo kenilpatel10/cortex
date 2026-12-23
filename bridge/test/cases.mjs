@@ -437,6 +437,9 @@ export default [
         const w = await till((x) => x.tag === 'job-' + a.job.id); await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
         if (!w || w.tab !== 'work' || !/Waits for your/.test(w.title)) return 'a job that waits for you did not ring: ' + JSON.stringify(w)
         const before = got.length; await t.bridge('/api/phone', { notify: { title: 'PR 722', body: 'Mira approved', tag: 'n1' } }); const f = await till((x) => x.tag === 'n1'); if (!f || f.body !== 'Mira approved') return 'a notice from the computer was not passed on'
+        // a review started from the phone rings there when the hub has finished it, with the verdict
+        const rs = await t.phone('/p/work/review', { id: 722, do: 'start', mode: 'quick' }, t.token); if (!rs.ok) return 'the review did not start: ' + JSON.stringify(rs)
+        const rung = await till((x) => x.tag === 'review722'); if (!rung || rung.title !== 'Review of PR 722 is ready' || !/^Approve: 0 blocker, 0 major, 0 minor\. Feature 50358/.test(rung.body)) return 'the end of a review did not ring on the phone: ' + JSON.stringify(rung)
         if ((await t.phone('/p/push', { off: true }, t.token)).on) return 'turning it off did not work'
         const cnt = got.length; await t.bridge('/api/phone', { notify: { title: 'x', body: 'y', tag: 'n2' } }); await nap(700); if (got.length !== cnt || before < 3) return 'something was sent after it was turned off'
       } finally { srv.close(); await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }

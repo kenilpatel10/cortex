@@ -275,6 +275,25 @@ function prClick(e: Event) {
   else if (k === 'unpost') { prPlan = null; prMsg = ''; drawPr() } else if (k === 'posted') { prPlan = null; prDone = null; prTab = 'review'; void openPr(prId, true) }
 }
 
+// ---- the phone's own Back (the gesture or the button) closes what is open on top, and only leaves the app when nothing is.
+// Each screen that opens adds one step to the history; closing it by its own button takes that step away again, so the two never drift apart.
+function backLayers() {
+  const LAYERS: [string, string][] = [['#sheet', '#sheet [data-back]'], ['#asks', '[data-askx]'], ['#prd', '[data-prx]'], ['#tmd', '[data-tmx]'], ['#pg', '[data-pgx]']]
+  let byBack = 0, skip = 0
+  const z = (e: HTMLElement) => Number(getComputedStyle(e).zIndex) || 0
+  for (const [sel] of LAYERS) { let was = !$(sel).hidden; new MutationObserver(() => {
+    const now = !$(sel).hidden; if (now === was) return; was = now // "hidden" written again without a change is not an opening or a closing
+    if (now) return void history.pushState({ cx: sel }, '')
+    if (byBack > 0) byBack--; else { skip++; history.back() } // closed by its own button: drop its step
+  }).observe($(sel), { attributes: true, attributeFilter: ['hidden'] }) }
+  window.addEventListener('popstate', () => {
+    if (skip > 0) return void skip--
+    const open = LAYERS.map(([sel, x], i) => ({ e: $(sel), x, i })).filter((l) => !l.e.hidden).sort((a, b) => z(b.e) - z(a.e) || a.i - b.i)[0]; if (!open) return
+    byBack++; $(open.x).click()
+    if (!open.e.hidden) { byBack--; history.pushState({ cx: 'stay' }, '') } // Back inside a screen (out of Post to Azure): the screen stays, and so does its step
+  })
+}
+
 // ---- the team: a card per person, and one person in three tabs (Today, Work items, Pull requests). It only reads.
 interface Mate { name: string; ini: string; prs: number; wait: number; bad: number; owes: number; day: { n: number; done: number; planned: number; pct: number; state: string } | null }
 interface TeamV { cad: boolean; sum: { k: string; v: string; c?: string }[]; people: Mate[] }
@@ -462,6 +481,7 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
   $('[data-prx]').addEventListener('click', () => { if (prPlan && !prDone) { prPlan = null; prMsg = ''; drawPr() } else closePr() }); $('[data-prr]').addEventListener('click', () => { if (prId && !prPlan) void openPr(prId, true) })
   $('#prd').addEventListener('click', prClick)
+  backLayers()
   $('[data-tmx]').addEventListener('click', closeTm); $('[data-tmr]').addEventListener('click', () => { if (tmName) void openTm(tmName, true) })
   $('#tmd').addEventListener('click', (e) => { const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-tmtab]'), say = t.closest<HTMLElement>('[data-tmsay]')
     if (tab) { tmTab = tab.dataset.tmtab as TmTab; drawTm(); $('#tmb').scrollTop = 0 }
