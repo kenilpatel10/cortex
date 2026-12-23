@@ -319,13 +319,65 @@ export async function prDetail(id) {
   const az = await azure(); if (!az?.ok) return { ok: false, error: az?.error || 'Pull requests could not be read.' }
   const p = (az.prs || []).find((x) => String(x.id) === String(id)); if (!p) return { ok: false, error: `Pull request ${cut(id, 12)} is not among the open ones. It may be merged, closed or a draft.` }
   const base = `/api/prs/${encodeURIComponent(p.rid)}/${p.id}`, none = { ok: false, json: null }
-  const [d, th, rv] = await Promise.all([hubReq('GET', base).catch(() => none), hubReq('GET', base + '/threads').catch(() => none), p.review?.last?.id ? hubReq('GET', '/api/reviews/' + p.review.last.id).catch(() => none) : none])
+  const [d, th] = await Promise.all([hubReq('GET', base).catch(() => none), hubReq('GET', base + '/threads').catch(() => none)])
+  // the hub's own answer for this one pull request is newer than the list, and is there also when the list is read from the hub's file
+  const rw = d.ok && d.json?.review ? d.json.review : p.review, lastId = rw?.last?.id, actId = rw?.active?.id
+  const [rv, ac] = await Promise.all([lastId ? hubReq('GET', '/api/reviews/' + lastId).catch(() => none) : none, actId ? hubReq('GET', '/api/reviews/' + actId).catch(() => none) : none])
   const open = new Set(['active', 'pending'])
   const threads = th.ok && Array.isArray(th.json?.threads) ? th.json.threads.map((t) => { const c = (t.comments || []).filter((x) => !x.system); return c.length ? { status: cut(t.status, 20), open: open.has(t.status), file: cut(t.file, 200), line: +t.line || 0, by: cut(c[0].author?.name, 60), text: cut(c[0].content, 600), at: Date.parse(t.updatedAt || t.createdAt) || 0, replies: c.length - 1, last: c.length > 1 ? { by: cut(c.at(-1).author?.name, 60), text: cut(c.at(-1).content, 300) } : null } : null }).filter(Boolean).sort((a, b) => +b.open - +a.open || b.at - a.at).slice(0, 40) : null
-  const r = rv.ok && rv.json ? rv.json : null, fl = r ? (Array.isArray(r.findings?.findings) ? r.findings.findings : []).filter((f) => f?.triage?.state !== 'drop') : null, rank = { BLOCKER: 0, MAJOR: 1, MINOR: 2 } // a finding the lead dropped in the hub is not shown
+  const r = rv.ok && rv.json ? rv.json : null, fl = r ? (Array.isArray(r.findings?.findings) ? r.findings.findings : []) : null, sg = r && Array.isArray(r.findings?.suggestions) ? r.findings.suggestions : [], rank = { BLOCKER: 0, MAJOR: 1, MINOR: 2 }
   return { ok: true, pr: { ...p, description: d.ok ? cut(d.json?.description, 4000) : '', threadList: threads,
-    review: p.review?.last || p.review?.active ? { active: p.review.active || null, last: p.review.last ? { ...p.review.last, at: Date.parse(r?.endedAt || r?.finishedAt || r?.createdAt || '') || 0, verdict: cut(r?.live?.verdict || r?.verdict || p.review.last.verdict, 40),
-      findings: fl ? fl.map((f) => ({ sev: cut(f.severity, 10).toUpperCase(), title: cut(f.title, 240), file: cut(f.file, 200), line: +f.line || 0, failure: cut(f.failure, 700), fix: cut(f.fix, 700) })).sort((a, b) => (rank[a.sev] ?? 3) - (rank[b.sev] ?? 3)).slice(0, 40) : null } : null } : null } }
+    review: rw?.last || rw?.active ? { active: rw.active ? { id: +rw.active.id, status: cut(rw.active.status, 20), mode: cut(ac.json?.mode || rw.active.mode, 20), phase: cut(ac.json?.phase || rw.active.phase, 80), at: Date.parse(ac.json?.startedAt || ac.json?.queuedAt || '') || 0 } : null,
+      last: rw.last ? { id: +rw.last.id, status: cut(rw.last.status || 'done', 20), counts: rw.last.counts || null, mode: cut(r?.mode, 20), at: Date.parse(r?.endedAt || r?.startedAt || r?.queuedAt || '') || 0, verdict: cut(r?.live?.verdict || r?.verdict || rw.last.verdict, 40),
+        // each finding with what the lead decided about it in the hub (keep, drop or nothing yet), whether it is already a comment in Azure, and whether its code changed since
+        findings: fl ? fl.map((f) => ({ id: cut(f.id, 40), sev: cut(f.severity, 12).toUpperCase(), title: cut(f.title, 240), file: cut(f.file, 200), line: +f.line || 0, failure: cut(f.failure, 700), fix: cut(f.fix, 700), state: f.triage?.state === 'keep' || f.triage?.state === 'drop' ? f.triage.state : '', posted: !!f.triage?.azureThreadId, mine: !!f.triage?.custom, outdated: ['changed', 'gone', 'wrong'].includes(f.anchor?.state) })).sort((a, b) => (rank[a.sev] ?? 3) - (rank[b.sev] ?? 3)).slice(0, 60) : null,
+        suggestions: sg.map((x) => ({ id: cut(x.id, 40), kind: cut(x.kind, 12), title: cut(x.title, 240), file: cut(x.file, 200), line: +x.line || 0, existing: cut(x.existing, 300), detail: cut(x.detail, 700), effort: cut(x.effort, 2) })).slice(0, 20) } : null } : null } }
+}
+/** The hub's own review of one open pull request, from the phone: start one, stop it, keep or drop a finding, make a suggestion a comment, see what would be posted, and post it.
+ *  Every call names the pull request, and a review that is not of that pull request is refused. Only post() writes to Azure, and only what the phone chose and pressed twice for. */
+const hubSay = (r, what) => r.status === 401 ? 'The review hub asks you to sign in. Check Setup, Connections, Pull requests and reviews.' : !r.status ? 'The review hub could not be reached from your computer.' : cut(r.json?.message || r.json?.error, 300) || `${what} did not work (${r.status}).`
+async function prFor(id) {
+  if (!isOn('azure')) return { why: 'Pull requests and reviews are switched off in Setup.' }
+  const az = await azure(); if (!az?.ok) return { why: az?.error || 'Pull requests could not be read.' }
+  const p = (az.prs || []).find((x) => String(x.id) === String(id)); return p ? { p } : { why: `Pull request ${cut(id, 12)} is not among the open ones.` }
+}
+async function reviewFor(id, rid) {
+  const a = await prFor(id); if (!a.p) return a; if (!/^\d{1,9}$/.test(String(rid ?? ''))) return { why: 'Which review?' }
+  const r = await hubReq('GET', '/api/reviews/' + rid); if (!r.ok || !r.json) return { why: hubSay(r, 'Reading the review') }
+  return String(r.json.repoId) === String(a.p.rid) && Number(r.json.prId) === Number(a.p.id) ? { p: a.p, r: r.json } : { why: 'That review is not of this pull request.' }
+}
+const planOf = (j) => ({ stale: !!j.stale, vote: [10, 5, 0, -5, -10].includes(j.currentVote) ? j.currentVote : 0, suggested: [10, 5, 0, -5, -10].includes(j.suggestedVote) ? j.suggestedVote : null, me: cut(j.me?.name, 80),
+  items: (j.items || []).map((i) => ({ key: cut(i.key, 40), sev: cut(i.severity, 12).toUpperCase(), title: cut(i.title, 240), where: i.file ? cut(i.file, 200) + (i.line ? ':' + i.line : '') : '', inline: !!i.inline, outdated: !!i.outdated, posted: !!i.alreadyPosted, state: i.state === 'keep' ? 'keep' : '', text: cut(i.content, 3000) })),
+  resolve: (j.resolve || []).map((x) => ({ key: cut(x.key, 60), kind: cut(x.kind, 12), title: cut(x.title, 240), text: cut(x.content, 3000), done: !!x.alreadyResolved })) })
+export const hubReview = {
+  async start(id, mode) {
+    const a = await prFor(id); if (!a.p) return { ok: false, why: a.why }
+    const r = await hubReq('POST', `/api/prs/${encodeURIComponent(a.p.rid)}/${a.p.id}/review`, { mode: ['quick', 'recheck'].includes(mode) ? mode : 'full' }); azCache.at = 0
+    return r.ok && r.json?.id ? { ok: true, review: { id: +r.json.id, status: cut(r.json.status, 20), phase: cut(r.json.phase, 80) } } : { ok: false, why: hubSay(r, 'Starting the review') }
+  },
+  async state(id, rid) { const a = await reviewFor(id, rid); return a.r ? { ok: true, status: cut(a.r.status, 20), phase: cut(a.r.phase, 80), verdict: cut(a.r.verdict, 40), counts: a.r.counts || null, title: cut(a.p.title, 120) } : { ok: false, why: a.why } },
+  async cancel(id, rid) { const a = await reviewFor(id, rid); if (!a.r) return { ok: false, why: a.why }; const r = await hubReq('POST', `/api/reviews/${+rid}/cancel`, {}); azCache.at = 0; return r.ok ? { ok: true } : { ok: false, why: hubSay(r, 'Stopping the review') } },
+  async mark(id, rid, fid, state) {
+    const a = await reviewFor(id, rid); if (!a.r) return { ok: false, why: a.why }; if (!/^[\w.:-]{1,40}$/.test(String(fid ?? '')) || !['keep', 'drop', ''].includes(state)) return { ok: false, why: 'Which finding, and keep or drop?' }
+    const r = await hubReq('PUT', `/api/reviews/${+rid}/findings/${encodeURIComponent(fid)}`, { state: state || null }); return r.ok ? { ok: true } : { ok: false, why: hubSay(r, 'Marking the finding') }
+  },
+  /** A suggestion of the review becomes a comment of your own in the hub (marked non-blocking), so it can be posted with the findings. Taken from the review itself, never from the phone's words. */
+  async adopt(id, rid, sid) {
+    const a = await reviewFor(id, rid); if (!a.r) return { ok: false, why: a.why }; const x = (a.r.findings?.suggestions || []).find((q) => String(q.id) === String(sid)); if (!x) return { ok: false, why: 'That suggestion is not in this review.' }
+    const r = await hubReq('POST', `/api/reviews/${+rid}/findings`, { severity: 'SUGGESTION', title: cut(x.title, 300), file: cut(x.file, 300) || undefined, line: +x.line || undefined, fix: cut([x.detail, x.existing && 'Existing code: ' + x.existing].filter(Boolean).join('\n\n'), 3500) })
+    return r.ok ? { ok: true } : { ok: false, why: hubSay(r, 'Adding the suggestion') }
+  },
+  async preview(id, rid) { const a = await reviewFor(id, rid); if (!a.r) return { ok: false, why: a.why }; const r = await hubReq('GET', `/api/reviews/${+rid}/post-preview`); return r.ok && r.json ? { ok: true, plan: planOf(r.json), url: a.p.url } : { ok: false, why: hubSay(r, 'Reading what would be posted') } },
+  /** Writes to Azure as you: the chosen comments and, when given, your vote. Only keys the hub itself offers now are passed on, and one already posted is never posted again. */
+  async post(id, rid, keys, vote) {
+    const pv = await hubReview.preview(id, rid); if (!pv.ok) return pv
+    const can = new Set([...pv.plan.items.filter((i) => !i.posted).map((i) => i.key), ...pv.plan.resolve.filter((x) => !x.done).map((x) => x.key)]), pick = [...new Set((Array.isArray(keys) ? keys : []).map(String))].filter((k) => can.has(k))
+    const v = vote === null || vote === undefined ? null : [10, 5, 0, -5, -10].includes(vote) ? vote : NaN; if (Number.isNaN(v)) return { ok: false, why: 'That vote is not one Azure knows.' }
+    if (!pick.length && v === null) return { ok: false, why: 'Nothing was chosen to post.' }
+    const r = await hubReq('POST', `/api/reviews/${+rid}/post`, { confirm: true, keys: pick, vote: v, summary: null }); azCache.at = 0
+    if (!r.ok || !Array.isArray(r.json?.results)) return { ok: false, why: hubSay(r, 'Posting to Azure') }
+    return { ok: true, results: r.json.results.map((x) => ({ key: cut(x.key, 60), ok: !!x.ok, why: cut(x.error || x.skipped, 300) })), url: pv.url }
+  },
 }
 export async function azure() {
   if (azCache.data && Date.now() - azCache.at < 20000) return azCache.data
@@ -511,7 +563,7 @@ const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idl
   else if (j.do === 'answer' && S.ask?.id === j.id) S = j.yes ? { ...S, phase: 'done', ask: null, say: 'Done', steps: [...S.steps, { text: S.ask.text, state: 'done' }] } : { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   else if (j.do === 'stop') S = { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   return { ok: true, ...S } } } })() : null
-workInit({ drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
+workInit({ review: hubReview, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
 void jobsInit({ sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Pull requests and reviews'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }

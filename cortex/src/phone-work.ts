@@ -11,14 +11,16 @@ interface DayV { date: string; goal: string; closed: boolean; items: { title: st
 interface Tk { id: string; title: string; type: string; state: string; who: string; stage: string }
 interface Listing { title: string; states: { name: string; n: number }[]; stages: { name: string; n: number }[]; items: Tk[] }
 interface Tone { t: string; c: string }
-interface Pr { id: number; title: string; repo: string; author: string; source: string; target: string; at: number; url: string; here: boolean; mine: boolean; vote: Tone | null; running: string; desc: string; wi: string[]
+interface Fd { id: string; sev: string; c: string; title: string; where: string; failure: string; fix: string; state: string; posted: boolean; mine: boolean; outdated: boolean }
+interface Plan { stale: boolean; vote: number; suggested: number | null; me: string; items: { key: string; sev: string; title: string; where: string; inline: boolean; outdated: boolean; posted: boolean; state: string; text: string }[]; resolve: { key: string; kind: string; title: string; text: string; done: boolean }[] }
+interface Pr { id: number; title: string; repo: string; author: string; source: string; target: string; at: number; url: string; here: boolean; mine: boolean; vote: Tone | null; running: { id: number; mode: string; phase: string; at: number } | null; desc: string; wi: string[]
   facts: { k: string; v: string; sub?: string; c?: string }[]; reviewers: { name: string; t: string; c: string; req: boolean }[]
-  review: { t: string; c: string; at: number; counts: { k: string; n: number }[]; findings: { sev: string; c: string; title: string; where: string; failure: string; fix: string }[] | null } | null
+  review: { id: number; t: string; c: string; at: number; mode: string; counts: { k: string; n: number }[]; findings: Fd[] | null; suggestions: { id: string; kind: string; title: string; where: string; detail: string; existing: string; effort: string; added: boolean }[] } | null
   threads: { open: boolean; where: string; by: string; text: string; at: number; replies: number; last: { by: string; text: string } | null }[] | null }
 interface Row { go?: string; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
 interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
 interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
-interface Got { pr?: Pr; hint?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
+interface Got { pr?: Pr; hint?: string; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
 interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
 export type Tab = 'brain' | 'work' | 'sessions' | 'home'
 type Seg = 'need' | 'run' | 'done'
@@ -177,29 +179,99 @@ async function openPage(name: string, again = false) {
   box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? `<p class="empty">${esc(r.hint ?? 'Tap a line to ask Cortex about it.')}</p>` : '')
 }
 
-// ---- one pull request: what it is, where it stands, who reviews it, what the last review found and what is being discussed. It only reads.
-// Three things can be done from it: a review on your computer (a job, with its countdown and Cancel), its own page in the browser, and a question
-let prId = 0
-const closePr = () => { prId = 0; $('#prd').hidden = true }
+// ---- one pull request, in three tabs: Overview (what it is and where it stands), Review (the review hub's own review: start it, keep or drop each finding,
+// make a suggestion a comment) and Comments (what is being discussed). Reading changes nothing. Keep, drop and adopt change only the hub's own notes.
+// Post to Azure is the one thing others see: it shows the exact words first, sends only what is ticked, and needs a second press.
+type PrTab = 'over' | 'review' | 'talk'
+let prId = 0, prX: Pr | null = null, prTab: PrTab = 'over', prPlan: Plan | null = null, prDone: Got | null = null, prMsg = '', prBusy = false, prPoll = 0, prSure = 0, prVote: number | null = null
+const fdOpen = new Set<string>(), prPick = new Set<string>()
+const VOTES: [number | null, string][] = [[null, 'Leave my vote'], [10, 'Approve'], [5, 'Approve with suggestions'], [-5, 'Wait for author'], [-10, 'Reject']]
+const closePr = () => { prId = 0; prX = null; prPlan = null; prDone = null; prMsg = ''; clearTimeout(prPoll); $('#prd').hidden = true }
+const sevName = (s: string) => s ? s[0] + s.slice(1).toLowerCase() : ''
+const since = (t: number) => (t ? ago(t) + (ago(t) === 'now' ? '' : ' ago') : '')
 async function openPr(id: number, again = false) {
-  prId = id; const p = $('#prd'), box = $('#prb'), bar = $('#pra'); p.hidden = false
-  if (!again) { p.querySelector('header b')!.textContent = 'PR ' + id; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld('Reading the pull request…'); minis(box); box.scrollTop = 0; bar.hidden = true }
-  const r = await call('pr', { id }); if (prId !== id) return
-  if (!r.ok || !r.pr) { box.innerHTML = `<p class="empty">${esc(r.why ?? 'That pull request could not be read.')}</p>`; bar.hidden = true; return }
-  const x = r.pr, sec = (name: string, n: number | null, body: string) => `<h2>${esc(name)}${n ? `<b>${n}</b>` : ''}</h2>${body}`, none = (t: string) => `<p class="empty">${esc(t)}</p>`
+  if (prId !== id) { prTab = 'over'; prPlan = null; prDone = null; prMsg = ''; fdOpen.clear() }
+  prId = id; clearTimeout(prPoll); const p = $('#prd'), box = $('#prb'); p.hidden = false
+  if (!again) { p.querySelector('header b')!.textContent = 'PR ' + id; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld('Reading the pull request…'); minis(box); box.scrollTop = 0; $('#pra').hidden = true; $('#prt').hidden = true }
+  const r = await call('pr', { id, fresh: again }); if (prId !== id) return
+  if (!r.ok || !r.pr) { if (again && prX) { prMsg = r.why ?? 'That pull request could not be read again.'; return drawPr() } box.innerHTML = `<p class="empty">${esc(r.why ?? 'That pull request could not be read.')}</p>`; $('#pra').hidden = true; $('#prt').hidden = true; return }
+  prX = r.pr; drawPr()
+  if (prX.running) prPoll = window.setTimeout(() => { if (prId === id && !prPlan && !document.hidden) void openPr(id, true); else if (prId === id) prPoll = window.setTimeout(() => void openPr(id, true), 5000) }, 5000) // a working review is read again every few seconds
+}
+/** One action on the hub's review, then the pull request is read again. */
+async function rvDo(b: Record<string, unknown>) {
+  if (prBusy || !prId) return; prBusy = true; prMsg = ''; drawPr(); const id = prId, r = await call('review', { id, ...b }); prBusy = false; if (prId !== id) return
+  if (!r.ok) prMsg = r.why ?? 'That did not work.'; await openPr(id, true)
+}
+async function openPost() {
+  if (!prX?.review || prBusy) return; prBusy = true; prMsg = ''; drawPr(); const id = prId, r = await call('review', { id, do: 'preview', rid: prX.review.id }); prBusy = false; if (prId !== id) return
+  if (!r.ok || !r.plan) { prMsg = r.why ?? 'What would be posted could not be read.'; return drawPr() }
+  prPlan = r.plan; prDone = null; prVote = null; prSure = 0; prPick.clear(); for (const i of r.plan.items) if (i.state === 'keep' && !i.posted && !i.outdated) prPick.add(i.key)
+  drawPr(); $('#prb').scrollTop = 0
+}
+async function sendPost() {
+  if (!prX?.review || !prPlan || prBusy) return
+  if (Date.now() - prSure > 6000) { prSure = Date.now(); drawPr(); return void setTimeout(() => { if (prPlan && !prBusy && Date.now() - prSure >= 6000) drawPr() }, 6100) } // the first press only arms it
+  prBusy = true; drawPr(); const id = prId, r = await call('review', { id, do: 'post', rid: prX.review.id, keys: [...prPick], vote: prVote, sure: true }); prBusy = false; prSure = 0; if (prId !== id) return
+  if (!r.ok) { prMsg = r.why ?? 'Posting did not work. Nothing may have been sent.'; return drawPr() }
+  prDone = r; drawPr(); $('#prb').scrollTop = 0
+}
+function drawPr() {
+  const x = prX; if (!x) return; const p = $('#prd'), box = $('#prb'), bar = $('#pra'), tabs = $('#prt'), top = box.scrollTop
+  const sec = (name: string, n: number | null, body: string) => `<h2>${esc(name)}${n ? `<b>${n}</b>` : ''}</h2>${body}`, none = (t: string) => `<p class="empty">${esc(t)}</p>`, msg = prMsg ? `<p class="prm">${pi('warn', 15)}${esc(prMsg)}</p>` : ''
   p.querySelector('header small')!.textContent = x.repo
-  const fnd = x.review?.findings, open = (x.threads ?? []).filter((t) => t.open), shut = (x.threads ?? []).length - open.length
-  box.innerHTML = `<div class="prh"><h1>${esc(x.title)}</h1><p>${esc([x.author, x.at ? 'opened ' + ago(x.at) + (ago(x.at) === 'now' ? '' : ' ago') : ''].filter(Boolean).join(' · '))}</p><p class="br"><code>${esc(x.source)}</code>${pi('next', 13)}<code>${esc(x.target)}</code></p>${x.vote ? `<div class="tg"><u class="${esc(x.vote.c)}">${esc(x.vote.t)}</u></div>` : ''}</div>`
-    + `<div class="prf">${x.facts.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b>${f.sub ? `<em>${esc(f.sub)}</em>` : ''}</div>`).join('')}</div>`
-    + sec('Last review', null, x.running ? none('A review is running on the review hub now.') : x.review ? `<div class="prv"><b class="${esc(x.review.c)}">${esc(x.review.t)}</b><span>${x.review.counts.map((c) => `${c.n} ${esc(c.k.toLowerCase())}`).join(' · ')}${x.review.at ? ' · ' + esc(ago(x.review.at)) + (ago(x.review.at) === 'now' ? '' : ' ago') : ''}</span></div>`
-      + (fnd?.length ? fnd.map((f) => `<details class="fd"><summary><u class="${esc(f.c)}">${esc(f.sev[0] + f.sev.slice(1).toLowerCase())}</u><span>${esc(f.title)}</span></summary>${f.where ? `<code>${esc(f.where)}</code>` : ''}${f.failure ? `<p><small>What goes wrong</small>${esc(f.failure)}</p>` : ''}${f.fix ? `<p><small>Fix</small>${esc(f.fix)}</p>` : ''}</details>`).join('') : fnd ? none('It found nothing to fix.') : '')
-      : none('Not reviewed yet. Review it starts one on your computer.'))
-    + sec('Reviewers', x.reviewers.length, x.reviewers.length ? x.reviewers.map((v) => `<div class="rw"><i class="dot ${esc(v.c)}"></i><span><b>${esc(v.name)}</b><small>${esc(v.t)}${v.req ? ' · required' : ''}</small></span></div>`).join('') : none('Nobody is asked to review it yet.'))
-    + (x.threads ? sec('Open comments', open.length, (open.length ? open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${esc(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('') : none('No comment is open.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '')) : '')
-    + (x.desc ? sec('Description', null, `<p class="ds">${esc(x.desc)}</p>`) : '')
-    + (x.wi.length ? sec('Linked work', x.wi.length, `<div class="chips">${x.wi.map((w) => `<button data-go="q:what is ${esc(w)}?">${esc(w)}</button>`).join('')}</div>`) : '')
-    + (x.here ? '' : `<p class="empty">${esc(x.repo)} is not in a folder Cortex knows on your computer, so a review cannot start from here.</p>`)
-  bar.innerHTML = `<button class="pri" data-go="q:review pull request ${x.id}"${x.here ? '' : ' disabled'}>${pi('play', 17)}Review it</button>${x.url ? `<button data-url="${esc(x.url)}">${pi('out', 16)}Open</button>` : ''}<button data-go="q:what is the state of pull request ${x.id}, and what is left before it can merge?">${pi('msg', 16)}Ask</button>`; bar.hidden = false
+  const all = x.review?.findings ?? [], live = all.filter((f) => f.state !== 'drop'), gone = all.filter((f) => f.state === 'drop'), topost = live.filter((f) => !f.posted).length, open = (x.threads ?? []).filter((t) => t.open), shut = (x.threads ?? []).length - open.length
+  // ---- what would be posted, and after it what happened
+  if (prPlan) {
+    tabs.hidden = true; const pl = prPlan, n = prPick.size
+    if (prDone) {
+      const res = prDone.results ?? [], name = (k: string) => k === 'vote' ? 'Your vote' : pl.items.find((i) => i.key === k)?.title ?? pl.resolve.find((i) => i.key === k)?.title ?? k, bad = res.filter((q) => !q.ok).length
+      box.innerHTML = `<div class="prh"><h1>${bad ? `${res.length - bad} of ${res.length} posted` : 'Posted to Azure'}</h1><p>${bad ? 'What did not go is marked below. Nothing was sent twice.' : 'The author sees it on the pull request now.'}</p></div>` + sec('What was sent', res.length, res.map((q) => `<div class="rw"><i class="dot ${q.ok ? 'ok' : 'bad'}"></i><span><b>${esc(name(q.key))}</b><small>${esc(q.ok ? (q.why || 'Sent') : (q.why || 'Not sent'))}</small></span></div>`).join(''))
+      bar.innerHTML = `<button class="pri" data-rv="posted">${pi('check', 17)}Done</button>${x.url ? `<button data-url="${esc(x.url)}">${pi('out', 16)}Open</button>` : ''}`; bar.hidden = false; return
+    }
+    const row = (key: string, tag: string, c: string, title: string, sub: string, text: string, off: boolean) => `<div class="pk${off ? ' off' : ''}"><label><input type="checkbox" data-pk="${esc(key)}"${prPick.has(key) ? ' checked' : ''}${off ? ' disabled' : ''}><span><u class="${esc(c)}">${esc(tag)}</u><b>${esc(title)}</b><small>${esc(sub)}</small></span></label><details><summary>Show the comment</summary><pre>${esc(text)}</pre></details></div>`
+    box.innerHTML = `<div class="prh"><h1>Post to Azure</h1><p>${esc(pl.me ? `Sent as ${pl.me}. ` : 'Sent as you. ')}Tick what the author should see. Each one becomes a comment on the pull request.</p></div>${msg}`
+      + (pl.stale ? `<p class="prm">${pi('warn', 15)}The author pushed after this review. A comment on a line that changed is posted without its line.</p>` : '')
+      + sec('Comments', pl.items.length, pl.items.length ? pl.items.map((i) => row(i.key, sevName(i.sev), i.sev === 'BLOCKER' ? 'bad' : i.sev === 'MAJOR' ? 'warn' : '', i.title, i.posted ? 'Already posted' : [i.where, i.inline ? 'on its line' : 'general comment', i.outdated ? 'code changed since the review' : ''].filter(Boolean).join(' · '), i.text, i.posted)).join('') : none('No finding is left to post. Dropped ones are not offered.'))
+      + (pl.resolve.length ? sec('Replies to earlier comments', pl.resolve.length, pl.resolve.map((i) => row(i.key, i.kind === 'fixed' ? 'Fixed' : i.kind === 'answered' ? 'Answered' : 'Reply', i.kind === 'fixed' ? 'ok' : '', i.title, i.done ? 'Already done' : i.kind === 'reply' ? 'replies, stays open' : 'replies and closes it', i.text, i.done)).join('')) : '')
+      + sec('Your vote', null, `<div class="vt">${VOTES.map(([v, t]) => `<button data-vote="${v ?? ''}" aria-pressed="${prVote === v}">${esc(t)}${v !== null && v === pl.suggested ? '<small>fits the review</small>' : ''}${v !== null && v === pl.vote && v !== 0 ? '<small>your vote now</small>' : ''}</button>`).join('')}</div>`)
+    const what = [n ? `${n} comment${n === 1 ? '' : 's'}` : '', prVote !== null ? 'vote' : ''].filter(Boolean).join(' and '), armed = Date.now() - prSure < 6000
+    bar.innerHTML = `<button data-rv="unpost">Back</button><button class="pri${armed ? ' arm' : ''}" data-rv="send"${!what || prBusy ? ' disabled' : ''}>${prBusy ? 'Posting…' : armed ? 'Press again to post' : what ? 'Post ' + what : 'Nothing ticked'}</button>`; bar.hidden = false; box.scrollTop = top; return
+  }
+  // ---- the three tabs
+  tabs.hidden = false; tabs.innerHTML = ([['over', 'Overview', 0], ['review', 'Review', topost], ['talk', 'Comments', open.length]] as [PrTab, string, number][]).map(([k, t, n]) => `<button data-prtab="${k}" aria-selected="${prTab === k}">${t}${n ? `<b>${n}</b>` : ''}</button>`).join('')
+  const fd = (f: Fd) => `<details class="fd${f.state === 'drop' ? ' dim' : ''}" data-fd="${esc(f.id)}"${fdOpen.has(f.id) ? ' open' : ''}><summary><u class="${esc(f.c)}">${esc(sevName(f.sev))}</u><span>${esc(f.title)}</span>${f.posted ? `<em class="ok">${pi('check', 13)}Posted</em>` : f.state === 'keep' ? '<em class="ok">Keep</em>' : f.outdated ? '<em class="warn">Code changed</em>' : ''}</summary>${f.where ? `<code>${esc(f.where)}</code>` : ''}${f.failure ? `<p><small>What goes wrong</small>${esc(f.failure)}</p>` : ''}${f.fix ? `<p><small>${f.sev === 'SUGGESTION' ? 'Suggestion' : 'Fix'}</small>${esc(f.fix)}</p>` : ''}`
+    + (f.posted ? '<p class="pst">It is a comment on the pull request already.</p>' : f.state === 'drop' ? `<div class="fa"><button data-rv="mark" data-fid="${esc(f.id)}" data-st=""${prBusy ? ' disabled' : ''}>Take it back</button></div>` : `<div class="fa"><button data-rv="mark" data-fid="${esc(f.id)}" data-st="${f.state === 'keep' ? '' : 'keep'}" aria-pressed="${f.state === 'keep'}"${prBusy ? ' disabled' : ''}>${pi('check', 15)}Keep</button><button data-rv="mark" data-fid="${esc(f.id)}" data-st="drop"${prBusy ? ' disabled' : ''}>${pi('x', 15)}Drop</button></div>`) + '</details>'
+  const run = x.running, rv = x.review
+  const body: Record<PrTab, () => string> = {
+    over: () => `<div class="prh"><h1>${esc(x.title)}</h1><p>${esc([x.author, x.at ? 'opened ' + since(x.at) : ''].filter(Boolean).join(' · '))}</p><p class="br"><code>${esc(x.source)}</code>${pi('next', 13)}<code>${esc(x.target)}</code></p>${x.vote ? `<div class="tg"><u class="${esc(x.vote.c)}">${esc(x.vote.t)}</u></div>` : ''}</div>`
+      + `<div class="prf">${x.facts.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b>${f.sub ? `<em>${esc(f.sub)}</em>` : ''}</div>`).join('')}</div>`
+      + sec('Review', null, `<button class="rw nx" data-prtab="review"><i class="dot ${run ? 'warn' : esc(rv?.c ?? '')}"></i><span><b>${esc(run ? run.mode + ' is running' : rv ? rv.t : 'Not reviewed yet')}</b><small>${esc(run ? run.phase : rv ? `${live.length} finding${live.length === 1 ? '' : 's'}${topost ? `, ${topost} not posted` : ''}${rv.at ? ' · ' + since(rv.at) : ''}` : 'Start one from the Review tab')}</small></span><i class="ch">${pi('next', 16)}</i></button>`)
+      + sec('Reviewers', x.reviewers.length, x.reviewers.length ? x.reviewers.map((v) => `<div class="rw"><i class="dot ${esc(v.c)}"></i><span><b>${esc(v.name)}</b><small>${esc(v.t)}${v.req ? ' · required' : ''}</small></span></div>`).join('') : none('Nobody is asked to review it yet.'))
+      + (x.desc ? sec('Description', null, `<p class="ds">${esc(x.desc)}</p>`) : '')
+      + (x.wi.length ? sec('Linked work', x.wi.length, `<div class="chips">${x.wi.map((w) => `<button data-go="q:what is ${esc(w)}?">${esc(w)}</button>`).join('')}</div>`) : ''),
+    review: () => msg
+      + (run ? `<div class="rvr"><i>${pi('spin', 18)}</i><span><b>${esc(run.mode)} is running</b><small>${esc(run.phase)}${run.at ? ' · started ' + esc(since(run.at)) : ''}</small></span><button data-rv="cancel"${prBusy ? ' disabled' : ''}>Stop</button></div><p class="empty">It runs on the review hub. You can close this; your phone rings when it is ready.</p>` : '')
+      + (rv ? `<div class="prv"><b class="${esc(rv.c)}">${esc(rv.t)}</b><span>${[rv.counts.map((c) => `${c.n} ${esc(c.k.toLowerCase())}`).join(' · '), esc(rv.mode), esc(since(rv.at))].filter(Boolean).join(' · ')}</span></div>` : run ? '' : none('This pull request has no review yet.'))
+      + (rv ? (live.length ? sec('Findings', live.length, `<p class="hint">Open one to read it. Keep what the author should fix, drop what is wrong or not worth it. Then post.</p>` + live.map(fd).join('')) : sec('Findings', null, none(all.length ? 'Every finding is dropped.' : 'It found nothing to fix.'))) : '')
+      + (rv?.suggestions.length ? sec('Suggestions', rv.suggestions.length, `<p class="hint">Reuse and performance ideas. They are not posted unless you add them.</p>` + rv.suggestions.map((s) => `<details class="fd" data-fd="s${esc(s.id)}"${fdOpen.has('s' + s.id) ? ' open' : ''}><summary><u>${esc(sevName(s.kind.toUpperCase()))}</u><span>${esc(s.title)}</span>${s.added ? `<em class="ok">${pi('check', 13)}Added</em>` : ''}</summary>${s.where ? `<code>${esc(s.where)}</code>` : ''}${s.detail ? `<p>${esc(s.detail)}</p>` : ''}${s.existing ? `<p><small>Existing code</small>${esc(s.existing)}</p>` : ''}${s.effort ? `<p><small>Effort</small>${esc(({ S: 'Small', M: 'Medium', L: 'Large' } as Record<string, string>)[s.effort] ?? s.effort)}</p>` : ''}<div class="fa"><button data-rv="adopt" data-sid="${esc(s.id)}"${s.added || prBusy ? ' disabled' : ''}>${pi('plus', 15)}${s.added ? 'Added to the comments' : 'Add to the comments'}</button></div></details>`).join('')) : '')
+      + (gone.length ? sec('Dropped', gone.length, gone.map(fd).join('')) : '')
+      + (run ? '' : sec(rv ? 'Review again' : 'Start a review', null, `<div class="rvs"><button data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}><b>Full review</b><small>Everything, with the deep bug hunt</small></button><button data-rv="start" data-mode="quick"${prBusy ? ' disabled' : ''}><b>Quick review</b><small>One careful pass</small></button>${rv && live.length ? `<button data-rv="start" data-mode="recheck"${prBusy ? ' disabled' : ''}><b>Re-check</b><small>Only whether the kept findings are fixed</small></button>` : ''}<button data-go="q:review pull request ${x.id}"${x.here ? '' : ' disabled'}><b>In a terminal</b><small>${x.here ? 'On your computer, where you can steer it. Its result stays there' : esc(x.repo) + ' is not on your computer'}</small></button></div>`)),
+    talk: () => x.threads ? (open.length ? sec('Open comments', open.length, open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${esc(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('')) : none('No comment is open on this pull request.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '') : none('The comments could not be read from the review hub.'),
+  }
+  box.innerHTML = body[prTab](); box.scrollTop = top
+  const first = run ? `<button class="pri" data-prtab="review">${pi('spin', 17)}Review is running</button>` : rv && topost ? `<button class="pri" data-rv="post"${prBusy ? ' disabled' : ''}>${pi('up', 17)}Post to Azure</button>` : rv ? `<button class="pri" data-prtab="review">${pi('check', 17)}See the review</button>` : `<button class="pri" data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}>${pi('play', 17)}Review it</button>`
+  bar.innerHTML = `${first}${x.url ? `<button data-url="${esc(x.url)}">${pi('out', 16)}Open</button>` : ''}<button data-go="q:what is the state of pull request ${x.id}, and what is left before it can merge?">${pi('msg', 16)}Ask</button>`; bar.hidden = false
+}
+function prClick(e: Event) {
+  const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-prtab]'), a = t.closest<HTMLButtonElement>('[data-rv]'), v = t.closest<HTMLElement>('[data-vote]'), x = prX
+  if (tab) { prTab = tab.dataset.prtab as PrTab; prMsg = ''; drawPr(); $('#prb').scrollTop = 0; return } if (v) { prVote = v.dataset.vote === '' ? null : Number(v.dataset.vote); prSure = 0; return drawPr() }
+  if (!a || a.disabled || !x) return; const k = a.dataset.rv!
+  if (k === 'start') { prTab = 'review'; void rvDo({ do: 'start', mode: a.dataset.mode }) } else if (k === 'cancel' && x.running) void rvDo({ do: 'cancel', rid: x.running.id })
+  else if (k === 'mark' && x.review) void rvDo({ do: 'mark', rid: x.review.id, fid: a.dataset.fid, state: a.dataset.st })
+  else if (k === 'adopt' && x.review) void rvDo({ do: 'adopt', rid: x.review.id, sid: a.dataset.sid })
+  else if (k === 'post') void openPost(); else if (k === 'send') void sendPost()
+  else if (k === 'unpost') { prPlan = null; prMsg = ''; drawPr() } else if (k === 'posted') { prPlan = null; prDone = null; prTab = 'review'; void openPr(prId, true) }
 }
 
 // ---- ask: what you said and what Cortex made of it, newest last. A job that comes out of it is started, changed or cancelled right here
@@ -337,7 +409,10 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('#toast').addEventListener('click', () => { $('#toast').hidden = true; if (toastGo) goTo(toastGo) })
   $('#wseg').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-seg]'); if (b) { seg = b.dataset.seg as Seg; segPick = true; drawJobs() } })
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
-  $('[data-prx]').addEventListener('click', closePr); $('[data-prr]').addEventListener('click', () => { if (prId) void openPr(prId, true) })
+  $('[data-prx]').addEventListener('click', () => { if (prPlan && !prDone) { prPlan = null; prMsg = ''; drawPr() } else closePr() }); $('[data-prr]').addEventListener('click', () => { if (prId && !prPlan) void openPr(prId, true) })
+  $('#prd').addEventListener('click', prClick)
+  $('#prd').addEventListener('change', (e) => { const c = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pk]'); if (!c) return; if (c.checked) prPick.add(c.dataset.pk!); else prPick.delete(c.dataset.pk!); prSure = 0; drawPr() })
+  $('#prd').addEventListener('toggle', (e) => { const d = e.target as HTMLDetailsElement, k = d.dataset?.fd; if (k) { if (d.open) fdOpen.add(k); else fdOpen.delete(k) } }, true)
   // tiles and rows: go to a tab, a page, a session, a job, or ask the question written on them
   document.addEventListener('click', (e) => { const t = e.target as HTMLElement, p = t.closest<HTMLElement>('[data-pg]'), b = t.closest<HTMLElement>('[data-go]'), u = t.closest<HTMLElement>('[data-url]'); if (u) { if (/^https:\/\//.test(u.dataset.url ?? '')) window.open(u.dataset.url, '_blank', 'noopener') } else if (p) void openPage(p.dataset.pg!); else if (b) goTo(b.dataset.go!) })
   document.addEventListener('click', async (e) => { // a task on the computer's screen

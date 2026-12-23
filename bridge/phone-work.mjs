@@ -40,10 +40,33 @@ const STAGES = ['dev_running', 'critic_running', 'arch_review', 'dev_review', 'q
 const inH = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days' }
 /** One pull request for the phone's own screen of it: read only. What can be done there is a review on your computer (a job, with its countdown and Cancel), its page in the browser, and a question. */
 const VOTE = { 10: ['Approved', 'ok'], 5: ['Approved with suggestions', 'ok'], '-5': ['Waiting for the author', 'warn'], '-10': ['Rejected', 'bad'] }, VERDICT = { APPROVE: ['Approve', 'ok'], APPROVE_WITH_COMMENTS: ['Approve with comments', 'warn'], CHANGES_REQUESTED: ['Changes requested', 'bad'] }
-async function pr(id) {
-  if (!/^\d{1,9}$/.test(String(id ?? ''))) return { ok: false, why: 'Which pull request?' }
+const MODE = { full: 'Full review', quick: 'Quick review', recheck: 'Re-check', ideas: 'Reuse and performance scan', crosscheck: 'Cross-stack check' }
+/** The review hub's own review, steered from the phone: start, stop, keep or drop a finding, make a suggestion a comment, and post to Azure.
+ *  Posting is the one thing here that others see: it needs the phone's second press (sure), and sends only what was ticked. */
+const watch = new Map(), TICK = (Number(process.env.CORTEX_PHONE_TICK) || 5000) * 3
+async function review(b) {
+  const id = String(b.id ?? ''), R = D.review, fresh = () => { kept.delete('pr' + id); kept.delete('azure') }; if (!/^\d{1,9}$/.test(id)) return { ok: false, why: 'Which pull request?' }
+  if (b.do === 'start') { const r = await R.start(id, b.mode); fresh(); if (r.ok) watch.set(id, { rid: r.review.id, at: Date.now(), bad: 0 }); return r.ok ? { ok: true, say: 'The review is queued on the review hub. Your phone rings when it is ready.' } : { ok: false, why: r.why } }
+  if (b.do === 'cancel') { const r = await R.cancel(id, b.rid); fresh(); if (r.ok) watch.delete(id); return r }
+  if (b.do === 'mark') { const r = await R.mark(id, b.rid, b.fid, b.state === 'keep' || b.state === 'drop' ? b.state : ''); fresh(); return r }
+  if (b.do === 'adopt') { const r = await R.adopt(id, b.rid, b.sid); fresh(); return r }
+  if (b.do === 'preview') return R.preview(id, b.rid)
+  if (b.do === 'post') { if (b.sure !== true) return { ok: false, why: 'This writes to Azure as you. Press again to post.' }; const r = await R.post(id, b.rid, b.keys, b.vote ?? null); fresh(); return r }
+  return { ok: false, why: 'Not something the phone can do.' }
+}
+/** A review started from the phone rings there when it ends. */
+async function reviewWatch(notify) {
+  for (const [id, w] of watch) {
+    if (Date.now() - w.at < TICK) continue; w.at = Date.now(); const r = await D.review.state(id, w.rid).catch(() => ({ ok: false }))
+    if (!r.ok) { if (++w.bad > 40) watch.delete(id); continue } if (r.status === 'queued' || r.status === 'running') continue
+    watch.delete(id); kept.delete('pr' + id); kept.delete('azure'); const n = r.counts || {}
+    await notify({ tag: 'review' + id, tab: 'brain', title: r.status === 'done' ? `Review of PR ${id} is ready` : r.status === 'cancelled' ? `Review of PR ${id} was stopped` : `Review of PR ${id} did not finish`, body: r.status === 'done' ? `${VERDICT[r.verdict]?.[0] || 'Done'}: ${+n.BLOCKER || 0} blocker, ${+n.MAJOR || 0} major, ${+n.MINOR || 0} minor. ${s(r.title, 100)}` : s(r.title, 140) })
+  }
+}
+async function pr(id, again) {
+  if (!/^\d{1,9}$/.test(String(id ?? ''))) return { ok: false, why: 'Which pull request?' }; if (again) kept.delete('pr' + id)
   const r = await once('pr' + id, 20000, () => D.get('/api/azure/pr/' + id)); if (!r?.ok || !r.pr) { kept.delete('pr' + id); return { ok: false, why: s(r?.error, 300) || 'That pull request could not be read from your computer.' } }
-  const p = r.pr, g = p.git, rv = p.review?.last, places = (await once('places', 60000, () => D.get('/api/works')))?.places || [], here = places.some((x) => x.name === p.repo)
+  const p = r.pr, g = p.git, rv = p.review?.last?.status === 'done' ? p.review.last : null, places = (await once('places', 60000, () => D.get('/api/works')))?.places || [], here = places.some((x) => x.name === p.repo)
   const ci = { succeeded: ['Passed', 'ok'], failed: ['Failed', 'bad'], running: ['Running', ''], pending: ['Waiting', ''] }[p.ci], cm = p.threads
   return { ok: true, pr: { id: p.id, title: s(p.title, 300), repo: s(p.repo, 80), author: s(p.author, 80), source: s(p.source, 160), target: s(p.target, 120), at: Date.parse(p.createdAt) || 0, url: /^https:\/\/[\w.-]+\//.test(p.url || '') ? s(p.url, 400) : '', here, mine: !!p.isMyReview,
     vote: VOTE[p.myVote] ? { t: 'You: ' + VOTE[p.myVote][0].toLowerCase(), c: VOTE[p.myVote][1] } : p.isMyReview ? { t: 'Waits for your review', c: 'warn' } : null,
@@ -55,8 +78,12 @@ async function pr(id) {
       { k: 'Comments', v: cm?.total ? (cm.active ? cm.active + ' open' : 'All closed') : 'None', sub: cm?.total ? 'of ' + cm.total : '', c: cm?.awaitingMe ? 'warn' : '' },
     ],
     reviewers: (p.reviewers || []).slice(0, 20).map((x) => ({ name: s(x.name, 60), t: VOTE[x.vote]?.[0] || 'No vote yet', c: VOTE[x.vote]?.[1] || '', req: !!x.required })),
-    review: rv ? { t: VERDICT[rv.verdict]?.[0] || s(rv.verdict, 40) || 'Done', c: VERDICT[rv.verdict]?.[1] || '', at: rv.at || 0, counts: ['BLOCKER', 'MAJOR', 'MINOR', 'SUGGESTION'].map((k) => ({ k: k[0] + k.slice(1).toLowerCase(), n: rv.findings ? rv.findings.filter((f) => f.sev === k).length : +rv.counts?.[k] || 0 })).filter((c) => c.n || c.k !== 'Suggestion') /* counted from the findings shown, so the line and the list agree */, findings: rv.findings ? rv.findings.map((f) => ({ sev: s(f.sev, 10), c: f.sev === 'BLOCKER' ? 'bad' : f.sev === 'MAJOR' ? 'warn' : '', title: s(f.title, 240), where: f.file ? s(f.file, 200) + (f.line ? ':' + f.line : '') : '', failure: s(f.failure, 700), fix: s(f.fix, 700) })) : null } : null,
-    running: p.review?.active ? s(p.review.active.status, 20) : '',
+    // the counts are of the findings that are not dropped, so the line and the list agree
+    review: rv ? { id: rv.id, t: VERDICT[rv.verdict]?.[0] || s(rv.verdict, 40) || 'Done', c: VERDICT[rv.verdict]?.[1] || '', at: rv.at || 0, mode: MODE[rv.mode] || '',
+      counts: ['BLOCKER', 'MAJOR', 'MINOR', 'SUGGESTION'].map((k) => ({ k: k[0] + k.slice(1).toLowerCase(), n: rv.findings ? rv.findings.filter((f) => f.sev === k && f.state !== 'drop').length : +rv.counts?.[k] || 0 })).filter((c) => c.n || c.k !== 'Suggestion'),
+      findings: rv.findings ? rv.findings.map((f) => ({ id: s(f.id, 40), sev: s(f.sev, 12), c: f.sev === 'BLOCKER' ? 'bad' : f.sev === 'MAJOR' ? 'warn' : '', title: s(f.title, 240), where: f.file ? s(f.file, 200) + (f.line ? ':' + f.line : '') : '', failure: s(f.failure, 700), fix: s(f.fix, 700), state: f.state, posted: !!f.posted, mine: !!f.mine, outdated: !!f.outdated })) : null,
+      suggestions: (rv.suggestions || []).map((x) => ({ id: s(x.id, 40), kind: s(x.kind, 12), title: s(x.title, 240), where: x.file ? s(x.file, 200) + (x.line ? ':' + x.line : '') : '', detail: s(x.detail, 700), existing: s(x.existing, 300), effort: s(x.effort, 2), added: (rv.findings || []).some((f) => f.mine && f.title === x.title) })) } : null,
+    running: p.review?.active ? { id: p.review.active.id, mode: MODE[p.review.active.mode] || 'Review', phase: s(p.review.active.phase, 80) || (p.review.active.status === 'queued' ? 'Queued' : 'Working'), at: p.review.active.at || 0 } : null,
     threads: p.threadList ? p.threadList.map((t) => ({ open: !!t.open, where: t.file ? s(t.file, 200) + (t.line ? ':' + t.line : '') : '', by: s(t.by, 60), text: s(t.text, 600), at: t.at, replies: t.replies, last: t.last ? { by: s(t.last.by, 60), text: s(t.last.text, 300) } : null })) : null,
     desc: s(p.description, 4000), wi: (p.wi || []).slice(0, 12).map((x) => s(x, 12)) } }
 }
@@ -146,7 +173,7 @@ const DO = new Set(['start', 'hold', 'cancel', 'edit', 'retry', 'say', 'send', '
 let was = null
 const want = (j) => j.pending ? 'ok' : j.state === 'ready' && !j.startsAt ? 'press' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'failed') ? 'failed' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'you') ? 'you' : j.sent ? 'sent' : j.state === 'done' ? 'done' : ''
 export async function workWatch(notify) {
-  await deskWatch(notify).catch(() => {})
+  await deskWatch(notify).catch(() => {}); await reviewWatch(notify).catch(() => {})
   kept.delete('local'); const [jobs, ses] = await Promise.all([list(), sessions()]), now = { j: new Map(jobs.map((j) => [j.id, want(j)])), s: new Map(ses.map((x) => [x.tile, x.state])) }, old = was; was = now; if (!old) return
   for (const j of jobs) {
     const w = now.j.get(j.id); if (!w || old.j.get(j.id) === w || (!old.j.has(j.id) && (w === 'done' || w === 'sent'))) continue
@@ -191,7 +218,8 @@ async function answer(p, b, t) {
   if (p === 'state') { const [jobs, ses, day, gl] = await Promise.all([list(), sessions(), today(), glance()]); return { ok: true, jobs, sessions: ses, day, glance: gl, desk: deskOn() ? deskCard() : undefined } }
   if (p === 'desk') return desk(b)
   if (p === 'page') return page(String(b.name || ''))
-  if (p === 'pr') return pr(b.id)
+  if (p === 'pr') return pr(b.id, b.fresh === true)
+  if (p === 'review') return review(b)
   if (p === 'session') { // the conversation of one terminal, newest last
     if (!TILE.test(b.tile || '')) return { ok: false, why: 'Which terminal?' }
     const r = await D.get('/api/term/transcript?tile=' + encodeURIComponent(b.tile)); if (!r || r.error) return { ok: false, why: 'That terminal is not there any more.' }
