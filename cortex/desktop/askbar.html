@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'"><title>Cortex asks</title><style>
+*{box-sizing:border-box}html,body{margin:0;background:transparent;overflow:hidden;font:14px Inter,system-ui,sans-serif;color:#e6ecff}
+#bar{padding:4px}#bar section{background:#0b0f1a;border:1px solid #33405f;border-radius:16px;padding:11px 12px 11px 16px;display:grid;grid-template-columns:1fr auto;gap:10px 12px;align-items:center}#bar b{display:block;font-weight:600;line-height:1.35;overflow-wrap:anywhere}#bar span{display:block;color:#a9b6d0;font-size:13px;line-height:1.4;margin-top:2px;overflow-wrap:anywhere}
+#bar pre{grid-column:1/-1;margin:0;background:#060912;border-radius:9px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.4 ui-monospace,monospace;max-height:90px;overflow:auto}.r{display:flex;gap:7px}button{border:1px solid #3c4b70;background:#151c2e;color:#e6ecff;border-radius:10px;padding:9px 14px;font:600 13.5px Inter,system-ui,sans-serif;cursor:pointer}button:hover{background:#202a44}.y{background:#6aa9ff;border-color:#6aa9ff;color:#06101f}.y:hover{background:#8fc0ff}.s{border-color:#e2555f;color:#ff9aa1}
+#bar .e{grid-template-columns:1fr}.e .r{justify-content:flex-end}input{grid-column:1/-1;border:1px solid #3c4b70;background:#060912;color:inherit;border-radius:10px;padding:9px 12px;font:inherit}:focus-visible{outline:2px solid #6aa9ff}
+#bar .l{display:flex;width:440px;gap:11px;padding:8px 9px 8px 14px;border-radius:99px;align-items:center}.l i{flex:none;width:11px;height:11px;border-radius:50%;background:#3ddc97;transition:box-shadow .15s}.l.hear i{box-shadow:0 0 0 5px rgba(61,220,151,.3)}.l.text i,.l.busy i{background:#ffc777}.l.off i{background:#6b7690}.l b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}.l button{flex:none;padding:6px 12px;border-radius:99px;font-size:12.5px}
+</style></head><body><div id="bar"></div><script>
+const root = document.getElementById('bar'), el = (t, c, s) => { const x = document.createElement(t); if (c) x.className = c; if (s != null) x.textContent = s; return x }
+let was = ''
+over.on((s) => {
+  const key = JSON.stringify(s); if (key === was || !(s.ask || s.end || s.live)) return; was = key
+  if (s.live && !s.ask) { // the strip of live control: what it hears and does, in one line
+    const v = s.live, off = v.mute || v.ear === 'off', c = el('section', 'l ' + (s.busy ? 'busy' : off ? 'off' : v.ear)), B = (n, cl, f) => { const b = el('button', cl, n); b.onclick = f; c.append(b) }
+    c.append(el('i'), el('b', '', s.busy ? (s.say && s.say !== 'Done' ? s.say : s.task) + '  ·  say “stop” to stop' : v.mute ? 'Not listening' : v.ear === 'off' ? (v.why ? v.why + ' Press the keyboard button on top to type.' : 'Getting ready…') : v.ear === 'hear' ? 'Hearing you…' : v.ear === 'text' ? 'Working it out…' : v.heard && !v.used ? `For me? Say “Cortex” first. Heard “${v.heard}”` : s.error || s.say || 'Listening. Say what to do'))
+    if (!s.busy) { B(v.mute ? 'Listen' : 'Mute', '', () => over.send({ do: 'mute', mute: !v.mute })); B('End', 's', () => over.send({ do: 'live', on: false })) }
+    root.replaceChildren(c); return over.size(c.offsetHeight + 8, c.offsetWidth + 8)
+  }
+  const q = s.ask, c = el('section', q ? '' : 'e'), t = el('div'), r = el('div', 'r'), B = (n, cl, f) => { const b = el('button', cl, n); b.onclick = f; r.append(b) }, ans = (yes, text) => over.send({ do: 'answer', id: q.id, yes, text }), stop = () => over.send({ do: 'stop' })
+  t.append(el('b', '', q ? (q.kind === 'allow' ? q.text + '?' : q.text) : s.error || s.say || 'Done')); if (q?.why) t.append(el('span', '', 'Why I ask: ' + q.why)); if (s.live && q) t.append(el('span', '', q.kind === 'allow' ? 'Or say “allow” or “no”.' : q.kind === 'ask' ? 'Or just say it.' : 'Or say “continue”.')); c.append(t)
+  if (q?.kind === 'ask') { const i = el('input'), go = () => i.value.trim() ? ans(true, i.value.trim()) : i.focus(); i.placeholder = 'Your answer'; i.setAttribute('aria-label', 'Your answer'); i.onkeydown = (e) => { if (e.key === 'Enter') go() }; B('Answer', 'y', go); B('Stop', 's', stop); c.append(r, i); setTimeout(() => i.focus(), 60) }
+  else if (q) { B(q.kind === 'allow' ? 'Allow' : 'Continue', 'y', () => ans(true)); if (q.kind === 'allow') B('No', '', () => ans(false)); B('Stop', 's', stop); c.append(r); if (q.typed) c.append(el('pre', '', q.typed)) }
+  else { if (s.guide) B('Do it, asking me first', 'y', () => over.send({ do: 'redo' })); B('Show Cortex', s.guide ? '' : 'y', () => over.send({ do: 'show' })); B('Close', '', stop); c.append(r) }
+  root.replaceChildren(c); over.size(c.offsetHeight + 8)
+})
+</script></body></html>

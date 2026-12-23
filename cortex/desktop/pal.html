@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'"><title>Cortex companion</title><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}#c{display:block;width:96px;height:96px}
+</style></head><body><canvas id="c" width="96" height="96"></canvas><script>
+// Cortex's small companion: a little head of particles with two eyes. It goes to the spot where Cortex is about to click, scroll, drag or type, and looks at it,
+// so you see where the hands land before anything happens. A ring opens on the exact spot. Clicks go through this window, and it clears itself for every picture of the screen.
+const cv = document.getElementById('c'), g = cv.getContext('2d'), W = 96, DPR = Math.min(2, window.devicePixelRatio || 1); cv.width = W * DPR; cv.height = W * DPR; g.scale(DPR, DPR)
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, CX = 62, CY = 34, R = 13, N = 170, P = []
+for (let i = 0; i < N; i++) { const th = Math.random() * 6.283, ph = Math.acos(Math.random() * 2 - 1); P.push({ x: Math.sin(ph) * Math.cos(th), y: Math.cos(ph), z: Math.sin(ph) * Math.sin(th), k: Math.random(), f: 0.6 + Math.random() * 1.6, p: Math.random() * 6.283 }) }
+const COL = { work: [[92, 170, 255], [120, 232, 255]], think: [[122, 150, 255], [186, 140, 255]], ask: [[240, 178, 88], [255, 214, 140]], wake: [[110, 168, 255], [150, 220, 255]] }
+let on = false, blind = false, vis = 0, fly = false, tx = 26, ty = 70, kind = 'click', col = COL.work, c = COL.work.map((x) => [...x]), ripples = [], seen = -1, last = performance.now(), t0 = last, blink = 0, nextBlink = 2.5
+const ease = (a, b, k) => a + (b - a) * k
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000), t = (now - t0) / 1000; last = now
+  vis = ease(vis, on && !blind ? 1 : 0, 0.2); g.clearRect(0, 0, W, W); if (blind || vis < 0.01) return
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) c[i][j] = ease(c[i][j], col[i][j], 0.08)
+  const rgb = (m, a) => `rgba(${(c[0][0] + (c[1][0] - c[0][0]) * m) | 0},${(c[0][1] + (c[1][1] - c[0][1]) * m) | 0},${(c[0][2] + (c[1][2] - c[0][2]) * m) | 0},${a.toFixed(3)})`
+  // the spot itself: a small dot that stays, and rings that open when the companion lands
+  if (!fly) {
+    ripples = ripples.filter((r) => { r.t += dt * 1.5; if (r.t >= 1) return false; if (r.t < 0) return true; const rad = 4 + r.t * 20, a = (1 - r.t) * 0.8 * vis; g.lineWidth = 3.5; g.strokeStyle = `rgba(6,9,16,${(a * 0.55).toFixed(3)})`; g.beginPath(); g.arc(tx, ty, rad, 0, 6.3); g.stroke(); g.lineWidth = 1.5; g.strokeStyle = rgb(0.5, a); g.beginPath(); g.arc(tx, ty, rad, 0, 6.3); g.stroke(); return true })
+    g.fillStyle = `rgba(6,9,16,${(0.6 * vis).toFixed(3)})`; g.beginPath(); g.arc(tx, ty, 4, 0, 6.3); g.fill(); g.fillStyle = rgb(0.6, vis); g.beginPath(); g.arc(tx, ty, 2.5, 0, 6.3); g.fill()
+  }
+  // the head: particles on a small ball, turning a little, bobbing a little
+  const bob = calm ? 0 : Math.sin(t * 2.1) * 1.2, ang = calm ? 0.4 : 0.4 + 0.5 * Math.sin(t * 0.8), ca = Math.cos(ang), sa = Math.sin(ang), hx = CX, hy = CY + bob, pts = []
+  for (const p of P) { const w = calm ? 0 : 0.05 * Math.sin(t * p.f + p.p), x = p.x * (1 + w), y = p.y * (1 + w), z = p.z * (1 + w), rx = x * ca + z * sa, rz = -x * sa + z * ca, s = R * (1 + rz * 0.16); pts.push([hx + rx * s, hy - y * s, rz, p.k]) }
+  for (const [x, y, z] of pts) { const a = (0.3 + (z + 1) * 0.3) * vis; g.fillStyle = `rgba(6,9,16,${(a * 0.6).toFixed(3)})`; g.fillRect(x - 1.5, y - 1.5, 3, 3) }
+  g.globalCompositeOperation = 'lighter'; for (const [x, y, z, k] of pts) { const s = 0.9 + (z + 1) * 0.4; g.fillStyle = rgb(k, (0.3 + (z + 1) * 0.32) * vis); g.fillRect(x - s / 2, y - s / 2, s, s) } g.globalCompositeOperation = 'source-over'
+  // the eyes look at the spot; they close for a moment now and then, and look down at what is being typed
+  blink += dt; if (blink > nextBlink) { blink = 0; nextBlink = 2 + Math.random() * 3 } const shut = !calm && blink < 0.12
+  const dx = tx - hx, dy = ty - hy, dl = Math.hypot(dx, dy) || 1, ex = fly ? 0 : dx / dl * 2.2, ey = fly ? 0 : (kind === 'type' || kind === 'press' ? 2.4 : dy / dl * 2.2)
+  for (const s of [-1, 1]) { const x = hx + s * 4.6 + ex, y = hy - 0.5 + ey, h = shut ? 1.2 : 5.4; g.fillStyle = `rgba(6,9,16,${(0.85 * vis).toFixed(3)})`; g.beginPath(); g.roundRect(x - 2.6, y - h / 2 - 1, 5.2, h + 2, 2.6); g.fill(); g.fillStyle = `rgba(245,250,255,${vis.toFixed(3)})`; g.beginPath(); g.roundRect(x - 1.6, y - h / 2, 3.2, h, 1.6); g.fill() }
+  // typing: three small beats under the head
+  if ((kind === 'type' || kind === 'press') && !fly) for (let i = 0; i < 3; i++) { const a = calm ? 0.8 : 0.35 + 0.65 * Math.max(0, Math.sin(t * 7 - i * 0.9)); g.fillStyle = `rgba(6,9,16,${(0.6 * a * vis).toFixed(3)})`; g.beginPath(); g.arc(hx - 6 + i * 6, hy + R + 8, 2.6, 0, 6.3); g.fill(); g.fillStyle = rgb(0.7, a * vis); g.beginPath(); g.arc(hx - 6 + i * 6, hy + R + 8, 1.6, 0, 6.3); g.fill() }
+}
+requestAnimationFrame(frame)
+over.on((s) => {
+  if (s.off) { on = false; seen = -1; return } on = true; if (s.fly) { fly = true; return } fly = false
+  tx = s.tx; ty = s.ty; kind = s.do || 'click'; col = COL[s.look] || COL.work
+  if (s.n !== seen) { seen = s.n; ripples = kind === 'type' || kind === 'press' ? [] : calm ? [{ t: 0.5 }] : [{ t: 0 }, { t: -0.25 }] }
+})
+over.look?.((b) => { blind = !!b; document.body.style.visibility = b ? 'hidden' : 'visible'; if (b) { g.clearRect(0, 0, W, W); requestAnimationFrame(() => requestAnimationFrame(() => over.blank?.())) } })
+</script></body></html>

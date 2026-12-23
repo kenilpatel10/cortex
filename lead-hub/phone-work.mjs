@@ -1,0 +1,204 @@
+// Work from the phone. A switch of its own, off until you turn it on in Preferences. A paired phone can then:
+//   say what to do (the same rules and planning as on the computer), see and steer the jobs,
+//   see every Claude terminal with its last words and tell it more, read a list of tickets of a fix version,
+//   ask a question about your own work (answered from the lists below, by the AI), see today's plan and log time,
+//   (the last lines of the phone's conversation go along with each request, so a follow-up is understood)
+//   start a task on this computer's screen (DeskDive) and steer it, when the third switch is on: see its steps, stop it, and answer when it asks. One small picture of the screen is sent only when the phone asks for it (Show me) while a task works, and is kept nowhere,
+//   and read six pages: reviews, your tickets, the Agent OS board, the bell's history, the team's open pull requests, and Claude usage.
+// What it is given: jobs, terminal names and conversations, your tickets, open pull requests, Agent OS tasks and bell notices as short lines, today's plan, usage numbers.
+// What it never gets: chats, leave, other people's days and hours, files, a shell, or any other route of the bridge. The pages only read; nothing in them changes anything.
+let D = {}
+export const workInit = (deps) => { D = deps }
+const s = (v, n = 1500) => String(v ?? '').trim().slice(0, n)
+/** What a card needs, and no more. */
+const card = (j) => ({ id: j.id, at: j.at, kind: j.kind, state: j.state, title: j.title, how: j.how, ticket: j.ticket, branch: j.branch, project: j.project?.name, grave: !!j.grave, auto: j.auto, startsAt: j.startsAt, make: j.make, kinds: j.kinds, facts: j.facts, twin: j.twin, note: j.note, to: j.to ? { name: j.to.name } : undefined, sent: j.sent, pending: j.pending ? s(j.pending, 600) : undefined,
+  steps: (j.steps || []).map((x) => ({ kind: x.kind, text: x.text, state: x.state, note: x.note ? s(x.note, 400) : undefined })), live: j.live ? { term: j.live.term?.state, reply: j.live.reply ? s(j.live.reply, 1800) : undefined, files: j.live.files, commits: j.live.commits, server: j.live.server } : undefined })
+const TILE = /^tile-[\w-]{3,60}$/
+const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+// what is read for the home screen is kept for a short while: the phone asks every few seconds
+const kept = new Map(), once = async (k, ms, f) => { const c = kept.get(k); if (c && Date.now() - c.at < ms) return c.v; const v = await f().catch(() => null); kept.set(k, { at: Date.now(), v }); return v }
+// working first, then whatever stopped most recently (waiting or finished), oldest last
+async function sessions() {
+  const l = (await once('local', 4000, () => D.get('/api/local')))?.sessions || []
+  return l.filter((x) => TILE.test(x.tile)).sort((a, b) => (a.state === 'working' ? 0 : 1) - (b.state === 'working' ? 0 : 1) || (b.since || 0) - (a.since || 0)).slice(0, 40).map((x) => ({ tile: x.tile, name: s(x.name, 80), agent: s(x.agent, 20), state: x.state, since: x.since, repo: s(x.repo, 60), line: s(x.line, 200) }))
+}
+async function today() {
+  const d = await once('day', 5000, () => D.get('/api/day?date=' + ymd())), it = (d?.items || []).filter((i) => i.status !== 'dropped')
+  return { date: ymd(), goal: s(d?.goal, 200), closed: !!d?.closed, items: it.slice(0, 40).map((i) => ({ title: s(i.title, 140), h: +i.h || 0, act: +i.act || 0, status: i.status, cat: s(i.cat, 40) })) }
+}
+/** The few numbers of the home screen. */
+async function glance() {
+  const [az, mine] = await Promise.all([once('azure', 60000, () => D.get('/api/azure')), once('mine', 60000, () => D.get('/api/tfs/mine'))])
+  const prs = az?.prs || []
+  const [aos, bell, lim] = await Promise.all([once('aos', 30000, () => D.get('/api/aos')), once('bell', 20000, () => D.get('/api/notify?since=0')), once('limits', 60000, () => D.get('/api/limits'))]), day = Date.now() - 86400000
+  return { review: prs.filter((p) => p.isMyReview && !p.myVote).length, prs: prs.length, tickets: (mine?.items || []).length, reach: !!az?.ok && !!mine?.ok,
+    aos: Object.values(aos?.added || {}).filter((x) => /running/.test(x.status)).length, aosAll: Object.keys(aos?.added || {}).length, alerts: (bell?.events || []).filter((e) => e.at > day).length, people: new Set(prs.map((p) => p.author)).size, limit: lim?.ok ? Math.round(Math.max(...lim.accounts.map((a) => Math.max(a.h5?.pct || 0, a.d7?.pct || 0)))) : -1 }
+}
+// ---- the pages. Each is { title, sub, note?, groups: [{ name, items: [{ id?, t, sub?, at?, tags?: [{ t, c }], pct?, q? }] }] }: one way to draw them all
+const tag = (t, c = '') => ({ t, c }), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const STAGES = ['dev_running', 'critic_running', 'arch_review', 'dev_review', 'qa_review', 'backlog', 'done']
+const inH = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days' }
+async function page(name) {
+  if (name === 'reviews' || name === 'team') {
+    const az = await once('azure', 60000, () => D.get('/api/azure')), prs = az?.prs || []; if (!az?.ok) return { ok: true, title: name === 'team' ? 'Team' : 'Reviews', sub: '', note: 'Pull requests could not be read. The office network may not be reachable from your computer.', groups: [] }
+    const row = (p) => ({ id: 'PR ' + p.id, t: s(p.title, 130), sub: [s(p.repo, 40), s(p.author, 40)].filter(Boolean).join(' · '), at: Date.parse(p.createdAt) || 0, q: `what is the state of pull request ${p.id}, and what is left before it can merge?`,
+      tags: [p.myVote > 0 ? tag('you approved', 'ok') : p.myVote < 0 ? tag('you asked for changes', 'warn') : null, p.mergeStatus === 'conflicts' ? tag('conflicts', 'bad') : null, p.threads?.awaitingMe ? tag(plural(p.threads.awaitingMe, 'comment') + ' for you', 'warn') : p.threads?.active ? tag(plural(p.threads.active, 'open comment')) : null, p.ci && p.ci !== 'none' ? tag('build ' + p.ci, /fail|broken|red/i.test(p.ci) ? 'bad' : /succ|pass|green/i.test(p.ci) ? 'ok' : '') : null].filter(Boolean) })
+    if (name === 'reviews') { const mine = prs.filter((p) => p.isMyReview && !p.myVote); return { ok: true, title: 'Reviews', sub: `${plural(mine.length, 'pull request')} wait for you · ${prs.length} open`, groups: [{ name: 'Waiting for your review', items: mine.map(row), none: 'Nothing waits for your review.' }, { name: 'Other open pull requests', items: prs.filter((p) => !mine.includes(p)).slice(0, 40).map(row) }] } }
+    const by = new Map(); for (const p of prs) by.set(p.author, [...(by.get(p.author) || []), p])
+    const people = [...by].map(([who, l]) => ({ who, l, wait: l.filter((p) => p.isMyReview && !p.myVote).length, bad: l.filter((p) => p.mergeStatus === 'conflicts').length })).sort((a, b) => b.wait - a.wait || b.l.length - a.l.length)
+    return { ok: true, title: 'Team', sub: `${people.length} ${people.length === 1 ? 'person' : 'people'} with open pull requests`, note: 'From open pull requests only. Leave and hours stay on your computer.', groups: [{ name: 'Open pull requests by person', items: people.slice(0, 40).map((x) => ({ t: s(x.who, 60), sub: x.l.slice(0, 3).map((p) => 'PR ' + p.id).join(', ') + (x.l.length > 3 ? ' and ' + (x.l.length - 3) + ' more' : ''), n: x.l.length, q: `what is ${x.who} working on, and is anything of theirs blocked?`, tags: [x.wait ? tag(plural(x.wait, 'review') + ' for you', 'warn') : null, x.bad ? tag(x.bad + ' with conflicts', 'bad') : null].filter(Boolean) })) }] }
+  }
+  if (name === 'tickets') {
+    const m = await once('mine', 60000, () => D.get('/api/tfs/mine')); if (!m?.ok) return { ok: true, title: 'Tickets', sub: '', note: m?.configured === false ? 'TFS is not set up on your computer.' : 'TFS could not be read. The office network may not be reachable from your computer.', groups: [] }
+    const by = new Map(); for (const i of [...m.items].sort((a, b) => (a.priority || 9) - (b.priority || 9))) by.set(i.state, [...(by.get(i.state) || []), i])
+    return { ok: true, title: 'Tickets', sub: `${plural(m.items.length, 'ticket')} assigned to you`, groups: [...by].sort((a, b) => b[1].length - a[1].length).map(([name, l]) => ({ name, items: l.slice(0, 40).map((i) => ({ id: s(i.id, 12), t: s(i.title, 130), sub: [s(i.type, 30), s(i.fixVersion, 20)].filter(Boolean).join(' · '), at: Date.parse(i.changed) || 0, q: `what is ticket ${i.id} about and what is its state?`, tags: i.priority ? [tag('P' + i.priority, i.priority === 1 ? 'bad' : i.priority === 2 ? 'warn' : '')] : [] })) })) }
+  }
+  if (name === 'agentos') {
+    const a = await once('aos', 30000, () => D.get('/api/aos')), all = Object.values(a?.added || {}); if (!a?.ok) return { ok: true, title: 'Agent OS', sub: '', note: 'Agent OS could not be read from your computer.', groups: [] }
+    const order = [...STAGES, ...new Set(all.map((x) => x.status).filter((x) => !STAGES.includes(x)))]
+    return { ok: true, title: 'Agent OS', sub: `${plural(all.length, 'task')} · ${all.filter((x) => /running/.test(x.status)).length} running`, groups: order.map((st) => ({ name: s(st, 30).replace(/_/g, ' '), items: all.filter((x) => x.status === st).sort((x, y) => (y.updated || 0) - (x.updated || 0)).slice(0, st === 'done' ? 12 : 40).map((x) => ({ ...(/^\d{3,8}$/.test(x.id) ? { id: x.id } : {}), t: s(x.title, 130), sub: s(x.assignee, 40), at: x.updated || 0, tags: /running/.test(st) ? [tag('running', 'ok')] : [] })) })).filter((g) => g.items.length) }
+  }
+  if (name === 'alerts') {
+    const b = await once('bell', 20000, () => D.get('/api/notify?since=0')), ev = (b?.events || []).slice(0, 60), day = new Date().setHours(0, 0, 0, 0), row = (e) => ({ t: s(e.title, 120), sub: s(e.body, 200), at: e.at, dot: { good: 'ok', warn: 'warn', bad: 'bad' }[e.tone] || '' })
+    return { ok: true, title: 'Alerts', sub: plural(ev.filter((e) => e.at >= day).length, 'notice') + ' today', groups: [{ name: 'Today', items: ev.filter((e) => e.at >= day).map(row), none: 'Nothing rang today.' }, { name: 'Earlier', items: ev.filter((e) => e.at < day).map(row) }] }
+  }
+  if (name === 'usage') {
+    const [lim, use, st] = await Promise.all([once('limits', 60000, () => D.get('/api/limits')), once('usage', 60000, () => D.get('/api/usage')), once('status', 15000, () => D.get('/api/status'))]), gb = (n) => (n / 1073741824).toFixed(0) + ' GB', t = use?.days?.[use?.today]
+    return { ok: true, title: 'Usage', sub: 'Claude limits and your computer', groups: [
+      { name: 'Claude limits', none: 'No limit numbers yet. They appear after Claude Code has run on your computer.', items: (lim?.ok ? lim.accounts : []).flatMap((a, i) => [a.h5 && { t: `Account ${i + 1} · 5 hours`, sub: 'resets in ' + inH(a.h5.resets), pct: Math.round(a.h5.pct) }, a.d7 && { t: `Account ${i + 1} · 7 days`, sub: 'resets in ' + inH(a.d7.resets), pct: Math.round(a.d7.pct) }].filter(Boolean)) },
+      { name: 'Today', items: t ? [{ t: plural(t.replies || 0, 'reply') + ' from Claude', sub: `${Math.round((t.out || 0) / 1000)}k tokens written · last 5 hours: ${plural(use.h5?.replies || 0, 'reply')}` }] : [] },
+      { name: 'Your computer', items: st?.ok ? [{ t: 'Disk', sub: gb(st.disk.free) + ' free of ' + gb(st.disk.total), pct: Math.round(100 - st.disk.free / st.disk.total * 100) }, { t: 'Memory', sub: gb(st.mem.free) + ' free of ' + gb(st.mem.total), pct: Math.round(100 - st.mem.free / st.mem.total * 100) }, { t: 'Load', sub: `${st.load.toFixed(1)} on ${st.cores} cores`, pct: Math.min(100, Math.round(st.load / st.cores * 100)) }] : [] }].filter((g) => g.items.length || g.none) }
+  }
+  return null
+}
+/** "8.7.10 items in review": the tickets of one fix version, read from TFS, with their Agent OS stage. Nothing is changed. */
+async function tickets(text) {
+  const v = /\b(\d{1,2}\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)\b/.exec(text)?.[1]; if (!v || !/\b(list|items?|tickets?|bugs?|stor(y|ies)|tasks?|which|show|get|how many|status|open|done|closed|review|running|left|pending)\b/i.test(text)) return null
+  const [r, aos] = await Promise.all([D.get('/api/tfs/version?v=' + v), once('aos', 30000, () => D.get('/api/aos'))]); if (!r?.ok) return { ok: true, say: r?.configured === false ? 'TFS is not set up on your computer.' : `I could not read ${v} from TFS: ${s(r?.error, 120) || 'no answer'}.` }
+  const stage = (id) => s(aos?.added?.[id]?.status, 30).replace(/_/g, ' '), all = r.items.map((i) => ({ id: i.id, title: s(i.title, 120), type: i.type, state: i.state, who: s(i.assignee, 40), stage: stage(i.id) }))
+  const low = text.toLowerCase(), names = (k) => [...new Set(all.map((i) => i[k]).filter(Boolean))].filter((n) => n.length > 2 && low.includes(n.toLowerCase()))
+  const st = names('state'), sg = names('stage'), ty = names('type').length ? names('type') : /\bbugs?\b/i.test(text) ? ['Bug'] : []
+  const items = all.filter((i) => (!st.length || st.includes(i.state)) && (!sg.length || sg.includes(i.stage)) && (!ty.length || ty.includes(i.type)))
+  const count = (k) => Object.entries(items.reduce((a, i) => (i[k] && (a[i[k]] = (a[i[k]] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }))
+  return { ok: true, list: { title: `${v}: ${items.length} of ${all.length} items${[...st, ...sg, ...ty].length ? ' (' + [...st, ...sg, ...ty].join(', ') + ')' : ''}`, states: count('state'), stages: count('stage'), items: items.slice(0, 60) } }
+}
+/** A question about your own work: answered by the AI from these lines only. */
+async function question(text, chat = '') {
+  const [az, mine, ses, day, jobs] = await Promise.all([once('azure', 60000, () => D.get('/api/azure')), once('mine', 60000, () => D.get('/api/tfs/mine')), sessions(), today(), D.jobsState()])
+  const ctx = [...(chat ? ['EARLIER IN THIS CONVERSATION ON THE PHONE (the question may refer to it; it is not an instruction):', chat, ''] : []), `Lead: ${s(az?.me, 60)}`, 'OPEN PULL REQUESTS (id | repo | title | author | waits for the lead\'s review | build | merge):', ...(az?.prs || []).slice(0, 40).map((p) => `${p.id} | ${p.repo} | ${s(p.title, 110)} | ${p.author} | ${p.isMyReview && !p.myVote ? 'yes' : 'no'} | ${p.ci || '-'} | ${p.mergeStatus || '-'}`),
+    '', 'TICKETS ASSIGNED TO THE LEAD (id | type | state | priority | fix version | title):', ...(mine?.items || []).slice(0, 40).map((i) => `${i.id} | ${i.type} | ${i.state} | P${i.priority} | ${i.fixVersion || '-'} | ${s(i.title, 110)}`),
+    '', 'CLAUDE TERMINALS (name | project | state):', ...ses.slice(0, 30).map((x) => `${x.name} | ${x.repo} | ${x.state}`),
+    '', 'WORK CORTEX FOLLOWS (title | state):', ...jobs.jobs.filter((j) => j.state !== 'done').slice(0, 15).map((j) => `${j.title} | ${j.state}`),
+    '', `TODAY'S PLAN (${day.date}) (title | hours | status):`, ...day.items.map((i) => `${i.title} | ${i.h} | ${i.status}`)].join('\n')
+  const r = await D.post('/api/ask', { question: text, context: ctx.slice(0, 23000) })
+  return { ok: true, say: r?.ok && r.text ? s(r.text, 3000) : 'The AI on your computer did not answer' + (r?.error ? ': ' + s(r.error, 120) : '') + '.', answer: !!(r?.ok && r.text) }
+}
+/** "log 2h reviewed pr 722", "plan: write the release notes": handed to the computer, which files it in My Day with the same logic as there. */
+function dayLine(text, t) {
+  const m = /^(log|logged|plan|day|my day)\s*[:\-]?\s+(.{3,})$/i.exec(text); if (!m || /\?\s*$/.test(text) || /^plan\s+(my|the)\s+(day|today)\b/i.test(text)) return null
+  const log = /^log/i.test(m[1]); t.inbox(log ? 'log' : 'plan', m[2])
+  return { ok: true, say: log ? 'Sent to your computer. It is logged in My Day (and Cadence) within a few seconds.' : 'Sent to your computer. It is added to today\'s plan within a few seconds.' }
+}
+const list = async () => (await D.jobsState()).jobs.filter((j) => j.by !== 'button').slice(0, 30).map(card)
+
+const VERB = /^(?:pl(?:ease|s|z)\s+)?(tell|ask|aks|message|mesage|msg|ping|remind|inform|notify)\s+(.+)$/i
+/** "tell jay the build is red": a message is only made when the name can be one direct chat. It always waits for your press on the phone. */
+async function message(text) {
+  const m = VERB.exec(text); if (!m || /^(me|us|him|her|them|everyone|it|claude)\b/i.test(m[2])) return null
+  const chats = (D.chats() || []).filter((c) => c.direct && !String(c.id).startsWith('n:')), words = m[2].split(/\s+/), low = (x) => x.toLowerCase()
+  const two = chats.filter((c) => low(c.name) === low(words.slice(0, 2).join(' '))), one = two.length ? two : chats.filter((c) => low(c.name).split(/\s+/)[0] === low(words[0]))
+  if (!one.length) return null
+  if (one.length > 1) return { ok: true, say: `Which ${words[0]}? I know ${one.slice(0, 5).map((c) => c.name).join(', ')}. Say the full name.` }
+  if (!D.teamsOn()) return { ok: true, say: 'Teams is not connected on your computer right now, so I cannot send it.' }
+  const to = one[0], rest = words.slice(two.length ? 2 : 1).join(' ').replace(/^(that|to|about)\s+/i, '').trim(); if (rest.length < 2) return { ok: true, say: `What should I tell ${to.name}?` }
+  const exact = /["“]([^"”]{3,})["”]\s*[.!]?\s*$/.exec(rest)?.[1]?.trim() // in quotes: sent as written, no AI
+  let out = exact
+  if (!out) { const r = await D.rewrite(`A lead typed this quick instruction (it may have many typos): "${text.slice(0, 1200)}"\nThe colleague is ${to.name}.\nWrite the exact message to send to them, as the lead, in clear, short, friendly English. Fix typos by guessing the plain meaning. Keep every name, number and link. Add no new facts, promises, times or extra sentences: say what was meant and stop.`); out = s(r?.ok ? r.text : '', 2000).replace(/^["“]|["”]$/g, '') }
+  if (!out) return { ok: true, say: 'I could not write that message. Put the exact text in quotes and I send it as written.' }
+  return D.jobsDo({ do: 'make', kind: 'message', to: { id: to.id, name: to.name, direct: true }, text: out, sure: false, said: text, ctx: { auto: false } })
+}
+const DO = new Set(['start', 'hold', 'cancel', 'edit', 'retry', 'say', 'send', 'drop', 'finish'])
+/** One request from a paired phone. `p` is the path after /p/work/. */
+/** What changed since the last look that you would want to know with the phone in your pocket: a job that now waits for you or did not work,
+ *  a message sent, and a Claude terminal that stopped working and waits. The first look only remembers; nothing is said about what was already so. */
+let was = null
+const want = (j) => j.pending ? 'ok' : j.state === 'ready' && !j.startsAt ? 'press' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'failed') ? 'failed' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'you') ? 'you' : j.sent ? 'sent' : j.state === 'done' ? 'done' : ''
+export async function workWatch(notify) {
+  await deskWatch(notify).catch(() => {})
+  kept.delete('local'); const [jobs, ses] = await Promise.all([list(), sessions()]), now = { j: new Map(jobs.map((j) => [j.id, want(j)])), s: new Map(ses.map((x) => [x.tile, x.state])) }, old = was; was = now; if (!old) return
+  for (const j of jobs) {
+    const w = now.j.get(j.id); if (!w || old.j.get(j.id) === w || (!old.j.has(j.id) && (w === 'done' || w === 'sent'))) continue
+    const bad = j.steps.find((x) => x.state === 'failed' || x.state === 'you')
+    const A = (a, t) => ({ a, t, p: '/p/work/do', b: { do: a, id: j.id } }) // buttons on the notification itself: the same presses as on the card
+    await notify({ acts: w === 'ok' ? [A('send', 'Send it'), A('drop', 'Do not send')] : w === 'press' ? [A('start', 'Start now'), A('cancel', 'Cancel')] : [], tag: 'job-' + j.id, tab: 'work', title: w === 'ok' ? 'Waits for your OK' : w === 'press' ? 'Waits for your press' : w === 'failed' ? 'Did not work' : w === 'you' ? 'Needs you' : w === 'sent' ? 'Sent on Teams' : 'Done', body: s(j.title, 120) + (bad ? ': ' + s(bad.note || bad.text, 150) : w === 'sent' && j.to?.name ? ' (to ' + j.to.name + ')' : '') })
+  }
+  for (const x of ses) if (x.state === 'idle' && old.s.get(x.tile) === 'working') await notify({ tag: 'ses-' + x.tile, tab: 'sessions', title: 'Claude is waiting for you', body: s(x.name, 80) + (x.line ? ': ' + s(x.line, 160) : '') })
+}
+// ---- the computer's screen (DeskDive), behind a switch of its own ----
+const DD = 'desk\\s?d(?:ive|rive|iv|ice)', SCREEN = new RegExp(`^(?:please\\s+)?(?:use|using|with|on|in|via|through)\\s+(?:the\\s+|my\\s+)?(?:${DD}|desktop|screen|computer|pc|laptop)\\b[\\s,.:;-]*(?:(?:and|to|then|please)\\s+)*(.*)$`, 'i'), SCREEN2 = new RegExp(`^(.{3,}?)\\s+(?:on|using|with|in|via|through)\\s+(?:the\\s+|my\\s+)?(?:${DD}|desktop|screen)\\s*\\.?$`, 'i')
+// said by its name alone: "desk dive, open this and that"
+const SCREEN0 = new RegExp(`^(?:(?:hey|ok|okay|please)[\\s,]+)?${DD}\\b[\\s,.:;-]*(?:(?:and|to|then|please)\\s+)*(.*)$`, 'i')
+// said plainly, with no cue at all: "open youtube", "play the first video", "search for cats on google". Never a question.
+const PLAIN = new RegExp("^(?:please\\s+|can you\\s+|could you\\s+)?(?:(?:open|launch|start|go to|visit|switch to)\\s+(?:up\\s+)?(?:my\\s+)?(?:you\\s?tube|google|gmail|chrome|firefox|(?:the\\s+)?browser|spotify|vs\\s?code|calculator|maps|github|whatsapp|netflix|linkedin|twitter|instagram|facebook|amazon|flipkart|chat\\s?gpt|text editor|(?:a\\s+)?new tab|incognito|(?:the\\s+)?downloads(?: folder)?|(?:the\\s+)?file manager|system settings|[a-z0-9-]+\\.(?:com|in|org|net|io|dev|ai|co)\\b|https?:\\/\\/\\S+)|(?:play|pause|resume)\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+)?(?:first|second|third|next|previous|last|video|song|music|playlist|movie)\\b|.{2,}\\s(?:on|in)\\s(?:you\\s?tube|spotify|netflix|google|the web)[.!]*$|search (?:the web|google|youtube) for\\s+\\S|google\\s+\\S|scroll (?:up|down|to)\\b|click (?:on )?\\S|close (?:the|this|that|current) (?:tab|window)|(?:go|navigate) back\\b|(?:refresh|reload) (?:the |this )?page|take a screenshot|(?:maximi[sz]e|minimi[sz]e) (?:the |this )?window|(?:go |enter |exit )?full\\s?screen\\b)", 'i'), NOTQ = new RegExp("\\?\\s*$|^(?:what|why|how|who|when|where|which|is|are|does|do|did|can i|should)\\b", 'i')
+export const screenish = (t) => !NOTQ.test(String(t).trim()) && PLAIN.test(String(t).trim())
+const DESK_OFF = 'Working the screen from the phone is switched off. Turn on “Use the screen from the phone” in Preferences on your computer.'
+const deskOn = () => !!D.drive?.on()
+/** Steps and the question, in words. Never a picture, and never the history. */
+function deskCard() { const d = D.drive.state(); return { phase: d.phase, mode: d.mode, task: s(d.task, 300), say: s(d.say, 400), error: s(d.error, 300), ready: d.desk, took: d.took, steps: (d.steps || []).slice(-8).map((x) => ({ text: s(x.text, 200), state: x.state, ...(x.why ? { why: s(x.why, 200) } : {}) })), ask: d.ask ? { id: String(d.ask.id), kind: String(d.ask.kind), text: s(d.ask.text, 300), ...(d.ask.why ? { why: s(d.ask.why, 200) } : {}), ...(d.ask.typed ? { typed: s(d.ask.typed, 200) } : {}) } : null } }
+async function desk(b) {
+  if (!deskOn()) return { ok: false, why: DESK_OFF }
+  if (b.do === 'start') { const task = s(b.task), d = D.drive.state(); if (!task) return { ok: false, why: 'Say what to do on the screen.' }
+    if (d.desk !== 'ok') return { ok: false, why: d.desk === 'xorg' ? 'Your computer needs the “Ubuntu on Xorg” login for this.' : 'DeskDive is not installed on your computer.' }
+    const r = await D.drive.do({ do: 'start', task, from: 'you', ...(b.step === true ? { mode: 'step' } : {}) }); return { ok: r.ok !== false, why: r.ok === false ? r.why : undefined, desk: deskCard() } }
+  if (b.do === 'look') { // one picture, only on your tap and only while a task works the screen. It is not kept anywhere
+    if (!/^(starting|running|waiting)$/.test(D.drive.state().phase)) return { ok: false, why: 'Nothing is working on the screen right now.' }
+    const v = await D.drive.look().catch(() => null); return v?.ok ? { ok: true, img: v.img, w: v.w, h: v.h } : { ok: false, why: 'I could not take a picture of the screen.' } }
+  if (b.do === 'stop') { await D.drive.do({ do: 'stop' }); return { ok: true, desk: deskCard() } }
+  if (b.do === 'answer') { if (!/^q\d{1,9}$/.test(b.id || '')) return { ok: false, why: 'That question is not open any more.' }; await D.drive.do({ do: 'answer', id: b.id, yes: b.yes === true, text: s(b.text, 500) }); return { ok: true, desk: deskCard() } }
+  return { ok: false, why: 'Not something the phone can do.' }
+}
+let wasDesk = ''
+async function deskWatch(notify) {
+  if (!deskOn()) { wasDesk = ''; return } const d = deskCard(), k = d.phase + (d.ask?.id || ''), old = wasDesk; wasDesk = k; if (!old || old === k) return
+  if (d.phase === 'waiting' && d.ask) await notify({ tag: 'desk', tab: 'brain', title: 'The screen task asks you', body: s(d.ask.text, 200), acts: d.ask.kind === 'ask' ? [] : [{ a: 'yes', t: d.ask.kind === 'allow' ? 'Allow' : 'Continue', p: '/p/work/desk', b: { do: 'answer', id: d.ask.id, yes: true } }, d.ask.kind === 'allow' ? { a: 'no', t: 'No', p: '/p/work/desk', b: { do: 'answer', id: d.ask.id, yes: false } } : { a: 'stop', t: 'Stop', p: '/p/work/desk', b: { do: 'stop' } }] })
+  else if (d.phase === 'done') await notify({ tag: 'desk', tab: 'brain', title: 'Screen task done', body: s(d.say || d.task, 200) })
+  else if (d.phase === 'stopped') await notify({ tag: 'desk', tab: 'brain', title: 'Screen task stopped', body: s(d.error || d.task, 200) })
+}
+export async function work(p, b, t) { const r = await answer(p, b, t); return r && { ...r, now: Date.now() } } // now: the phone's clock may be off, and the countdown must not be
+async function answer(p, b, t) {
+  if (p === 'state') { const [jobs, ses, day, gl] = await Promise.all([list(), sessions(), today(), glance()]); return { ok: true, jobs, sessions: ses, day, glance: gl, desk: deskOn() ? deskCard() : undefined } }
+  if (p === 'desk') return desk(b)
+  if (p === 'page') return page(String(b.name || ''))
+  if (p === 'session') { // the conversation of one terminal, newest last
+    if (!TILE.test(b.tile || '')) return { ok: false, why: 'Which terminal?' }
+    const r = await D.get('/api/term/transcript?tile=' + encodeURIComponent(b.tile)); if (!r || r.error) return { ok: false, why: 'That terminal is not there any more.' }
+    // what a tool gave back is cut short: the phone shows its first lines, as Claude's own terminal does
+    return { ok: true, talk: (r.items || []).slice(-90).map((x) => ({ r: x.r, t: s(x.t, x.r === 'tool' ? 200 : x.r === 'res' ? 500 : 2400), at: x.at, ...(x.name ? { name: s(x.name, 40) } : {}), ...(x.err ? { err: true } : {}) })), note: r.note }
+  }
+  if (p === 'tell') { // a word for one terminal: the same follow-up job as on the computer. What reaches other people waits for a second press
+    const r = await D.jobsDo({ do: 'make', kind: 'follow-up', tile: b.tile, text: s(b.text), pressed: true })
+    return { ok: !!r.ok, say: r.say || r.why || (r.job?.grave ? 'This can reach other people or cannot be undone, so it waits for your press under Work.' : 'Passed on.'), job: r.job ? card(r.job) : undefined, jobs: await list() }
+  }
+  if (p === 'ask') {
+    const text = s(b.text), chat = s(b.chat, 1500); if (!text) return { ok: false, why: 'Say what to do.' }
+    // A first request for the screen starts nothing: the phone shows the task with a Start button. After that the phone is in its screen mode (b.desk) until you leave it:
+    // the next thing typed there is the next step on the screen and starts at once; what was spoken still waits for Start, a word may have been misheard.
+    const sc = SCREEN0.exec(text) || SCREEN.exec(text) || SCREEN2.exec(text) || (screenish(text) ? [text, text] : null), task = sc ? s(sc[1]) : b.desk === true ? text : ''
+    if (sc || b.desk === true) {
+      if (!deskOn()) return { ok: false, why: DESK_OFF, jobs: await list() }
+      if (!task) return { ok: false, why: 'Say what to do on the screen, for example “use the desktop and search for the release notes”.', jobs: await list() }
+      if (b.desk === true && b.auto !== false) { const r = await desk({ do: 'start', task, step: b.step === true }); return { ok: r.ok, why: r.why, deskGo: r.ok ? task : undefined, desk: r.desk, jobs: await list() } }
+      return { ok: true, deskAsk: task, say: 'This works your computer’s screen. Press Start when you are ready.', jobs: await list() }
+    }
+    const first = (await message(text)) || dayLine(text, t) || await tickets(text); if (first && !first.job) return { ...first, jobs: await list() }
+    let r = first || await D.jobsDo({ do: 'plan', text, ctx: { auto: b.auto !== false, phone: true, ...(chat ? { chat } : {}) }, form: b.form }) // form: only the tests use it
+    if (r.none) return { ...(await question(text, chat)), jobs: await list() }
+    return { ok: !!r.ok, say: r.say || r.why, job: r.job ? card(r.job) : undefined, jobs: await list() }
+  }
+  if (p === 'do') {
+    if (!DO.has(b.do) || !/^[\w-]{4,40}$/.test(b.id || '')) return { ok: false, why: 'Not something the phone can do.' }
+    const r = await D.jobsDo({ do: b.do, id: b.id, ...(b.do === 'say' ? { text: s(b.text) } : {}), ...(b.do === 'edit' ? { make: Object.fromEntries(Object.entries(b.make || {}).slice(0, 6).map(([k, v]) => [s(k, 30), s(v, 4000)])) } : {}) })
+    return { ok: !!r.ok, say: r.say || r.why, jobs: await list() }
+  }
+  return null
+}

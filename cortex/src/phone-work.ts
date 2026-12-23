@@ -1,0 +1,382 @@
+/** Work on the phone: one button to ask or talk, a Brain home, the jobs, every Claude session, today, and six pages to read.
+ *  Same standard as on the computer: the card shows what goes out, it can be changed, it counts down, and what reaches other people waits for a press.
+ *  It talks only to /p/work/* of the computer's phone server. */
+import { startOrb, startSky } from './phone-orb'
+import { pi } from './phone-icons'
+import { listen, tidy, voiceCan, VOICE_WHY, type Listening } from './phone-voice'
+interface Step { kind: string; text: string; state: string; note?: string }
+interface Card { id: string; at: number; kind: string; state: 'ready' | 'running' | 'active' | 'done'; title: string; how?: string; grave: boolean; auto?: number; startsAt?: number; make?: Record<string, string>; kinds?: string[]; facts?: string; twin?: string; note?: string; to?: { name: string }; sent?: number; pending?: string; steps: Step[]; live?: { term?: string; reply?: string; files?: number; commits?: number; server?: string } }
+interface Ses { tile: string; name: string; agent: string; state: string; since?: number; repo: string; line: string }
+interface DayV { date: string; goal: string; closed: boolean; items: { title: string; h: number; act: number; status: string; cat: string }[] }
+interface Tk { id: string; title: string; type: string; state: string; who: string; stage: string }
+interface Listing { title: string; states: { name: string; n: number }[]; stages: { name: string; n: number }[]; items: Tk[] }
+interface Row { id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
+interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
+interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
+interface Got { img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
+interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
+export type Tab = 'brain' | 'work' | 'sessions' | 'home'
+type Seg = 'need' | 'run' | 'done'
+const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T, esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+const KIND: Record<string, string> = { message: 'msg', 'tfs-new': 'items', 'agent-os': 'bot', 'agent-os-start': 'bot', 'day-sync': 'day', work: 'tool', 'follow-up': 'term' }
+const VERB: Record<string, [string, string]> = { 'tfs-new': ['Creates', 'Create now'], 'agent-os': ['Adds', 'Add now'], message: ['Sends', 'Send now'] }
+let token = () => '', go: (t: Tab) => void = () => {}, capture: (t: string) => string | null = () => null, jobs: Card[] = [], ses: Ses[] = [], day: DayV | null = null, glance: Glance | undefined, skew = 0, said = '', busy = false, on = false, tab: Tab = 'brain', timer = 0, open = '', got = false
+let seg: Seg = 'need', segPick = false, thread: Turn[] = [], pgName = '', hearing: Listening | null = null, chat = false, rec = false, pop = '', desk: Desk | null = null, scr = false, scrAt = 0
+/** Screen mode: after a task on the computer's screen, the chat stays with the screen until you leave it or ten quiet minutes pass. */
+const scrSet = (v: boolean) => { scr = v; scrAt = Date.now() }
+try { thread = (JSON.parse(localStorage.getItem('cx.chat') ?? '[]') as Turn[]).filter((t) => t && (t.html || t.job)) } catch { /* starts empty */ }
+/** The conversation stays on this phone, the last 40 turns. */
+const keepChat = () => { thread = thread.slice(-40); try { localStorage.setItem('cx.chat', JSON.stringify(thread.filter((t) => !t.wait))) } catch { /* full or blocked: it just is not kept */ } }
+const drafts = new Map<string, Record<string, string>>(), opened = new Set<string>(), shown = new WeakMap<HTMLElement, string>()
+let onReady = () => {}, dorb: ReturnType<typeof startOrb> | null = null, orb: ReturnType<typeof startOrb> | null = null, vorb: ReturnType<typeof startOrb> | null = null
+
+async function call(p: string, b: object = {}): Promise<Got> {
+  try {
+    const r = await fetch('/p/work/' + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token() }, body: JSON.stringify(b) }), j = (await r.json()) as Got
+    if (r.status === 403) { said = j.error ?? 'Work from the phone is switched off on your computer.'; jobs = [] }
+    if (j.now) skew = j.now - Date.now(); if (j.sessions) { ses = j.sessions; desk = j.desk ?? null } else if (j.desk) desk = j.desk; if (j.day) day = j.day; if (j.glance) glance = j.glance; if (j.jobs) { jobs = j.jobs; if (!got) onReady(); got = true; notice() } return j
+  } catch { return { ok: false, say: 'Your computer did not answer. Is the phone connected to it?' } }
+}
+const left = (j: Card) => Math.max(0, Math.ceil(((j.startsAt ?? 0) - (Date.now() + skew)) / 1000))
+const stuck = (j: Card) => j.steps.find((s) => s.state === 'failed' || s.state === 'you')
+/** Does this job wait for you? */
+const needs = (j: Card) => j.state === 'ready' || !!j.pending || (j.state === 'active' && !!stuck(j) && !j.sent)
+const segOf = (j: Card): Seg => needs(j) ? 'need' : j.state === 'done' || j.sent ? 'done' : 'run'
+const ago = (t?: number) => { if (!t) return ''; const m = Math.max(0, Math.round((Date.now() + skew - t) / 60000)); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d' }
+/** Puts html in a box, but never under your typing (then only the countdown moves), and not at all when nothing changed. */
+function paint(box: HTMLElement, html: string) {
+  const f = document.activeElement as HTMLElement | null
+  if (f && box.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName)) { box.querySelectorAll<HTMLElement>('.jc').forEach((c) => { const j = jobs.find((x) => x.id === c.dataset.id), n = c.querySelector('[data-left]'); if (j && n) n.textContent = String(left(j)) }); return }
+  if (shown.get(box) !== html) { shown.set(box, html); box.innerHTML = html; minis(box) }
+}
+/** The small turning brain shown wherever something is being read. `ld('…')` is the block with a line under it; `minis` starts every one that is new in a box. */
+const ld = (t: string) => `<div class="ld"><canvas data-ld aria-hidden="true"></canvas><p>${t}</p></div>`
+function minis(root: ParentNode = document) { root.querySelectorAll<HTMLCanvasElement>('canvas[data-ld]').forEach((c) => { const small = c.classList.contains('ldi'); c.removeAttribute('data-ld'); const o = startOrb(c, { n: small ? 240 : 1500, spin: 14, intro: !small }); o.busy(3); o.on(true) }) }
+
+// ---- job cards: one line until you open it; what needs a decision shows the decision
+function status(j: Card): string {
+  const v = VERB[j.kind] ?? ['Starts', 'Start now']
+  if (j.pending) return 'Waits for your OK before it goes out'
+  if (j.state === 'ready') return j.startsAt ? `${v[0]} in <b data-left>${left(j)}</b> s` : j.grave ? 'Reaches other people, so it waits for you' : 'Waits for your press'
+  if (j.state === 'running') return 'Working…'
+  const bad = stuck(j); if (bad && !j.sent) return (bad.state === 'you' ? 'Needs you: ' : 'Did not work: ') + esc(bad.note ?? bad.text)
+  if (j.sent) return `Sent on Teams to ${esc(j.to?.name ?? '')}`
+  if (j.state === 'done') return 'Done'
+  return j.live?.term === 'working' ? 'Claude is working' : j.live?.term === 'idle' ? 'Claude is waiting for you' : j.live?.term ? `Claude: ${esc(j.live.term)}` : 'Following'
+}
+function fields(j: Card): string {
+  const m = drafts.get(j.id) ?? j.make; if (j.state !== 'ready' || !m) return ''
+  if (j.kind === 'message') return `<textarea data-f="text" rows="4" aria-label="Message to ${esc(j.to?.name ?? '')}">${esc(m.text ?? '')}</textarea>`
+  if (j.kind === 'tfs-new') return `<select data-f="type" aria-label="Kind">${(j.kinds?.length ? j.kinds : [m.type ?? '']).map((k) => `<option${k === m.type ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select><input data-f="title" value="${esc(m.title ?? '')}" aria-label="Title"><textarea data-f="description" rows="5" aria-label="Description">${esc(m.description ?? '')}</textarea>${j.facts ? `<p class="jn">${esc(j.facts)}</p>` : ''}`
+  return ''
+}
+const DKP: Record<string, string> = { starting: 'Starting on your computer…', running: 'Working on your screen', waiting: 'Waits for your answer', done: 'Done', stopped: 'Stopped' }, deskLive = () => !!desk && /^(starting|running|waiting)$/.test(desk.phase)
+/** A task on the computer's screen: first with Start, then its steps in words, Stop, and the answer when it asks. */
+function deskHtml(confirm?: string): string {
+  const b = (a: string, t: string, cls = '') => `<button class="b ${cls}" data-dk="${a}">${t}</button>`
+  if (confirm !== undefined) return `<article class="jc dkc ready open"><div class="jh"><i>${pi('screen', 17)}</i><span><b>${esc(confirm)}</b><small>Works your computer’s screen. Starts on your press</small></span></div><div class="jb"><label class="sw"><input type="checkbox" data-dkstep ${localStorage.getItem('cx.step') === '1' ? 'checked' : ''}>Ask me before every action</label></div><div class="ja"><button class="b p" data-dk="start" data-task="${esc(confirm)}">Start</button>${b('drop', 'Cancel', 'q')}</div></article>`
+  const d = desk!, live = deskLive(), q = d.ask
+  const steps = d.steps.length ? `<ol>${d.steps.map((s) => `<li class="${s.state}"><i>${pi(s.state === 'done' ? 'check' : s.state === 'refused' || s.state === 'failed' ? 'x' : 'dot', s.state === 'done' ? 14 : 11)}</i><span>${esc(s.text)}${s.why ? `<small>${esc(s.why)}</small>` : ''}</span></li>`).join('')}</ol>` : ''
+  const body = steps + (q ? `<blockquote>${esc(q.text)}${q.why ? `<small>Why it asks: ${esc(q.why)}</small>` : ''}${q.typed ? `<small>It would type: “${esc(q.typed)}”</small>` : ''}</blockquote>${q.kind === 'ask' ? '<input class="dkt" placeholder="Your answer" aria-label="Your answer" autocomplete="off">' : ''}` : '') + (!live && (d.say || d.error) ? `<p class="jn">${esc(d.say || d.error)}</p>` : '')
+  const acts = q ? (q.kind === 'allow' ? b('yes', 'Allow', 'p') + b('no', 'No') : b('yes', q.kind === 'ask' ? 'Answer' : 'Continue', 'p')) + b('stop', 'Stop', 'q') + b('look', 'Show me', 'q') : live ? b('stop', 'Stop') + b('look', 'Show me', 'q') : d.phase === 'done' ? b('save', rts.includes(d.task) ? 'Saved' : 'Save to run again', 'q') : ''
+  return `<article class="jc dkc open ${q ? 'ask' : d.phase === 'done' ? 'done' : live ? 'running' : 'stuck'}"><div class="jh"><i>${pi(d.phase === 'done' ? 'check' : 'screen', 17)}</i><span><b>${esc(d.task)}</b><small>${DKP[d.phase] ?? esc(d.phase)}</small></span></div>${body ? `<div class="jb">${body}</div>` : ''}${acts ? `<div class="ja">${acts}</div>` : ''}</article>`
+}
+function cardHtml(j: Card): string {
+  const v = VERB[j.kind] ?? ['Starts', 'Start now'], ready = j.state === 'ready', act = j.state === 'active', bad = !!stuck(j) && !j.sent && act, isOpen = opened.has(j.id), b = (a: string, t: string, cls = '') => `<button class="b ${cls}" data-a="${a}">${t}</button>`
+  const mark = (s: Step) => pi(s.state === 'done' ? 'check' : s.state === 'failed' ? 'x' : s.state === 'you' ? 'hand' : s.state === 'doing' || s.state === 'running' ? 'spin' : 'dot', s.state === 'pending' ? 9 : 14)
+  const steps = j.steps.filter((s) => !(ready && (s.kind === 'teams' || s.kind === 'tfsnew'))), n = j.steps.filter((s) => s.state === 'done').length
+  const warn = j.twin || j.note ? `<p class="jn warn">${esc(j.twin ?? j.note ?? '')}</p>` : ''
+  const detail = isOpen ? `${ready ? '' : warn}${!ready && j.make?.text ? `<blockquote>${esc(j.make.text)}</blockquote>` : ''}${steps.length ? `<ol>${steps.map((s) => `<li class="${s.state}"><i>${mark(s)}</i><span>${esc(s.text)}${s.note && s.state !== 'pending' ? `<small>${esc(s.note)}</small>` : ''}</span></li>`).join('')}</ol>` : ''}${j.live?.reply ? `<blockquote class="rep"><small>Claude said</small>${esc(j.live.reply)}</blockquote>` : ''}${j.live && (j.live.files || j.live.commits) ? `<p class="jn">${j.live.files ?? 0} files changed · ${j.live.commits ?? 0} commits${j.live.server ? ' · server ' + esc(j.live.server) : ''}</p>` : ''}${j.how === 'rules' ? '<p class="jn">Worked out by fixed rules, without AI.</p>' : ''}${act && j.steps.some((s) => s.kind === 'claude' || s.kind === 'tell') && !j.pending ? `<form class="more"><input placeholder="Tell it more" aria-label="Tell this job more"><button class="b">Send</button></form>` : ''}` : ''
+  const body = (ready ? warn + fields(j) : '') + (j.pending ? `<blockquote>${esc(j.pending)}</blockquote>` : '') + detail
+  const acts = j.pending ? b('send', 'Send it', 'p') + b('drop', 'Do not send') : ready ? b('start', v[1], 'p') + (j.startsAt ? b('hold', 'Wait') : '') + b('cancel', 'Cancel', 'q') : (bad ? b('retry', 'Try again', 'p') : '') + (act && (isOpen || bad) ? b('finish', j.kind === 'message' ? 'Close' : 'Stop following', bad ? '' : 'q') : '')
+  return `<article class="jc ${j.state}${bad ? ' stuck' : ''}${j.pending ? ' ask' : ''}${isOpen ? ' open' : ''}${pop === j.id ? ' pop' : ''}" data-id="${j.id}"${j.grave ? ' data-grave' : ''}><button class="jh" data-x aria-expanded="${isOpen}"><i>${pi(j.state === 'done' || j.sent ? 'check' : bad ? 'warn' : KIND[j.kind] ?? 'zap', 17)}</i><span><b>${esc(j.title)}</b><small>${status(j)}</small></span><em>${pi('down', 16)}</em></button>${(j.state === 'running' || act) && !j.sent && j.steps.length > 1 ? `<div class="pb" role="progressbar" aria-label="${n} of ${j.steps.length} steps done"><i style="width:${Math.round(n / j.steps.length * 100)}%"></i></div>` : ''}${body ? `<div class="jb">${body}</div>` : ''}${acts ? `<div class="ja">${acts}</div>` : ''}</article>`
+}
+const recent = () => { const dayAgo = Date.now() + skew - 12 * 3600000; return jobs.filter((j) => j.state !== 'done' || j.at > dayAgo) }
+const NONE: Record<Seg, string> = { need: 'Nothing waits for you.', run: 'Nothing is running.', done: 'Nothing finished in the last 12 hours.' }
+function drawJobs() {
+  const l = recent(), by = (s: Seg) => l.filter((j) => segOf(j) === s); $('#work .msg').textContent = said; $('#work .msg').hidden = !said
+  if (!segPick) seg = by('need').length ? 'need' : by('run').length ? 'run' : by('done').length ? 'done' : 'need'
+  document.querySelectorAll<HTMLElement>('#wseg [data-seg]').forEach((bt) => { const k = bt.dataset.seg as Seg, n = by(k).length, c = bt.querySelector('b')!; bt.setAttribute('aria-pressed', String(k === seg)); c.textContent = n ? String(n) : ''; c.hidden = !n; c.className = n ? 'n' : '' })
+  const mine = by(seg); paint($('#jobs'), mine.length ? mine.map(cardHtml).join('') : !got ? ld('Reading your computer…') : `<p class="empty">${NONE[seg]}${!l.length ? ' Tap the round button below and say or type what to do, for example “fix 51234 in frontend” or “tell jay the build is red”.' : ''}</p>`)
+}
+
+// ---- brain
+const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening' }
+function drawBrain() {
+  const need = jobs.filter(needs), run = jobs.filter((j) => j.state === 'running' || (j.state === 'active' && !stuck(j) && j.kind !== 'message' && !j.sent)), working = ses.filter((s) => s.state === 'working'), waiting = ses.filter((s) => s.state === 'idle'), g = glance
+  orb?.busy(run.length + working.length)
+  $('#brain h1').textContent = hello(); $('#brain .dt').textContent = new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + clock(Date.now()); $('#brain .hero p').className = !got ? 'wait' : need.length ? 'need' : working.length || run.length ? 'busy' : ''
+  $('#brain .hero p').textContent = !got ? 'Reading your computer…' : need.length ? `${need.length} thing${need.length === 1 ? '' : 's'} need${need.length === 1 ? 's' : ''} you` : working.length || run.length ? [working.length ? `${working.length} Claude session${working.length === 1 ? '' : 's'} working` : '', run.length ? `${run.length} job${run.length === 1 ? '' : 's'} followed` : ''].filter(Boolean).join(' · ') : 'All quiet. Nothing needs you.'
+  if (got && deskLive()) { $('#brain .hero p').className = desk!.ask ? 'need' : 'busy'; $('#brain .hero p').textContent = desk!.ask ? 'The task on your screen asks you' : 'Working on your computer’s screen' }
+  const mini = (cls: string, go2: string, t: string, sub: string, em = '', ic = 'hand') => `<button class="mini ${cls}" data-go="${go2}"><i>${pi(ic, 16)}</i><span><b>${esc(t)}</b><small>${sub}</small></span><em>${em}</em></button>`
+  paint($('#needs'), (deskLive() ? '<h2>On your screen</h2>' + deskHtml() : '') + (need.length ? '<h2>Needs you</h2>' + need.slice(0, 4).map((j) => mini('idle', 'j:' + j.id, j.title, status(j).replace(/<[^>]+>/g, ''))).join('') : '')
+    + (waiting.length ? '<h2>Claude is waiting</h2>' + waiting.slice(0, 3).map((s) => mini('idle', 's:' + s.tile, s.name, esc(s.line || s.repo), ago(s.since), 'term')).join('') : '')
+    + (working.length ? '<h2>Working now</h2>' + working.slice(0, 4).map((s) => mini('working', 's:' + s.tile, s.name, esc(s.line || s.repo), ago(s.since), 'term')).join('') : ''))
+  const ex = (pg: string, ic: string, n: number | string, t: string, sub: string, c = '') => `<button data-pg="${pg}" ${c ? `style="--c:var(--${c})"` : ''} aria-label="${t}: ${n}, ${sub}"><b>${n}</b><i>${pi(ic, 16)}</i><span>${t}</span><small>${sub}</small></button>`, r = !!g?.reach
+  paint($('#ex'), ex('reviews', 'pr', r ? g!.review : '–', 'Reviews', r ? `of ${g!.prs} open` : 'office not reachable', r && g!.review ? 'warn' : '')
+    + ex('tickets', 'items', r ? g!.tickets : '–', 'Tickets', 'assigned to you')
+    + ex('agentos', 'bot', g?.aosAll ?? '–', 'Agent OS', `${g?.aos ?? 0} running`, g?.aos ? 'ok' : '')
+    + ex('alerts', 'ring', g?.alerts ?? '–', 'Alerts', 'in the last day')
+    + ex('team', 'users', r ? g!.people ?? 0 : '–', 'Team', 'with open work')
+    + ex('usage', 'gauge', g?.limit != null && g.limit >= 0 ? g.limit + '%' : '–', 'Usage', 'of the Claude limit', (g?.limit ?? 0) >= 90 ? 'bad' : (g?.limit ?? 0) >= 70 ? 'warn' : ''))
+  paint($('#tod'), day ? '<h2>Today</h2>' + mini('', 'home', `${+day.items.filter((i) => i.status === 'done').reduce((a, i) => a + (i.act || i.h), 0).toFixed(2)} h done`, `${+day.items.reduce((a, i) => a + i.h, 0).toFixed(2)} h planned · ${day.items.length} line${day.items.length === 1 ? '' : 's'}`, '', 'day') : '')
+}
+
+// ---- sessions
+function drawSessions() {
+  const row = (s: Ses) => `<button class="mini term ${s.state}" data-go="s:${s.tile}"><i>✻</i><span><b>${esc(s.name)}</b><small>${s.line ? '● ' + esc(s.line) : esc(s.repo)}</small></span><em>${s.state === 'working' ? 'working' : s.state === 'idle' ? 'waiting' : s.state === 'interrupted' ? 'interrupted' : 'done'}${s.since ? ' · ' + ago(s.since) : ''}</em></button>`, w = ses.filter((s) => s.state === 'working'), r = ses.filter((s) => s.state !== 'working')
+  paint($('#ses'), ses.length ? (w.length ? `<h2>Working now</h2>${w.map(row).join('')}` : '') + (r.length ? `<h2>Last stopped</h2>${r.map(row).join('')}` : '') : got ? '<p class="empty">No Claude terminals are open on your computer. Press New, or say “open claude in” and a project.</p>' : ld('Reading your sessions…'))
+}
+/** The line above the prompt, as in Claude's own terminal: working, or waiting for you. */
+function termState() { const s = ses.find((x) => x.tile === open), e = $('#tstat'); if (!s) return; e.className = s.state; e.innerHTML = s.state === 'working' ? `<i>✻</i> Working… <small>${ago(s.since)}</small>` : s.state === 'idle' ? '<i>●</i> Waiting for you' : s.state === 'interrupted' ? '<i>●</i> Interrupted' : '<i>●</i> Finished' }
+let talkWas = ''
+async function openSession(tile: string) {
+  const s = ses.find((x) => x.tile === tile); if (!s) return; open = tile; const sh = $('#sheet'); sh.hidden = false; sh.querySelector('b')!.textContent = s.name; sh.querySelector('small')!.textContent = s.repo; termState()
+  talkWas = ''; $('#talk').innerHTML = `<div class="tload">${ld('Reading the conversation…')}<div class="tsk"><u></u><u></u><u></u><u></u><u></u></div></div>`; minis($('#talk')); $('#sheet .msg').textContent = ''; await loadTalk(true)
+}
+async function loadTalk(down = false) {
+  if (!open) return; const tile = open, r = await call('session', { tile }); if (open !== tile) return; const box = $('#talk'), near = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+  // as in Claude's own terminal: your prompt, what Claude says, each tool it used, and the first lines of what the tool gave back. A long one opens on a tap
+  const html = r.talk?.length ? r.talk.map((x) => x.r === 'user' ? `<div class="tu${x.t.length > 420 ? ' fold' : ''}"><i>&gt;</i><span>${esc(x.t)}</span></div>` : x.r === 'tool' ? `<div class="tt"><i>●</i><span><b>${esc(x.name ?? 'Tool')}</b>(${esc(x.t)})</span></div>` : x.r === 'res' ? `<div class="tr fold${x.err ? ' bad' : ''}"><i>⎿</i><span>${esc(x.t.trim() || '(nothing)')}</span></div>` : `<div class="ta"><i>●</i><span>${md(x.t)}</span></div>`).join('') : `<div class="tn">${esc(r.note ?? r.why ?? r.say ?? r.error ?? 'Nothing has been said in this terminal yet.')}</div>`; termState()
+  if (html === talkWas) return; talkWas = html; const openOnes = new Set([...box.querySelectorAll('.fold.all')].map((e) => [...box.children].indexOf(e) - box.children.length)); box.innerHTML = html; for (const k of openOnes) box.children[box.children.length + k]?.classList.add('all')
+  if (down || near) box.scrollTop = box.scrollHeight
+}
+
+// ---- day
+function drawDay() {
+  if (!day) return paint($('#dayv'), ld('Reading today…'))
+  const plan = day.items.reduce((a, i) => a + i.h, 0), done = day.items.filter((i) => i.status === 'done').reduce((a, i) => a + (i.act || i.h), 0), C = 2 * Math.PI * 38, f = Math.min(1, done / Math.max(plan, 8))
+  paint($('#dayv'), `<div class="ring"><svg viewBox="0 0 92 92"><circle cx="46" cy="46" r="38"/><circle cx="46" cy="46" r="38" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - f)}"/></svg><span><b>${+done.toFixed(2)} h done</b><small>${+plan.toFixed(2)} h planned · ${day.items.length} line${day.items.length === 1 ? '' : 's'}${day.closed ? ' · day closed' : ''}</small>${day.goal ? `<small>${esc(day.goal)}</small>` : ''}</span></div>`
+    + (day.items.length ? day.items.map((i) => `<div class="dl ${i.status}"><i>${pi(i.status === 'done' ? 'check' : i.status === 'doing' ? 'play' : 'dot', i.status === 'done' || i.status === 'doing' ? 15 : 9)}</i><span>${esc(i.title)}<small>${esc(i.cat)}</small></span><em>${i.status === 'done' && i.act ? i.act : i.h} h</em></div>`).join('') : '<p class="empty">Nothing is planned for today yet. Type what you did and press Log, or a task and press Plan.</p>'))
+}
+
+// ---- pages: reviews, tickets, Agent OS, alerts, team, usage. Read only; a line you tap becomes a question for Cortex
+const PAGES: Record<string, string> = { reviews: 'Reviews', tickets: 'Tickets', agentos: 'Agent OS', alerts: 'Alerts', team: 'Team', usage: 'Usage' }
+/** One box for everything the phone knows: sessions, jobs, what you asked, and the rows of the pages. */
+async function openFind() {
+  pgName = 'find'; const p = $('#pg'), box = $('#pgb'); p.hidden = false; p.querySelector('header b')!.textContent = 'Search'; p.querySelector('header small')!.textContent = 'Tickets, pull requests, sessions, jobs, what you asked'
+  box.innerHTML = '<input id="findq" type="search" placeholder="A number, a name or a word" aria-label="Search" autocomplete="off" enterkeyhint="search"><div id="findr"></div>'; box.scrollTop = 0
+  const q = $<HTMLInputElement>('#findq'), out = $('#findr'), rows: { g: string; t: string; sub: string; go: string }[] = [...ses.map((s) => ({ g: 'Sessions', t: s.name, sub: s.line || s.repo, go: 's:' + s.tile })), ...jobs.map((j) => ({ g: 'Jobs', t: j.title, sub: status(j).replace(/<[^>]+>/g, ''), go: 'j:' + j.id })), ...thread.filter((t) => t.you).reverse().map((t) => ({ g: 'You asked', t: t.you!, sub: '', go: 'q:' + t.you! }))]
+  const show = () => { if (pgName !== 'find') return; const w = q.value.trim().toLowerCase(), hit = w ? rows.filter((r) => (r.t + ' ' + r.sub).toLowerCase().includes(w)).slice(0, 60) : []; let g = ''
+    out.innerHTML = !w ? '<p class="empty">Type to search your tickets, pull requests, Agent OS tasks, Claude sessions, jobs and earlier requests.</p>' : hit.length ? hit.map((r) => (r.g !== g ? `<h2>${esc(g = r.g)}</h2>` : '') + `<button class="rw" data-go="${esc(r.go)}"><span><b>${esc(r.t)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span></button>`).join('') : '<p class="empty">Nothing found.</p>' }
+  q.addEventListener('input', show); show(); q.focus()
+  for (const name of ['tickets', 'reviews', 'team', 'agentos']) { const r = await call('page', { name }); if (pgName !== 'find') return; for (const gr of r.groups ?? []) for (const x of gr.items) rows.push({ g: PAGES[name]!, t: (x.id ? x.id + ' ' : '') + x.t, sub: x.sub ?? '', go: 'q:' + (x.q ?? (x.id ? 'what is ' + x.id + '?' : x.t)) }); show() }
+}
+async function openPage(name: string, again = false) {
+  if (!PAGES[name]) return; pgName = name; const p = $('#pg'), box = $('#pgb'); p.hidden = false
+  if (!again) { p.querySelector('header b')!.textContent = PAGES[name]!; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld(`Reading ${PAGES[name]!.toLowerCase() === 'agent os' ? 'Agent OS' : PAGES[name]!.toLowerCase()}…`); minis(box); box.scrollTop = 0 }
+  const r = await call('page', { name }); if (pgName !== name) return
+  if (!r.groups) { box.innerHTML = `<p class="empty">${esc(r.say ?? r.error ?? 'That page could not be read.')}</p>`; return }
+  p.querySelector('header b')!.textContent = r.title ?? PAGES[name]!; p.querySelector('header small')!.textContent = r.sub ?? ''
+  const row = (x: Row) => { const inner = `${x.dot !== undefined ? `<i class="dot ${x.dot}"></i>` : x.id ? `<i class="id">${esc(x.id)}</i>` : ''}<span><b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.tags?.length ? `<div class="tg">${x.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}${x.pct != null ? `<div class="bar" role="progressbar" aria-valuenow="${x.pct}" aria-valuemin="0" aria-valuemax="100"><i class="${x.pct >= 90 ? 'bad' : x.pct >= 70 ? 'warn' : ''}" style="width:${Math.max(2, Math.min(100, x.pct))}%"></i></div>` : ''}</span><em>${x.pct != null ? x.pct + '%' : x.n != null ? x.n : ago(x.at)}</em>`; return x.q ? `<button class="rw" data-go="q:${esc(x.q)}">${inner}</button>` : `<div class="rw">${inner}</div>` }
+  box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? '<p class="empty">Tap a line to ask Cortex about it.</p>' : '')
+}
+
+// ---- ask: what you said and what Cortex made of it, newest last. A job that comes out of it is started, changed or cancelled right here
+const listHtml = (l: Listing) => `<small>From TFS</small><b>${esc(l.title)}</b><div class="chips">${[...l.states, ...l.stages].map((s) => `<span>${esc(s.name)} ${s.n}</span>`).join('')}</div>${l.items.map((i) => `<button type="button" class="tk" data-tk="${esc(i.id)}" data-who="${esc(i.who ?? '')}"><i>${esc(i.id)}</i><span>${esc(i.title)}<small>${esc([i.type, i.state, i.stage && 'Agent OS: ' + i.stage, i.who].filter(Boolean).join(' · '))}</small></span></button>`).join('')}`
+/** An answer written as plain text with dashes, numbers and **bold** is drawn as what it is: paragraphs, lists, small headings, and marked ids. Everything is escaped first. */
+const inl = (t: string) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\b(PR|pull request|ticket|bug|task|story)\s+#?(\d{2,7})\b/gi, '<span class="idc">$1 $2</span>')
+function md(text: string): string {
+  const out: string[] = []; let list = '', para: string[] = []
+  const flush = () => { if (para.length) { out.push(`<p>${para.join('<br>')}</p>`); para = [] } }, end = () => { if (list) { out.push(`</${list}>`); list = '' } }, item = (kind: string, t: string) => { flush(); if (list !== kind) { end(); out.push(`<${kind}>`); list = kind } out.push(`<li>${inl(t)}</li>`) }
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const l = raw.trim(); let m: RegExpExecArray | null
+    if (!l) { flush(); end(); continue }
+    if ((m = /^[-*•]\s+(.*)$/.exec(l))) { item('ul', m[1]!); continue }
+    if ((m = /^\d{1,2}[.)]\s+(.*)$/.exec(l))) { item('ol', m[1]!); continue }
+    end(); if ((m = /^#{1,4}\s+(.*)$/.exec(l)) ?? (m = /^\*\*([^*]+)\*\*:?$/.exec(l)) ?? (l.length < 48 ? (m = /^([A-Z][^.!?]*):$/.exec(l)) : null)) { flush(); out.push(`<h4>${esc(m![1]!)}</h4>`); continue }
+    para.push(inl(l))
+  }
+  flush(); end(); return out.join('')
+}
+const dayName = (at: number) => { const d = new Date(at), t = new Date(), y = new Date(Date.now() - 86400000); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) }
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+/** `fresh`: 1 the newest turn moves in, 2 only its answer does. */
+function drawThread(down = false, fresh = 0) {
+  if (scr && !deskLive() && Date.now() - scrAt > 600000) scr = false
+  $('#scrm').hidden = !scr; $<HTMLInputElement>('#ask input').placeholder = scr ? 'Next step on the screen…' : 'Ask, say what to do, or “remind me…”'
+  const box = $('#thread'), p = $('.askp'); p.classList.toggle('chat', chat && !rec); p.classList.toggle('rec', rec); vorb?.on(!$('#asks').hidden && !chat && !rec); $('#recent').hidden = !rec; $('[data-rec]').setAttribute('aria-pressed', String(rec)); $('[data-chat]').hidden = !thread.length
+  let prev = ''
+  paint(box, thread.map((t, i) => { const j = t.job ? jobs.find((x) => x.id === t.job) : null, nw = fresh && i === thread.length - 1 ? ' new' : '', d = t.at ? new Date(t.at).toDateString() : '', sep = d && d !== prev ? `<div class="dsep">${dayName(t.at!)}</div>` : ''; if (d) prev = d; return sep + (t.you ? `<div class="me${fresh === 1 ? nw : ''}">${esc(t.you)}</div>${t.at ? `<small class="tm">${clock(t.at)}</small>` : ''}` : '') + (t.dk !== undefined ? `<div class="cx job${nw}">${deskHtml(t.dk)}</div>` : t.dl !== undefined ? desk && desk.phase !== 'idle' && desk.task === t.dl && !thread.slice(i + 1).some((x) => x.dl !== undefined) ? `<div class="cx job${nw}">${deskHtml()}</div>` : `<div class="cx">Screen task “${esc(t.dl)}”: finished.</div>` : t.job ? j ? `<div class="cx job${nw}">${cardHtml(j)}</div>` : `<div class="cx">${esc(t.jt ?? 'That job')}: finished and put away.</div>` : `<div class="cx${t.wait ? ' wait' : t.k ? ' conf' + (t.k === 'q' ? ' q' : '') : ''}${nw}">${t.wait ? '<canvas data-ld class="ldi" aria-hidden="true"></canvas>' : t.k ? `<i>${pi(t.k === 'q' ? 'hand' : 'check', 15)}</i>` : ''}${t.wait || t.k ? `<span>${t.html ?? ''}</span>` : t.html ?? ''}</div>`) }).join('') + nextUp(thread[thread.length - 1]))
+  { const ac = $('#askc'); ac.querySelectorAll('[data-rt]').forEach((e) => e.remove()); for (const t of rts.slice(0, 4)) { const e = document.createElement('button'); e.dataset.rt = '1'; e.dataset.go = 'q:desk dive ' + t; e.innerHTML = pi('screen', 14) + ' ' + esc(t.length > 26 ? t.slice(0, 25) + '…' : t); ac.insertBefore(e, ac.querySelector('[data-chat]')) } }
+  if (down) box.scrollTop = box.scrollHeight
+}
+function sayTurn(t: Turn) { t.at = Date.now(); thread.push(t); keepChat(); if ($('#asks').hidden) askOpen(true); chat = true; rec = false; drawThread(true, 1) }
+/** What you asked before, newest first, each once. A tap puts it back in the box. */
+function drawRecent() {
+  const strip = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/&#(\d+);/g, (_, c) => String.fromCharCode(+c)).replace(/\s+/g, ' ').trim().slice(0, 110)
+  const mine = thread.filter((t) => t.you).map((t) => ({ you: t.you!, sub: t.dk ?? t.dl ? 'Screen task' : t.job ? 'Job: ' + (t.jt ?? '') : strip(t.html ?? ''), at: t.at ?? 0, pc: false }))
+  const seen = new Set<string>(), l = [...mine, ...pcTalk.map((t) => ({ you: t.you, sub: t.say, at: t.at, pc: true }))].sort((x, y) => y.at - x.at).filter((t) => !seen.has(t.you.toLowerCase()) && seen.add(t.you.toLowerCase())).slice(0, 40)
+  $('#recent').innerHTML = (l.length ? l.map((t) => `<button class="rw" data-re="${esc(t.you)}"><span><b>${esc(t.you)}</b><small>${t.pc ? '<u class="pc">computer</u> ' : ''}${esc(t.sub)}</small></span><em>${ago(t.at)}</em></button>`).join('') : '<p class="empty">Nothing asked yet. What you say or type here is kept, so you can say it again with one tap.</p>')
+    + (rts.length ? '<h2>Saved screen tasks</h2>' + rts.map((t, i) => `<div class="rw rt"><i>${pi('screen', 15)}</i><span><b>${esc(t)}</b></span><button data-rtx="${i}" aria-label="Remove this saved task">${pi('x', 16)}</button></div>`).join('') : '')
+    + (l.length ? '<div class="row" style="margin:16px 0"><button class="b" data-clear>Clear this history</button></div>' : '')
+}
+/** One conversation for the phone and the computer: what was asked there is read here, and the other way round. */
+let pcTalk: { at: number; by: string; you: string; say: string }[] = []
+const talkCall = (b: object) => fetch('/p/talk', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token() }, body: JSON.stringify(b) }).then((r) => r.json() as Promise<{ talk?: typeof pcTalk }>).then((j) => { if (j.talk) pcTalk = j.talk.filter((t) => t.by === 'computer') }).catch(() => {})
+const talkAdd = (t: Turn) => { if (t.you) void talkCall({ add: { you: t.you, say: t.dk ?? t.dl ? 'Screen task: ' + (t.dk ?? t.dl) : t.job ? 'Job: ' + (t.jt ?? '') : (t.html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) } }) }
+/** Screen tasks you saved, to run again with one tap. */
+let rts: string[] = []; try { rts = (JSON.parse(localStorage.getItem('cx.rt') ?? '[]') as string[]).filter((x) => typeof x === 'string').slice(0, 12) } catch { /* none */ }
+const rtKeep = () => { try { localStorage.setItem('cx.rt', JSON.stringify(rts)) } catch { /* not kept */ } }
+/** What you would likely say next, from what the answer names. */
+function nextUp(t: Turn | undefined): string {
+  if (!t || t.wait || t.job || t.dk !== undefined || t.dl !== undefined || !t.html || busy) return ''
+  const txt = t.html.replace(/<[^>]+>/g, ' '), out: string[] = []; if (/class="tk"/.test(t.html) || /^Reminder set|^Saved|^Cancelled/.test(txt.trim())) return ''
+  for (const m of txt.matchAll(/\bPR\s+#?(\d{2,7})\b/gi)) if (out.length < 2 && !out.includes('Review PR ' + m[1])) out.push('Review PR ' + m[1])
+  for (const m of txt.matchAll(/\b(?:ticket|bug|story|task)\s+#?(\d{3,7})\b/gi)) if (out.length < 3 && !out.includes('Start work on ' + m[1])) out.push('Start work on ' + m[1])
+  if (!out.length && !t.k) for (const q of ['What else needs me?', 'Who is blocked?']) if (q.toLowerCase() !== (t.you ?? '').toLowerCase()) out.push(q)
+  return out.length ? `<div class="chips sgs">${out.slice(0, 3).map((q) => `<button data-go="q:${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''
+}
+type Vo = 'idle' | 'listening' | 'thinking'
+function vo(state: Vo, say = '') {
+  const can = voiceCan(), m = $<HTMLButtonElement>('#mic'); $('.vo').className = 'vo ' + state; m.disabled = can !== 'ok' || state === 'thinking'; m.innerHTML = pi(state === 'listening' ? 'stop' : 'mic', 26); m.setAttribute('aria-label', state === 'listening' ? 'Stop listening' : 'Talk'); if (state !== 'listening') { m.style.removeProperty('--lv'); vorb?.busy(state === 'thinking' ? 3 : 0) }
+  $('#vos').textContent = say || (can !== 'ok' ? VOICE_WHY[can] : state === 'listening' ? 'Listening… tap when you are done' : state === 'thinking' ? 'Your computer is turning it into text…' : 'Tap to talk')
+  const m2 = $<HTMLButtonElement>('#mic2'); m2.className = state; m2.disabled = m.disabled; m2.innerHTML = pi(state === 'listening' ? 'stop' : 'mic', 20); m2.setAttribute('aria-label', state === 'listening' ? 'Stop listening' : 'Talk'); if (state !== 'listening') m2.style.removeProperty('--lv')
+  $('#vos2').textContent = say || (state === 'listening' ? 'Listening… tap the microphone when you are done' : state === 'thinking' ? 'Your computer is turning it into text…' : can !== 'ok' ? '' : '')
+}
+function askOpen(v: boolean) { const s = $('#asks'); if (!v) { hearing?.cancel(); window.speechSynthesis?.cancel() } if (s.hidden === !v) return; s.hidden = !v; vorb?.on(v); orb?.on(!v && on && tab === 'brain'); if (v) { const last = thread[thread.length - 1]; chat = busy || (!!last && Date.now() - (last.at ?? 0) < 180000); rec = false; vorb?.intro(); if (!hearing) vo('idle'); drawThread(true) } }
+async function talk() {
+  if (hearing) return hearing.stop(); if (voiceCan() !== 'ok') return; if (busy) return vo('idle', 'Still working on the last one…')
+  navigator.vibrate?.(15); const m = $('#mic'), m2 = $('#mic2'), h = hearing = listen(token(), (v) => { m.style.setProperty('--lv', v.toFixed(2)); m2.style.setProperty('--lv', v.toFixed(2)); vorb?.busy(0.6 + v * 2.6); dorb?.busy(v * 3) }, (st) => { if (st === 'thinking') t0 = performance.now(); vo(st) }, (part) => { if (hearing === h) vo('listening', '“' + tidy(part) + '…”') }); vo('listening', 'Opening the microphone…'); let t0 = 0; window.speechSynthesis?.cancel()
+  const r = await h.done; hearing = null; if (t0) dispatchEvent(new CustomEvent('cx:voice', { detail: Math.round(performance.now() - t0) })); dorb?.busy(0); navigator.vibrate?.(10); const text = tidy(r.text ?? '')
+  if (!text) return vo('idle', r.error ?? (r.text ? 'I did not hear anything.' : '')); vo('idle'); void ask(text, true)
+}
+const STAGE = ['Understanding what you mean…', 'Looking at your work…', 'Still on it…']
+async function ask(text: string, spoken = false) {
+  if (!text) return
+  const to = /^(?:open|go to|show)(?: the| my)? (brain|home|work|jobs|sessions?|terminals?|me|day|today|reviews?|tickets?|agent os|alerts?|team|usage)(?: (?:tab|page|screen))?$/i.exec(text)?.[1]?.toLowerCase()
+  if (to && !scr) { askOpen(false); const pg = /review/.test(to) ? 'reviews' : /ticket/.test(to) ? 'tickets' : /agent/.test(to) ? 'agentos' : /alert/.test(to) ? 'alerts' : /team|usage/.test(to) ? to : ''; return pg ? void openPage(pg) : go(/brain|home/.test(to) ? 'brain' : /work|jobs/.test(to) ? 'work' : /session|terminal/.test(to) ? 'sessions' : 'home') }
+  const kept = scr ? null : capture(spoken && /^(?:please\s+)?remind/i.test(text) ? text.replace(/,/g, '') : text); if (kept) return sayTurn({ you: text, html: esc(kept), k: /\?/.test(kept) ? 'q' : 'c' })
+  if (busy) return; busy = true; $<HTMLButtonElement>('#ask button').disabled = true; vorb?.busy(3)
+  // the last lines of this conversation go along, so a follow-up is understood
+  const said2 = thread.filter((t) => !t.wait && t.you && Date.now() - (t.at ?? 0) < 1800000).slice(-6).map((t) => `You: ${t.you}\nCortex: ${t.dk ?? t.dl ? 'Screen task: ' + (t.dk ?? t.dl) : t.job ? 'Made a job: ' + (t.jt ?? '') : (t.html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)}`).join('\n').slice(-1500)
+  const w: Turn = { you: text, html: STAGE[0], wait: true }; sayTurn(w); let n = 0; const tick = setInterval(() => { w.html = STAGE[Math.min(++n, STAGE.length - 1)]; drawThread() }, 2600)
+  const r = await call('ask', { text, ...(said2 ? { chat: said2 } : {}), auto: !spoken && $<HTMLInputElement>('#wauto').checked, ...(scr ? { desk: true, auto: !spoken, step: localStorage.getItem('cx.step') === '1' } : {}) }); clearInterval(tick); busy = false; $<HTMLButtonElement>('#ask button').disabled = false; vorb?.busy(0); w.wait = false
+  if (r.deskGo) { w.dl = r.deskGo; w.html = undefined; scrSet(true); navigator.vibrate?.(12) } else if (r.deskAsk) { w.dk = r.deskAsk; w.html = undefined } else if (r.job) { w.job = r.job.id; w.jt = r.job.title; w.html = undefined; segPick = false; navigator.vibrate?.(12) } else if (r.list) w.html = listHtml(r.list); else { const t = r.say ?? r.why ?? 'That did not work.'; if (t.length < 170 && !t.includes('\n')) { w.html = esc(t); w.k = /\?\s*$/.test(t) || !r.ok ? 'q' : 'c' } else w.html = md(t) }
+  if (spoken && localStorage.getItem('cx.speak') !== '0' && 'speechSynthesis' in window) { const t = (r.deskGo ? 'Started on your screen.' : r.deskAsk ? 'Press Start to work the screen.' : r.job ? r.job.title + (needs(r.job) ? '. It waits for your press.' : '. Started.') : r.list ? r.list.title : r.say ?? r.why ?? '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').slice(0, 420); if (t) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)) } }
+  talkAdd(w); keepChat(); drawThread(true, 2); draw()
+}
+
+// ---- what just happened, said once at the top while Cortex is open on the phone
+const want = (j: Card) => j.pending ? 'ok' : j.state === 'ready' && !j.startsAt ? 'press' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'failed') ? 'failed' : j.state === 'active' && !j.sent && j.steps.some((x) => x.state === 'you') ? 'you' : j.sent ? 'sent' : j.state === 'done' ? 'done' : ''
+let seenJ: Map<string, string> | null = null, seenS: Map<string, string> | null = null, toastT = 0, toastGo = ''
+function toast(icon: string, c: string, title: string, body: string, goTo: string) { const e = $('#toast'); e.innerHTML = `<i style="--c:var(--${c})">${pi(icon, 17)}</i><span><b>${esc(title)}</b><small>${esc(body)}</small></span>`; e.hidden = true; void e.offsetWidth; e.hidden = false; toastGo = goTo; clearTimeout(toastT); toastT = window.setTimeout(() => { e.hidden = true }, 4800); navigator.vibrate?.(20) }
+function notice() {
+  const nj = new Map(jobs.map((j) => [j.id, want(j)])), ns = new Map(ses.map((s) => [s.tile, s.state]))
+  if (seenJ && seenS) {
+    for (const j of jobs) { const w = nj.get(j.id)!, o = seenJ.get(j.id); if (!w || o === w || o === undefined) continue
+      const T: Record<string, [string, string, string]> = { ok: ['hand', 'warn', 'Waits for your OK'], press: ['hand', 'warn', 'Waits for your press'], failed: ['warn', 'warn', 'Did not work'], you: ['hand', 'warn', 'Needs you'], sent: ['check', 'ok', `Sent on Teams${j.to?.name ? ' to ' + j.to.name : ''}`], done: ['check', 'ok', 'Done'] }; toast(T[w]![0], T[w]![1], T[w]![2], j.title, 'j:' + j.id); break }
+    for (const s of ses) if (s.state === 'idle' && seenS.get(s.tile) === 'working' && open !== s.tile) { toast('term', 'warn', 'Claude is waiting for you', s.name, 's:' + s.tile); break }
+  }
+  seenJ = nj; seenS = ns
+}
+/** Go to something by its short name: a tab, `s:` a session, `j:` a job, `q:` a question. */
+function goTo(g: string) {
+  if (g.startsWith('q:')) return void ask(g.slice(2)); if (g.startsWith('s:')) return void openSession(g.slice(2))
+  if (g.startsWith('j:')) { const j = jobs.find((x) => x.id === g.slice(2)); if (j) { seg = segOf(j); segPick = true; opened.add(j.id) } askOpen(false); $('#pg').hidden = true; pgName = ''; return go('work') }
+  go(g as Tab)
+}
+
+function draw() {
+  const need = jobs.filter(needs).length, mark = (t: string, n: number) => { const u = document.querySelector<HTMLElement>(`nav [data-tab="${t}"] u`); if (u) { u.hidden = !n; u.textContent = String(n) } }
+  mark('work', need); mark('sessions', ses.filter((s) => s.state === 'idle').length)
+  if (tab === 'brain') drawBrain(); else if (tab === 'work') drawJobs(); else if (tab === 'sessions') drawSessions(); else if (tab === 'home') drawDay()
+  if (!$('#asks').hidden && thread.length) drawThread()
+}
+async function refresh() { if (!on || document.hidden || busy) return; await call('state'); draw(); if (open) void loadTalk() }
+async function act(id: string, a: string, extra: object = {}) { const r = await call('do', { do: a, id, ...extra }); if (r.say) said = r.say; draw(); return r }
+
+/** The brain on the home screen takes over the turn of the one from the opening. */
+export const heroRot = (r: number): void => { orb?.rot(r) }
+export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: string) => string | null, ready: () => void) {
+  onReady = ready; token = tok; go = goTab; capture = cap; const lite = localStorage.getItem('cx.lite') === '1', few = lite ? { n: 1500 } : {}
+  orb = startOrb($<HTMLCanvasElement>('#brain canvas'), { dust: false, ...few }); vorb = startOrb($<HTMLCanvasElement>('.vo canvas'), { ...few }); dorb = startOrb($<HTMLCanvasElement>('#orb canvas'), { n: lite ? 280 : 700, spin: 4, scale: 1, dot: lite ? 1.4 : 1, dust: false }); if (!lite) startSky($<HTMLCanvasElement>('#sky'))
+  $('#ask').addEventListener('submit', (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#ask input'), t = i.value.trim(); if (!t) return; i.value = ''; i.blur(); void ask(t) })
+  $<HTMLInputElement>('#wauto').checked = localStorage.getItem('cx.auto') !== '0'; $('#wauto').addEventListener('change', () => localStorage.setItem('cx.auto', $<HTMLInputElement>('#wauto').checked ? '1' : '0'))
+  // the dock's middle button: a tap opens Ask, holding it starts listening right away
+  const o = $('#orb'); let hold = 0, held = false
+  o.addEventListener('pointerdown', () => { held = false; hold = window.setTimeout(() => { held = true; askOpen(true); void talk() }, 380) }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) o.addEventListener(ev, () => clearTimeout(hold))
+  o.addEventListener('click', () => { if (held) { held = false; return } askOpen(true) }); o.addEventListener('contextmenu', (e) => e.preventDefault())
+  $('#mic').addEventListener('click', () => void talk()); $('#mic2').addEventListener('click', () => void talk()); $('[data-askx]').addEventListener('click', () => askOpen(false)); $('#asks').addEventListener('click', (e) => { if (e.target === e.currentTarget) askOpen(false) })
+  $('#tview').addEventListener('click', () => { chat = false; rec = false; drawThread(); vorb?.intro() })
+  $('[data-hist]').addEventListener('click', () => { askOpen(true); rec = true; drawRecent(); drawThread(); void talkCall({}).then(() => { if (rec) drawRecent() }) })
+  $('[data-rec]').addEventListener('click', () => { rec = !rec; if (rec) { drawRecent(); void talkCall({}).then(() => { if (rec) drawRecent() }) } drawThread(true) }); $('[data-chat]').addEventListener('click', () => { chat = true; drawThread(true) })
+  $('#recent').addEventListener('click', (e) => { const t = e.target as HTMLElement, b = t.closest<HTMLElement>('[data-re]'), x = t.closest<HTMLElement>('[data-rtx]'); if (x) { rts.splice(Number(x.dataset.rtx), 1); rtKeep(); drawRecent(); return drawThread() } if (t.closest('[data-clear]')) { thread = thread.filter((x) => x.wait); keepChat(); rec = false; chat = false; return drawThread() } if (b) { rec = false; drawThread(true); const i = $<HTMLInputElement>('#ask input'); i.value = b.dataset.re!; i.focus() } })
+  $('#askc').addEventListener('click', (e) => { const f = (e.target as HTMLElement).closest<HTMLElement>('[data-fill]'); if (f) { const i = $<HTMLInputElement>('#ask input'); i.value = f.dataset.fill!; i.focus() } })
+  $('#toast').addEventListener('click', () => { $('#toast').hidden = true; if (toastGo) goTo(toastGo) })
+  $('#wseg').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-seg]'); if (b) { seg = b.dataset.seg as Seg; segPick = true; drawJobs() } })
+  $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
+  // tiles and rows: go to a tab, a page, a session, a job, or ask the question written on them
+  document.addEventListener('click', (e) => { const t = e.target as HTMLElement, p = t.closest<HTMLElement>('[data-pg]'), b = t.closest<HTMLElement>('[data-go]'); if (p) void openPage(p.dataset.pg!); else if (b) goTo(b.dataset.go!) })
+  document.addEventListener('click', async (e) => { // a task on the computer's screen
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-dk]'); if (!b) return; const a = b.dataset.dk!
+    if (a === 'drop') { const t = [...thread].reverse().find((x) => x.dk !== undefined); if (t) { t.dk = undefined; t.html = 'Cancelled. Nothing was started.'; t.k = 'c' } keepChat(); return drawThread() }
+    if (a === 'save') { const t = desk?.task; if (t && !rts.includes(t)) { rts = [t, ...rts].slice(0, 12); rtKeep() } drawThread(); return draw() }
+    b.disabled = true
+    if (a === 'look') { // one picture of the screen, drawn here and kept nowhere
+      const r = await call('desk', { do: 'look' }); b.disabled = false; if (!r.img) return toast('warn', 'warn', 'No picture', r.why ?? 'I could not take a picture of the screen.', '')
+      const o = document.createElement('div'), cv = document.createElement('canvas'), bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(r.img), (c) => c.charCodeAt(0))])).catch(() => null); if (!bmp) return
+      o.id = 'peek'; cv.width = bmp.width; cv.height = bmp.height; cv.getContext('2d')!.drawImage(bmp, 0, 0); o.append(cv, Object.assign(document.createElement('small'), { textContent: 'Your screen a moment ago. Tap to close. It is not kept.' })); o.addEventListener('click', () => o.remove()); document.body.append(o); return
+    }
+    if (a === 'start') { const task = b.dataset.task!, r = await call('desk', { do: 'start', task, step: localStorage.getItem('cx.step') === '1' }), t = thread.find((x) => x.dk === task); if (r.ok) scrSet(true); if (t) { t.dk = undefined; if (r.ok) t.dl = task; else { t.html = esc(r.why ?? r.say ?? 'That did not start.'); t.k = 'q' } } navigator.vibrate?.(12) }
+    else { if (scr) scrAt = Date.now(); await call('desk', a === 'stop' ? { do: 'stop' } : { do: 'answer', id: desk?.ask?.id, yes: a === 'yes', text: b.closest('.dkc')?.querySelector<HTMLInputElement>('.dkt')?.value.trim() ?? '' }) }
+    keepChat(); drawThread(true); draw()
+  })
+  document.addEventListener('change', (e) => { const c = e.target as HTMLInputElement; if (c.matches?.('[data-dkstep]')) localStorage.setItem('cx.step', c.checked ? '1' : '0') })
+  document.addEventListener('click', (e) => { // a ticket in a list: what you can do with it
+    const t = e.target as HTMLElement, put = t.closest<HTMLElement>('[data-put]'), row = t.closest<HTMLElement>('[data-tk]')
+    if (put) { const i = $<HTMLInputElement>('#ask input'); i.value = put.dataset.put!; i.focus(); return }
+    if (!row) return; const nx = row.nextElementSibling; document.querySelectorAll('.tka').forEach((x) => x.remove()); if (nx?.classList.contains('tka')) return
+    const id = row.dataset.tk!, who = row.dataset.who ?? '', d = document.createElement('div'); d.className = 'chips tka'
+    d.innerHTML = `<button data-go="q:start work on ${esc(id)}">Start work</button><button data-go="q:add ${esc(id)} to agent os">Add to Agent OS</button>${who ? `<button data-put="ask ${esc(who)} about ${esc(id)}: ">Ask ${esc(who.split(' ')[0]!)}</button>` : ''}`; row.after(d)
+  })
+  $('[data-find]').addEventListener('click', () => void openFind())
+  { // pull down at the top of a screen to read your computer again
+    let y0 = 0, pull = 0, can = false; const el = $('#ptr')
+    addEventListener('touchstart', (e) => { can = scrollY <= 0 && $('#asks').hidden && $('#pg').hidden && $('#sheet').hidden && $('#splash').hidden && e.touches.length === 1; y0 = e.touches[0]!.clientY; pull = 0 }, { passive: true })
+    addEventListener('touchmove', (e) => { if (!can) return; if (scrollY > 0) { can = false; pull = 0 } else pull = Math.max(0, (e.touches[0]!.clientY - y0) * 0.5); el.classList.add('drag'); el.style.transform = `translate(-50%,${Math.min(pull, 96) - 50}px) rotate(${pull * 3}deg)`; el.style.opacity = String(Math.min(1, pull / 56)); el.classList.toggle('go', pull > 64) }, { passive: true })
+    addEventListener('touchend', async () => { if (!can) return; can = false; el.classList.remove('drag'); if (pull > 64) { el.classList.add('run'); el.style.transform = 'translate(-50%,22px)'; navigator.vibrate?.(8); await call('state'); draw(); el.classList.remove('run') } el.style.transform = ''; el.style.opacity = ''; el.classList.remove('go') })
+  }
+  { // swipe a job card: right is its main button, left is Cancel. Not for what reaches other people or cannot be undone
+    let c: HTMLElement | null = null, x0 = 0, y0 = 0, lock = 0
+    addEventListener('touchstart', (e) => { const t = e.target as HTMLElement; c = !t.closest || t.closest('input,textarea,select,.dkc') ? null : t.closest<HTMLElement>('.jc[data-id]'); x0 = e.touches[0]!.clientX; y0 = e.touches[0]!.clientY; lock = 0 }, { passive: true })
+    addEventListener('touchmove', (e) => { if (!c) return; const mx = e.touches[0]!.clientX - x0, my = e.touches[0]!.clientY - y0; if (!lock) { if (Math.abs(mx) < 14 && Math.abs(my) < 14) return; lock = Math.abs(mx) > Math.abs(my) * 1.8 ? 1 : -1 } if (lock < 0) return
+      const yes = !!c.querySelector('.ja .b.p') && !c.hasAttribute('data-grave'), no = !!c.querySelector('[data-a=cancel],[data-a=drop]'), dx = mx > 0 ? (yes ? mx : 0) : no ? mx : 0
+      c.style.transition = 'none'; c.style.transform = `translateX(${dx}px)`; c.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / 520)); c.dataset.sw = Math.abs(dx) > c.offsetWidth * 0.45 ? (dx > 0 ? 'yes' : 'no') : '' }, { passive: true })
+    addEventListener('touchend', () => { if (!c) return; const el = c, w = el.dataset.sw; c = null; el.style.transition = 'transform .2s,opacity .2s'; el.style.transform = ''; el.style.opacity = ''; delete el.dataset.sw; if (lock > 0 && w) { navigator.vibrate?.(14); el.querySelector<HTMLElement>(w === 'yes' ? '.ja .b.p' : '[data-a=cancel],[data-a=drop]')?.click() } })
+  }
+  $('[data-scrx]').addEventListener('click', () => { scr = false; drawThread() })
+  $('[data-new]').addEventListener('click', () => { const i = $<HTMLInputElement>('#ask input'); askOpen(true); i.value = 'open claude in '; i.focus() })
+  $('#talk').addEventListener('click', (e) => { if (!getSelection()?.toString()) (e.target as HTMLElement).closest('.fold')?.classList.toggle('all') })
+  $('#sheet [data-back]').addEventListener('click', () => { hearing?.cancel(); open = ''; $('#sheet').hidden = true })
+  $('#sheet [data-mic]').addEventListener('click', async (e) => {
+    const b = e.currentTarget as HTMLElement, m = $('#sheet .msg'), can = voiceCan(); if (hearing) return hearing.stop(); if (can !== 'ok') { m.textContent = VOICE_WHY[can]; return }
+    const h = hearing = listen(token(), () => {}, (st) => { m.textContent = st === 'listening' ? 'Listening… tap the microphone when you are done' : 'Your computer is turning it into text…' }); b.classList.add('on'); m.textContent = 'Opening the microphone…'
+    const r = await h.done; hearing = null; b.classList.remove('on'); const t = tidy(r.text ?? ''); m.textContent = t ? 'Check it, then send.' : r.error ?? (r.text ? 'I did not hear anything.' : ''); if (t) { const i = $<HTMLInputElement>('#sheet form input'); i.value = (i.value ? i.value + ' ' : '') + t }
+  })
+  $('#sheet form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#sheet form input'), t = i.value.trim(), m = $('#sheet .msg'); if (!t || !open) return; i.value = ''; m.textContent = 'Passing it on…'; $('#talk').insertAdjacentHTML('beforeend', `<div class="tu"><i>&gt;</i><span>${esc(t)}</span></div>`); $('#talk').scrollTop = $('#talk').scrollHeight; const r = await call('tell', { tile: open, text: t }); m.textContent = r.say ?? (r.ok ? '' : 'That did not work.'); setTimeout(() => void loadTalk(true), 1500) })
+  $('#dlog').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#dlog input'), t = i.value.trim(), kind = ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'plan' ? 'plan' : 'log', m = $('#daym'); if (!t) return; i.value = ''; m.textContent = 'Sending…'; const r = await call('ask', { text: `${kind} ${t}` }); m.textContent = r.say ?? 'That did not work.'; setTimeout(() => void refresh(), 6000) })
+  // job cards, wherever they are drawn (the Work list and the Ask conversation)
+  const cardOf = (t: EventTarget | null) => { const c = (t as HTMLElement | null)?.closest<HTMLElement>('.jc'); return c ? jobs.find((x) => x.id === c.dataset.id) : undefined }
+  // touching the text of a card that is counting down means Wait
+  document.addEventListener('focusin', (e) => { const j = cardOf(e.target); if (j?.state === 'ready' && j.startsAt && (e.target as HTMLElement).dataset.f) void act(j.id, 'hold') })
+  document.addEventListener('input', (e) => { const t = e.target as HTMLInputElement, j = cardOf(t); if (j?.make && t.dataset.f) drafts.set(j.id, { ...(drafts.get(j.id) ?? j.make), [t.dataset.f]: t.value }) })
+  document.addEventListener('focusout', (e) => { if (cardOf(e.target)) setTimeout(draw, 50) })
+  document.addEventListener('submit', async (e) => { const f = e.target as HTMLFormElement, j = cardOf(f); if (!j || !f.classList.contains('more')) return; e.preventDefault(); const i = f.querySelector('input')!, t = i.value.trim(); if (!t) return; i.value = ''; i.blur(); said = 'Passing it on…'; draw(); const r = await act(j.id, 'say', { text: t }); if (!r.say) { said = 'Passed on.'; draw() } })
+  document.addEventListener('click', async (e) => {
+    const t = e.target as HTMLElement, j = cardOf(t); if (!j) return
+    if (t.closest('[data-x]')) { if (opened.has(j.id)) opened.delete(j.id); else { opened.add(j.id); pop = j.id } draw(); pop = ''; return }
+    const b = t.closest<HTMLElement>('[data-a]'); if (!b || b.hasAttribute('disabled')) return
+    b.setAttribute('disabled', ''); const a = b.dataset.a!, d = drafts.get(j.id); (document.activeElement as HTMLElement | null)?.blur()
+    if (a === 'start' && d && j.make && Object.keys(d).some((k) => d[k] !== j.make![k])) { const r = await call('do', { do: 'edit', id: j.id, make: d }); if (r.say) { said = r.say; draw(); return } } // what you changed is what goes out
+    if (a === 'start' || a === 'cancel') drafts.delete(j.id)
+    navigator.vibrate?.(12); await act(j.id, a)
+  })
+  document.addEventListener('visibilitychange', () => { dorb?.on(on); orb?.on(on && tab === 'brain' && $('#asks').hidden); vorb?.on(!$('#asks').hidden && !chat && !rec); void refresh() })
+}
+/** `v`: work is allowed and you are signed in. `t`: the tab that is open. Refreshes only while it is. */
+export function showWork(v: boolean, t: Tab) {
+  if (t === 'work' && tab !== 'work' && !segPick) seg = 'need'; if (t !== 'work') segPick = false
+  on = v; tab = t; clearInterval(timer); dorb?.on(v); orb?.on(v && t === 'brain' && $('#asks').hidden); if (!v) { hearing?.cancel(); open = ''; pgName = ''; $('#sheet').hidden = true; $('#asks').hidden = true; $('#pg').hidden = true; vorb?.on(false); return }
+  draw(); void refresh(); let n = 0; timer = window.setInterval(() => { if (++n % 3 === 0) void refresh(); else if (jobs.some((j) => j.state === 'ready' && j.startsAt)) draw() }, 1000)
+}

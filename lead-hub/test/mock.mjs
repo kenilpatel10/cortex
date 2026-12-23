@@ -1,0 +1,33 @@
+// A pretend TFS and a pretend Lead Review Hub for the tests. Nothing here talks to the real ones. Every request is written to requests.log.
+import http from 'node:http'; import { appendFileSync } from 'node:fs'
+export function mock(dir) {
+  let next = 60001; const made = [], log = (x) => appendFileSync(dir + '/requests.log', x + '\n')
+  const KNOWN = { 37101: { 'System.Title': 'Login page keeps spinning', 'System.WorkItemType': 'Bug', 'System.State': 'Active', 'System.AreaPath': 'Proj\\Frontend', 'System.IterationPath': 'Proj\\Sprint 42', 'System.Description': '<div>It spins after the second try</div>' }, 37200: { 'System.Title': 'Export report as PDF', 'System.WorkItemType': 'User Story', 'System.State': 'New', 'System.AreaPath': 'Proj\\Reports', 'System.IterationPath': 'Proj\\Sprint 43' } }
+  const srv = http.createServer((q, s) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {
+    const u = new URL(q.url, 'http://x'), p = u.pathname, J = (c, o) => { s.writeHead(c, { 'content-type': 'application/json' }); s.end(JSON.stringify(o)) }
+    log(`${q.method} ${q.url} auth=${q.headers.authorization ? 'yes' : 'no'} ${q.method === 'POST' ? b.slice(0, 2000) : ''}`)
+    // the hub: open pull requests
+    if (p === '/hub/api/prs') return J(200, [{ id: 722, repoId: 'r1', repoName: 'shop', title: 'Feature 50358: checkout total', source: 'feature/pr-branch', target: 'master', author: { name: 'Jay Shah' } }, { id: 800, repoId: 'r2', repoName: 'not-on-this-computer', title: 'Other', source: 'feature/other', target: 'master' }])
+    if (p.startsWith('/hub/')) return J(200, {})
+    // TFS
+    if (p === '/Org/_apis/connectionData') return J(200, { authenticatedUser: { providerDisplayName: 'Test Lead', properties: { Account: { $value: 'lead@example.test' } } } })
+    if (p.endsWith('/_apis/wit/workitemtypes')) return J(200, { value: ['Bug', 'Task', 'User Story', 'Feature', 'Improvement', 'Epic', 'Test Case'].map((name) => ({ name })) })
+    if (p.endsWith('/_apis/wit/wiql')) return J(200, { workItems: /Twin title/.test(b) ? [{ id: 59999 }] : /@Me|FixVersion/.test(b) ? [{ id: 37101 }, { id: 37200 }] : [] })
+    if (/\/_apis\/wit\/workitems$/i.test(p) && q.method === 'GET') return J(200, { value: String(u.searchParams.get('ids') || '').split(',').filter((i) => KNOWN[i]).map((i) => ({ id: +i, fields: KNOWN[i] })) })
+    let m = /\/_apis\/wit\/workitems\/(\d+)(\/updates)?$/i.exec(p)
+    if (m && q.method === 'GET') { if (m[2]) return J(200, { value: [] }); const f = KNOWN[m[1]] || made.find((x) => x.id === +m[1])?.fields; return f ? J(200, { id: +m[1], fields: f }) : J(404, { message: 'not found' }) }
+    m = /\/_apis\/wit\/workitems\/\$(.+)$/.exec(decodeURIComponent(p))
+    if (m && q.method === 'POST') {
+      if (q.headers['content-type'] !== 'application/json-patch+json') return J(415, { message: 'bad content type' })
+      const ops = JSON.parse(b), f = {}; for (const o of ops) if (o.path.startsWith('/fields/')) f[o.path.slice(8)] = o.value
+      if (/read only token/i.test(f['System.Title'])) return J(403, { message: 'denied' })
+      if (m[1] === 'User Story' && !f['Custom.FixVersion']) return J(400, { message: 'TF401320: Rule Error for field Fix Version. Error code: Required, InvalidEmpty.' })
+      if (f['System.AssignedTo'] && !/lead@example.test|Jay Shah/.test(f['System.AssignedTo'])) return J(400, { message: `TF401326: Invalid field status 'InvalidIdentity' for field 'System.AssignedTo'. The identity value '${f['System.AssignedTo']}' is an unknown identity.` })
+      f['System.WorkItemType'] = m[1]; f['System.State'] = 'New'
+      if (u.searchParams.get('validateOnly') === 'true') return J(200, { id: -1, fields: f })
+      const it = { id: next++, fields: f, relations: ops.filter((o) => o.path === '/relations/-').map((o) => o.value) }; made.push(it); log('CREATED ' + JSON.stringify(it)); return J(200, it)
+    }
+    J(404, { message: 'no such route ' + p })
+  }) })
+  return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ port: srv.address().port, made, close: () => srv.close() })))
+}

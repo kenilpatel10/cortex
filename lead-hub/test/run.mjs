@@ -1,0 +1,89 @@
+// The saved checks for jobs started from Ask. Run before every change:  node test/run.mjs
+//   node test/run.mjs            every case, with the AI's form filled in by the case itself (fast, same result every time)
+//   node test/run.mjs --live     the same sentences through the real AI, to check it still reads them the same way (slow, uses your Claude)
+//   node test/run.mjs tfs        only cases whose name holds "tfs"
+//   node test/run.mjs --serve    no cases: keeps the pretend setup running and prints its port, to click through it by hand or from a page test
+// The project has one skill of its own (bugfix) and you have one (lead-review); no other skill is installed.
+// Everything outside is pretend: TFS, the hub and Hivemind are the fakes in this folder, git works on a throwaway project, and Teams and Agent OS only write to a file.
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import net from 'node:net'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
+import { mock } from './mock.mjs'; import cases from './cases.mjs'; import works from './works.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), live = process.argv.includes('--live'), only = process.argv.slice(2).filter((x) => !x.startsWith('--'))
+const T = mkdtempSync(path.join(os.tmpdir(), 'cortex-test-')), sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const free = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })
+const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe' }).toString()
+
+// a throwaway project with a shared copy: master, and two branches that exist only on the shared copy
+for (const d of ['bin', 'roots/shop/.claude/skills/bugfix', 'claude-home/skills/lead-review', 'jobs', 'work', 'origin.git']) mkdirSync(path.join(T, d), { recursive: true })
+const shop = path.join(T, 'roots', 'shop')
+// a second pretend project, for work that crosses projects
+const api = path.join(T, 'roots', 'api'); mkdirSync(api, { recursive: true }); git(api, 'init', '-q'); writeFileSync(path.join(api, 'README.md'), 'api\n'); git(api, 'add', '-A'); git(api, 'commit', '-qm', 'first'); git(api, 'branch', '-M', 'master'); mkdirSync(path.join(T, 'api-origin.git')); git(path.join(T, 'api-origin.git'), 'init', '-q', '--bare'); git(api, 'remote', 'add', 'origin', path.join(T, 'api-origin.git')); git(api, 'push', '-q', 'origin', 'master')
+git(path.join(T, 'origin.git'), 'init', '-q', '--bare'); git(shop, 'init', '-q'); writeFileSync(path.join(shop, 'README.md'), 'shop\n'); writeFileSync(path.join(shop, '.claude/skills/bugfix/SKILL.md'), 'pretend skill\n'); git(shop, 'add', '-A'); git(shop, 'commit', '-qm', 'first'); git(shop, 'branch', '-M', 'master'); git(shop, 'remote', 'add', 'origin', path.join(T, 'origin.git')); git(shop, 'push', '-q', 'origin', 'master')
+for (const b of ['fix/login-label', 'feature/pr-branch']) { git(shop, 'checkout', '-q', '-b', b); writeFileSync(path.join(shop, b.replace(/\W/g, '_') + '.txt'), b + '\n'); git(shop, 'add', '-A'); git(shop, 'commit', '-qm', b); git(shop, 'push', '-q', 'origin', b); git(shop, 'checkout', '-q', 'master'); git(shop, 'branch', '-qD', b) }
+writeFileSync(path.join(T, 'bin', 'hive'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(HERE, 'fake-hive.mjs')}" "$@"\n`); chmodSync(path.join(T, 'bin', 'hive'), 0o755)
+writeFileSync(path.join(T, 'tfs.json'), '{"token":"pretend-token"}')
+// the pretend project has house rules of its own, so the works tests cover a project profile
+mkdirSync(path.join(T, 'repos')); writeFileSync(path.join(T, 'repos', 'shop.md'), '---\nname: shop\ntitle: The pretend shop\nmatch: ^shop\nstack: plain files\n---\n## Commands\nunit test: none found\n## Never\n- Never edit the price list by hand.\n## Principles\n### labels-in-one-place\nwhen: a text shown to the user is added or changed\nstages: fix, review\ncheck: The text is in README.md and nowhere else.\nfrom: README.md\nEvery text a user reads lives in README.md. Do not repeat it in another file.\n')
+writeFileSync(path.join(T, 'repos', 'api.md'), '---\nname: api\ntitle: The pretend api\nmatch: ^api$\nstack: plain files\n---\n## Commands\nunit test: none found\n## Never\n- Never answer without an error code.\n## Principles\n### errors-have-codes\nwhen: an answer of the api is added or changed\nstages: fix, review\ncheck: Every error answer carries a code.\nfrom: README.md\nEvery error the api returns carries a code from the list in README.md. Do not invent a code.\n')
+process.env.CORTEX_WORKS_REPOS = path.join(T, 'repos')
+
+const m = await mock(T), port = await free(), B = `http://127.0.0.1:${port}`
+const phonePort = await free()
+// pretend Teams chats, so no test reads the real list
+writeFileSync(path.join(T, 'teams.json'), JSON.stringify({ at: Date.now(), on: false, live: [], chats: [{ id: '19:jay_shah@unq.gbl.spaces', name: 'Jay Shah', direct: true }, { id: '19:jay_patel@unq.gbl.spaces', name: 'Jay Patel', direct: true }, { id: '19:mira_rao@unq.gbl.spaces', name: 'Mira Rao', direct: true }, { id: '19:team@thread.v2', name: 'Frontend team', direct: false }] }))
+const bridge = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs'), '--port', String(port)], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PATH: path.join(T, 'bin') + ':' + process.env.PATH, FAKE_HIVE_DIR: T, FAKE_HIVE_REPO: shop, CORTEX_TEST: '1', CORTEX_TEAMS_FILE: path.join(T, 'teams.json'), CORTEX_PHONE_PORT: String(phonePort), CORTEX_PUSH_ANY: '1', CORTEX_PHONE_TICK: '400', CORTEX_VOICE_PARK: '700', CORTEX_DRIVE_FAKE: '1', CORTEX_VOICE_WAIT: '1500', CORTEX_PHONE_HOST: '127.0.0.1', CORTEX_DIR: path.join(T, 'no-sign-ins'), CORTEX_CADENCE_FILE: path.join(T, 'no-sign-ins', 'cadence.json'), CADENCE_URL: 'http://127.0.0.1:1', AOS_URL: 'http://127.0.0.1:1', CORTEX_TEAMS_FAKE: path.join(T, 'teams.log'), CORTEX_AOS_FAKE: path.join(T, 'aos.log'), CORTEX_SKILLS: path.join(T, 'claude-home'), CORTEX_NO_REPOS_FILE: '1', CORTEX_PR_GIT: path.join(T, 'origin.git'), CORTEX_JOBS: path.join(T, 'jobs'), CORTEX_WORKS: path.join(T, 'works'), CORTEX_WORKS_TICK: '300', CORTEX_HIVE_SESSIONS: path.join(T, 'hive-sessions'), CORTEX_WORKS_REPOS: path.join(T, 'repos'), CORTEX_WORK: path.join(T, 'work'), CORTEX_ROOTS: path.join(T, 'roots'), CORTEX_TFS_FILE: path.join(T, 'tfs.json'), TFS_BASE: `http://127.0.0.1:${m.port}/Org/Proj/_workitems/edit/`, LRH_URL: `http://127.0.0.1:${m.port}/hub`, CORTEX_PORT: String(await free()) } })
+let berr = ''; bridge.stderr.on('data', (c) => (berr += c)); bridge.stdout.on('data', () => {})
+const stop = () => { try { bridge.kill() } catch {} m.close(); if (!process.argv.includes('--keep')) rmSync(T, { recursive: true, force: true }) }
+// however the run is ended (Ctrl+C, a kill, a closed terminal), the pretend bridge goes with it: a left-over one keeps running its timers for days
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { stop(); process.exit(1) })
+
+const post = (b) => fetch(B + '/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json())
+const state = async () => (await fetch(B + '/api/jobs').then((r) => r.json())).jobs
+const lines = (f) => existsSync(path.join(T, f)) ? readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean) : []
+const t = {
+  dir: T, shop, post, state, bridge: (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json()),
+  phoneGet: (p) => fetch(`http://127.0.0.1:${phonePort}${p}`).then(async (r) => ({ status: r.status, type: r.headers.get('content-type') || '', size: (await r.arrayBuffer()).byteLength })),
+  B, phoneUrl: `http://127.0.0.1:${phonePort}`,
+  /** A request as the phone would make it. */
+  phone: (p, b, token) => fetch(`http://127.0.0.1:${phonePort}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(b || {}) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), made: m.made, get: (p) => fetch(B + p).then((r) => r.json()),
+  hive: () => lines('hive.log').map((l) => JSON.parse(l)), requests: () => lines('requests.log'), teams: () => lines('teams.log').map((l) => JSON.parse(l)), aos: () => lines('aos.log'),
+  job: async (id) => (await state()).find((j) => j.id === id),
+  /** Press Start, and wait until every step has ended. */
+  async run(id) { await post({ do: 'start', id }); for (let i = 0; i < 150; i++) { await sleep(200); const j = await t.job(id); if (j && (j.state === 'active' || j.state === 'done')) return j } throw new Error('the job did not finish in 30 s') },
+  exists: (p) => existsSync(p), git: (...a) => git(shop, ...a),
+}
+for (let i = 0; i < 80; i++) { try { await state(); break } catch { await sleep(250) } if (i === 79) { console.error('The test bridge did not start.\n' + berr.slice(-800)); stop(); process.exit(1) } }
+
+if (process.argv.includes('--serve')) { console.log('PHONE ' + phonePort); console.log('BRIDGE ' + port + '  (pretend TFS, hub and Hivemind; stop with Ctrl+C)'); await new Promise(() => {}) }
+let bad = 0, n = 0
+for (const c of cases) {
+  if (only.length && !only.some((w) => c.name.includes(w))) continue
+  if (live && c.fixed) continue
+  n++; const errs = [], hive0 = t.hive().length, req0 = t.requests().length, tm0 = t.teams().length; let r, j
+  try {
+    r = await post(c.make ? { do: 'make', said: c.say, ctx: c.ctx || {}, ...c.make } : { do: 'plan', text: c.say, ctx: c.ctx || {}, ...(live ? {} : { form: c.form }) }); j = r.job
+    const e = c.expect || {}
+    if (e.say && !(r.say && e.say.test(r.say))) errs.push(`expected an answer like ${e.say}, got ${JSON.stringify(r.say ?? r.why ?? (j ? 'a job: ' + j.title : r))}`)
+    if (e.none && !r.none) errs.push('expected it to be left to the normal answer, got ' + JSON.stringify(r).slice(0, 200))
+    if (e.steps) { const got = (j?.steps || []).map((s) => s.kind).join(','); if (!j || j.state !== 'ready') errs.push(`expected a job waiting to start with steps ${e.steps}, got ${j ? j.state + ' ' + got : JSON.stringify(r.say ?? r).slice(0, 200)}`); else if (got !== e.steps) errs.push(`expected steps ${e.steps}, got ${got}`) }
+    if (e.waits !== undefined && j) { const w = !j.startsAt; if (w !== e.waits) errs.push(e.waits ? 'expected it to wait for a press, but it counts down' : 'expected a countdown, but it waits for a press') }
+    if (e.held && !r.held) errs.push('expected the instruction to be held for a press')
+    if (!errs.length && c.check) { const x = await c.check(t, r, { hive: () => t.hive().slice(hive0), requests: () => t.requests().slice(req0), teams: () => t.teams().slice(tm0) }); if (x) errs.push(x) }
+  } catch (x) { errs.push('threw: ' + (x.stack || x)) }
+  // each case starts clean, unless it says the next one builds on it
+  if (!c.keep) for (const x of await state().catch(() => [])) await post({ do: x.state === 'ready' ? 'cancel' : 'finish', id: x.id })
+  console.log(`${errs.length ? 'FAIL' : 'ok  '}  ${c.name}`); for (const x of errs) console.log('        ' + x); bad += errs.length ? 1 : 0
+}
+// the works: each case is a small story run against the same pretend setup
+for (const c of works) {
+  if (only.length && !only.some((w) => c.name.includes(w))) continue
+  if (live) continue
+  n++; let err = ''; const hive0 = t.hive().length
+  try { err = await c.run(t, { hive: () => t.hive().slice(hive0) }) || '' } catch (x) { err = 'threw: ' + (x.stack || x) }
+  for (const x of (await t.get('/api/works').catch(() => ({ items: [] }))).items) await t.bridge('/api/works', { do: 'drop', id: x.id })
+  for (const x of await state().catch(() => [])) await post({ do: x.state === 'ready' ? 'cancel' : 'finish', id: x.id })
+  console.log(`${err ? 'FAIL' : 'ok  '}  ${c.name}`); if (err) console.log('        ' + err); bad += err ? 1 : 0
+}
+stop(); console.log(`\n${n - bad} of ${n} passed${live ? ' (through the real AI)' : ''}${bad ? '' : '. Nothing outside the pretend servers was touched.'}`); process.exit(bad ? 1 : 0)

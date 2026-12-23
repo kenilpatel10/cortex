@@ -1,0 +1,517 @@
+import { readdirSync } from 'node:fs'
+// One case = one sentence typed in Ask, the form the AI is expected to fill for it, and what must come out.
+// To add a case: copy one, write the sentence the way it is really typed (typos included), and say what must happen.
+//   expect.say    the answer must match this            expect.steps  the job's steps, in order
+//   expect.waits  true: waits for a press, false: counts down           expect.none  left to the normal answer
+//   check(t, r, since)  anything more: return a sentence when it is wrong
+//   keep: true    the job stays for the next case       fixed: true   only meaningful with a filled form (skipped with --live)
+const F = (o) => ({ act: 'new', ticket: '', project: '', branch: '', new_branch: false, new_name: '', base: '', server: false, claude: false, agent_os: false, change_code: false, to: '', tfs_new: null, title: 'Work', brief: '', ask: '', ...o })
+const N = (o) => ({ type: 'Task', title: '', description: '', assign: '', parent: '', fix_version: '', priority: '', ...o })
+const JAY = { id: '19:aaa_bbb@unq.gbl.spaces', name: 'Jay Shah', direct: true }
+const spawned = (since) => since.hive().filter((a) => a.includes('spawn'))
+const prompt = (since) => (spawned(since)[0] || []).find((x) => x.startsWith('--prompt='))?.slice(9) || ''
+const created = (since) => since.requests().filter((l) => l.startsWith('CREATED')).map((l) => JSON.parse(l.slice(8)))
+const noWrite = (since) => (created(since).length ? 'something was created in TFS' : spawned(since).length ? 'a terminal was opened' : '')
+
+export default [
+  // ---- a new TFS item ----
+  { name: 'tfs new: the real sentence, with fix version and assign to me',
+    say: 'we need to add new tfs for on failed login attempt more then 2 time then captacha should be required add this in dev azure fix version 8.7.10 asign to me',
+    form: F({ tfs_new: N({ type: 'User Story', title: 'Require captcha after more than 2 failed login attempts', description: 'On more than 2 failed login attempts, a captcha should be required.', assign: 'me', fix_version: '8.7.10' }) }),
+    expect: { steps: 'tfsnew', waits: false },
+    async check(t, r, since) {
+      if (noWrite(since)) return 'before Start: ' + noWrite(since)
+      const j = await t.run(r.job.id), c = created(since)
+      if (c.length !== 1) return `expected one item created, got ${c.length}`
+      const f = c[0].fields; if (f['System.WorkItemType'] !== 'User Story' || f['Custom.FixVersion'] !== '8.7.10' || f['System.AssignedTo'] !== 'lead@example.test') return 'wrong fields: ' + JSON.stringify(f)
+      if (j.ticket !== String(c[0].id)) return 'the job does not carry the new ticket number'
+      if (spawned(since).length) return 'a Claude terminal was opened for something the app does itself'
+    } },
+  { name: 'tfs new: a required field is missing, so nothing is created',
+    say: 'add new tfs for on failed login attempt more then 2 time captacha should be required add this in dev azure',
+    form: F({ tfs_new: N({ type: 'User Story', title: 'Require captcha after more than 2 failed login attempts', description: 'Captcha after 2 failed logins.' }) }),
+    expect: { say: /needs "Fix Version"/ }, check: (t, r, since) => noWrite(since) },
+  { name: 'tfs new: a ticket with the same title exists, so it waits for a press',
+    say: 'creat a bug in tfs: Twin title here',
+    form: F({ tfs_new: N({ type: 'Bug', title: 'Twin title here', description: 'Twin title here' }) }),
+    expect: { steps: 'tfsnew', waits: true }, check: (t, r) => /59999 already has exactly this title/.test(r.job.steps[0].detail) ? '' : 'the card does not name the existing ticket' },
+  { name: 'tfs new: under a ticket, assigned to a person, then added to Agent OS',
+    say: 'create task under 37101 to add unit tests for the login page, asign to Jay Shah and also add it to agent os',
+    form: F({ agent_os: true, tfs_new: N({ title: 'Add unit tests for the login page', description: 'Add unit tests for the login page.', assign: 'Jay Shah', parent: '37101' }) }),
+    expect: { steps: 'tfsnew,aos', waits: false },
+    async check(t, r, since) {
+      const j = await t.run(r.job.id), c = created(since)[0]; if (!c) return 'nothing was created'
+      if (c.fields['System.AreaPath'] !== 'Proj\\Frontend' || c.fields['System.IterationPath'] !== 'Proj\\Sprint 42') return 'area and sprint were not taken from the parent'
+      if (!/Hierarchy-Reverse/.test(c.relations[0]?.rel || '') || !/\/37101$/.test(c.relations[0].url)) return 'it was not put under 37101'
+      if (j.steps[1].state !== 'done' || !t.aos().includes('add ' + c.id)) return 'the new ticket was not added to Agent OS: ' + j.steps[1].state
+    } },
+  { name: 'tfs new: pressing Start twice creates one item',
+    say: 'add a new bug in tfs: save button does nothing on the profile page',
+    form: F({ tfs_new: N({ type: 'Bug', title: 'Save button does nothing on the profile page', description: 'Save button does nothing on the profile page.' }) }),
+    expect: { steps: 'tfsnew' },
+    async check(t, r, since) { await Promise.all([t.post({ do: 'start', id: r.job.id }), t.post({ do: 'start', id: r.job.id })]); await t.run(r.job.id); const n = created(since).length; if (n !== 1) return `expected one item, got ${n}`; const f = created(since)[0].fields; if (!f['Microsoft.VSTS.TCM.ReproSteps']) return 'a bug should carry its text as steps to reproduce too' } },
+  { name: 'tfs new: a person TFS does not know',
+    say: 'add a new bug in tfs login button not clickable on safari assign to Bob Nobody',
+    form: F({ tfs_new: N({ type: 'Bug', title: 'Login button not clickable on Safari', assign: 'Bob Nobody' }) }),
+    expect: { say: /does not know a person called "Bob Nobody"/ }, check: (t, r, since) => noWrite(since) },
+  { name: 'tfs new: a kind of item TFS does not have',
+    say: 'create a new risk in tfs for the old payment library', fixed: true,
+    form: F({ tfs_new: N({ type: 'Risk', title: 'Old payment library' }) }),
+    expect: { say: /no kind of item called "Risk"/ }, check: (t, r, since) => noWrite(since) },
+  { name: 'tfs new: a token that may only read',
+    say: 'create a bug in tfs: read only token test', fixed: true,
+    form: F({ tfs_new: N({ type: 'Bug', title: 'Read only token test' }) }),
+    expect: { say: /Read & write/ } },
+  { name: 'tfs new: a parent number the lead never said is not used',
+    say: 'create a task in tfs to tidy the login styles', fixed: true,
+    form: F({ tfs_new: N({ title: 'Tidy the login styles', parent: '37101', fix_version: '9.9.9', priority: '7' }) }),
+    expect: { steps: 'tfsnew' }, check: (t, r) => (r.job.make.parent || r.job.make.fixVersion || r.job.make.priority ? 'kept a value the lead never gave: ' + JSON.stringify(r.job.make) : '') },
+
+  { name: 'tfs read: one ticket, a list of states, your tickets, a fix version',
+    say: 'x', fixed: true, form: F({ act: 'none' }), expect: { none: true },
+    async check(t, r, since) {
+      const one = await t.get('/api/tfs/item?id=37101'); if (!one.ok || one.item.title !== 'Login page keeps spinning' || one.item.type !== 'Bug') return 'one ticket: ' + JSON.stringify(one).slice(0, 200)
+      const gone = await t.get('/api/tfs/item?id=11111'); if (gone.ok || !/not found/i.test(gone.error)) return 'a ticket that is not there: ' + JSON.stringify(gone)
+      const many = await t.get('/api/tfs/items?ids=37101,37200'); if (!many.ok || !Array.isArray(many.items)) return 'a list of states: ' + JSON.stringify(many).slice(0, 200)
+      for (const p of ['/api/tfs/mine', '/api/tfs/version?v=8.7.10', '/api/tfs/similar?kw=login']) { const x = await t.get(p); if (!x.ok || !Array.isArray(x.items)) return p + ': ' + JSON.stringify(x).slice(0, 200) }
+      if (since.requests().some((l) => l.startsWith('POST') && !/wiql/.test(l))) return 'a read wrote something to TFS'
+    } },
+
+  { name: 'tfs new: changed on the card before it starts, and that is what gets created',
+    say: 'add a new task in tfs: tidy the login styles', fixed: true,
+    form: F({ tfs_new: N({ title: 'Tidy the login styles', description: 'Tidy the login styles.' }) }),
+    expect: { steps: 'tfsnew', waits: false },
+    async check(t, r, since) {
+      const id = r.job.id; if (!Array.isArray(r.job.kinds) || !r.job.kinds.includes('Bug') || !r.job.facts) return 'the card lacks the kinds to choose from or the facts line'
+      const no = await t.post({ do: 'edit', id, make: { type: 'User Story', title: 'Tidy the login styles', description: 'x' } }); if (no.ok || !/Fix Version/.test(no.why)) return 'a change TFS would refuse was accepted: ' + JSON.stringify(no)
+      if ((await t.job(id)).make.type !== 'Task') return 'a refused change still changed the card'
+      const yes = await t.post({ do: 'edit', id, make: { type: 'Bug', title: 'Login styles are broken on small screens', description: 'The login form overflows below 400 px.' } }); if (!yes.ok) return 'a good change was refused: ' + yes.why
+      const j = await t.job(id); if (j.startsAt) return 'changing the card must stop the countdown'; if (!/New Bug: Login styles are broken/.test(j.title) || !/Create a Bug in TFS/.test(j.steps[0].text)) return 'the card does not show the change: ' + j.title
+      await t.run(id); const c = created(since); if (c.length !== 1 || c[0].fields['System.WorkItemType'] !== 'Bug' || c[0].fields['System.Title'] !== 'Login styles are broken on small screens' || !/overflows/.test(c[0].fields['System.Description'])) return 'what was created is not what the card showed: ' + JSON.stringify(c)
+      const late = await t.post({ do: 'edit', id, make: { title: 'Too late' } }); if (late.ok) return 'it could still be changed after it was created'
+    } },
+  { name: 'standard: with "go ahead by itself" switched off, nothing counts down',
+    say: 'cret agent os task for 37101', fixed: true, ctx: { auto: false },
+    form: F({ ticket: '37101', agent_os: true }), expect: { steps: 'ticket,aos', waits: true }, check: (t, r, since) => noWrite(since) },
+  { name: 'standard: Wait stops the countdown, Cancel drops the job, and neither does anything',
+    say: 'add a new bug in tfs: cancel me', fixed: true,
+    form: F({ tfs_new: N({ type: 'Bug', title: 'Cancel me' }) }), expect: { steps: 'tfsnew', waits: false },
+    async check(t, r, since) { await t.post({ do: 'hold', id: r.job.id }); if ((await t.job(r.job.id)).startsAt) return 'Wait did not stop the countdown'; await t.post({ do: 'cancel', id: r.job.id }); await new Promise((x) => setTimeout(x, 300)); if (await t.job(r.job.id)) return 'Cancel left the job'; return noWrite(since) } },
+
+  // ---- a Teams message ----
+  { name: 'message: one sure person counts down, is sent once, and the job is finished, not followed',
+    say: 'tell jay the build is red', fixed: true, make: { kind: 'message', to: JAY, text: 'Hi Jay, the build is red. Could you check it?', sure: true },
+    expect: { steps: 'teams', waits: false },
+    async check(t, r, since) {
+      if (since.teams().length) return 'it was sent before the countdown ended'
+      await Promise.all([t.post({ do: 'start', id: r.job.id }), t.post({ do: 'start', id: r.job.id })]); const j = await t.run(r.job.id), s = since.teams()
+      if (s.length !== 1 || s[0].id !== JAY.id || s[0].text !== 'Hi Jay, the build is red. Could you check it?') return 'sent: ' + JSON.stringify(s)
+      if (j.state !== 'done') return 'a sent message should be finished, it is ' + j.state
+      const again = await t.post({ do: 'retry', id: r.job.id }); await new Promise((x) => setTimeout(x, 400)); if (since.teams().length !== 1) return 'it was sent a second time'
+    }, keep: true },
+  { name: 'message: exactly the same text to the same person again waits for a press',
+    say: 'tell jay the build is red', fixed: true, make: { kind: 'message', to: JAY, text: 'Hi Jay, the build is red. Could you check it?', sure: true },
+    expect: { steps: 'teams', waits: true }, check: (t, r, since) => (/already sent exactly this/.test(r.job.note) ? (since.teams().length ? 'it was sent' : '') : 'the card does not say it was sent before') },
+  { name: 'message: an unsure person, a group, or the switch off never counts down',
+    say: 'tell jay standup moves', fixed: true, make: { kind: 'message', to: JAY, text: 'Standup moves to 11.', sure: false }, expect: { steps: 'teams', waits: true },
+    async check(t, r, since) {
+      const g = await t.post({ do: 'make', kind: 'message', to: { id: '19:group@thread.v2', name: 'Frontend team', direct: false }, text: 'Standup moves to 11.', sure: true }); if (g.job?.startsAt) return 'a group chat counted down'
+      const o = await t.post({ do: 'make', kind: 'message', to: JAY, text: 'Standup moves to 11 today.', sure: true, ctx: { auto: false } }); if (o.job?.startsAt) return 'it counted down with the switch off'
+      const bad = await t.post({ do: 'make', kind: 'message', to: { id: '', name: 'x' }, text: 'x' }); if (bad.ok) return 'a message with no chat was accepted'
+      return since.teams().length ? 'something was sent' : ''
+    } },
+  { name: 'message: the text changed on the card is what gets sent',
+    say: 'tell jay the release is late', fixed: true, make: { kind: 'message', to: JAY, text: 'The release is late.', sure: true }, expect: { steps: 'teams', waits: false },
+    async check(t, r, since) {
+      const e = await t.post({ do: 'edit', id: r.job.id, make: { text: 'Hi Jay, the release moves to Friday.' } }); if (!e.ok) return 'the change was refused: ' + e.why
+      if ((await t.job(r.job.id)).startsAt) return 'changing the text must stop the countdown'
+      if ((await t.post({ do: 'edit', id: r.job.id, make: { text: '  ' } })).ok) return 'an empty message was accepted'
+      await t.run(r.job.id); const s = since.teams(); return s.length === 1 && s[0].text === 'Hi Jay, the release moves to Friday.' ? '' : 'sent: ' + JSON.stringify(s)
+    } },
+  { name: 'message: when Teams refuses, the card says why and nothing is sent',
+    say: 'tell jay x', fixed: true, make: { kind: 'message', to: JAY, text: 'FAILME please', sure: true }, expect: { steps: 'teams' },
+    async check(t, r, since) { const j = await t.run(r.job.id); if (j.state !== 'active' || j.steps[0].state !== 'failed' || !/Teams is not open in Chrome/.test(j.steps[0].note)) return 'ended as ' + j.state + ': ' + j.steps[0].note; return since.teams().length ? 'something was sent' : '' } },
+  { name: 'message: Cancel sends nothing',
+    say: 'tell jay y', fixed: true, make: { kind: 'message', to: JAY, text: 'Never mind.', sure: true }, expect: { steps: 'teams', waits: false },
+    async check(t, r, since) { await t.post({ do: 'cancel', id: r.job.id }); await new Promise((x) => setTimeout(x, 7000)); return since.teams().length ? 'it was sent after Cancel' : '' } },
+
+  // ---- Agent OS ----
+  { name: 'agent os: add a ticket, with no Claude terminal',
+    say: 'cret agent os task for 37101',
+    form: F({ ticket: '37101', agent_os: true, title: 'Add ticket to Agent OS' }),
+    expect: { steps: 'ticket,aos', waits: false },
+    async check(t, r, since) { const j = await t.run(r.job.id); if (spawned(since).length) return 'a Claude terminal was opened'; if (j.steps.some((s) => s.state !== 'done') || !t.aos().includes('add 37101')) return 'steps ended as ' + j.steps.map((s) => s.state) } },
+  { name: 'no AI: "cret agent os task for 37101" is handled by a rule, and marked so',
+    say: 'cret agent os task for 37101', fixed: true, form: 'rules', expect: {},
+    async check(t, r) { if (!r.job || r.how !== 'rules' || r.job.how !== 'rules') return 'not by rule: ' + (r.why || r.say); if (r.job.kind !== 'agent-os' || r.job.ticket !== '37101' || r.job.steps.length !== 2) return 'wrong job: ' + r.job.kind + ' ' + r.job.steps.map((s) => s.kind) } },
+  { name: 'no AI: "fix 37101 in shop" makes the bugfix branch and opens Claude to change code',
+    say: 'fix 37101 in shop', fixed: true, form: 'rules', expect: {},
+    async check(t, r) { const j = r.job; if (!j || j.how !== 'rules') return 'not by rule: ' + (r.why || r.say); if (j.kind !== 'work' || !j.change || j.branch !== 'bugfix/TFS-37101' || j.project?.name !== 'shop' || !j.steps.some((s) => s.kind === 'claude')) return 'wrong job: ' + [j.kind, j.change, j.branch, j.project?.name, j.steps.map((s) => s.kind)].join(' ') } },
+  { name: 'no AI: "chekc ticket 37101 in shop" only reads, and changes no code',
+    say: 'chekc ticket 37101 in shop', fixed: true, form: 'rules', expect: {},
+    async check(t, r) { const j = r.job; if (!j || j.how !== 'rules') return 'not by rule: ' + (r.why || r.say); if (j.change || j.fresh || !j.steps.some((s) => s.kind === 'claude')) return 'it would change code: ' + [j.change, j.fresh, j.branch].join(' ') } },
+  { name: 'no AI: the rules step aside for anything that is not plain, so the AI still gets it',
+    say: 'fix 37101 in shop', fixed: true, form: 'rules', expect: {},
+    async check(t) {
+      for (const s of ['fix 37101 in shop and start the server', 'fix 37101', 'fix 37101 in shop on branch main', 'add 37101 and 37200 to agent os', 'add 37101 to agent os and fix it', 'is 37101 in agent os?', 'fix 11111 in shop', 'start the server', 'fix the login thing in shop', 'push 37101 in shop', 'create a bug in tfs: save does nothing']) {
+        const r = await t.post({ do: 'plan', text: s, form: 'rules' }); if (r.ok || r.why !== 'no rule fits') return 'a rule took "' + s + '": ' + JSON.stringify(r).slice(0, 120) }
+    } },
+  { name: 'agent os: the Add to Agent OS button is the same job, runs at once, and never adds a ticket twice',
+    say: 'Add to Agent OS (button)', fixed: true, make: { kind: 'agent-os', ticket: '37200' }, expect: {},
+    async check(t, r) {
+      if (!r.job) return 'no job: ' + r.why; const j = await t.run(r.job.id); if (j.steps.some((s) => s.state !== 'done')) return 'steps ended as ' + j.steps.map((s) => s.state + ' ' + s.note)
+      const again = await t.post({ do: 'make', kind: 'agent-os', ticket: '37200' }), k = await t.run(again.job.id); if (!/already there/.test(k.steps[1].note)) return 'the second press said: ' + k.steps[1].note
+      if ((await t.post({ do: 'make', kind: 'agent-os', ticket: '11111' })).ok) return 'a ticket TFS does not have was accepted'
+      if ((await t.post({ do: 'make', kind: 'agent-os', ticket: 'abc' })).ok) return 'a ticket that is not a number was accepted'
+    } },
+  { name: 'message: a button that already counted down in its own pop-up sends at once, as a job',
+    say: 'Nudge (button)', fixed: true, make: { kind: 'message', to: { id: '19:x_y@unq.gbl.spaces', name: 'Mira Rao', direct: true }, text: 'Hi Mira, PR 722 waits for your review.', pressed: true }, expect: {},
+    async check(t, r) { if (!r.job || r.job.by !== 'button') return 'no job made by a button: ' + r.why; const j = await t.run(r.job.id); if (j.state !== 'done' || t.teams().filter((x) => x.text.includes('PR 722 waits')).length !== 1) return 'ended as ' + j.state } },
+  { name: 'agent os: Start in Agent OS is a job of its own, finished when done, and never made from a sentence',
+    say: 'Start in Agent OS (button)', fixed: true, make: { kind: 'agent-os-start', task: 'task-37200', title: 'Export report as PDF' }, expect: {},
+    async check(t, r) {
+      if (!r.job) return 'no job: ' + r.why; const j = await t.run(r.job.id); if (j.state !== 'done' || !t.aos().includes('start task-37200')) return 'ended as ' + j.state + ': ' + j.steps[0].note
+      await t.post({ do: 'retry', id: r.job.id }); if (t.aos().filter((l) => l === 'start task-37200').length !== 1) return 'it was started twice'
+      if ((await t.post({ do: 'make', kind: 'agent-os-start', task: 'bad id!' })).ok) return 'a bad task id was accepted'
+    } },
+  { name: 'day: sending the day to Cadence is a job, and it says why when Cadence is not set up',
+    say: 'My Day', fixed: true, make: { kind: 'day-sync', payload: { date: '2026-12-18', goal: '', lock: false, items: [{ id: 'a', title: 'Review PR 722', h: 1, status: 'todo' }] } }, expect: {},
+    async check(t, r) {
+      if (!r.job) return 'no job: ' + r.why; if ('payload' in r.job) return 'the whole day is sent back to the page'
+      const j = await t.run(r.job.id); if (j.steps[0].state !== 'failed' || !/not connected/.test(j.steps[0].note) || !j.result) return 'ended as ' + j.steps[0].state + ': ' + j.steps[0].note
+      if ((await t.post({ do: 'make', kind: 'day-sync', payload: { date: 'tomorrow', items: [] } })).ok) return 'a day without a date was accepted'
+    } },
+  { name: 'agent os: no ticket number given',
+    say: 'add it to agent os', fixed: true, form: F({ agent_os: true }), expect: { say: /Which ticket/ } },
+  { name: 'ticket: a number TFS does not have',
+    say: 'add 99999 to agent os', form: F({ ticket: '99999', agent_os: true }), expect: { say: /could not read ticket 99999/ } },
+  { name: 'ticket: a number the lead never said is dropped',
+    say: 'add the login bug to agent os', fixed: true, form: F({ ticket: '37101', agent_os: true }), expect: { say: /Which ticket/ } },
+
+  // ---- work on code ----
+  { name: 'code: only looking at a branch makes no folder and changes nothing',
+    say: 'check the branch fix/login-label in shop and tell me what it changes',
+    form: F({ project: 'shop', branch: 'fix/login-label', claude: true, title: 'Check login label branch', brief: 'Explain what the branch fix/login-label changes.' }),
+    expect: { steps: 'folder,claude', waits: false },
+    async check(t, r, since) {
+      const j = await t.run(r.job.id), p = prompt(since)
+      if (!/No new folder/.test(j.steps[0].note)) return 'folder step said: ' + j.steps[0].note
+      // only this branch counts: the folder of an earlier case may still be on its way out
+      if (t.exists(t.dir + '/work/shop') && readdirSync(t.dir + '/work/shop').some((n) => /login-label/.test(n))) return 'a folder was made for only looking'
+      if (!/do not switch branches here and do not change files/.test(p) || !/origin\/fix\/login-label/.test(p)) return 'Claude was not told to read the branch without touching the folder'
+      if (/skill/.test(p) || !/headings: Found, What I would do, Not sure about/.test(p)) return 'only looking should use no skill and report as Found / What I would do / Not sure about'
+      if (t.git('rev-parse', '--abbrev-ref', 'HEAD').trim() !== 'master') return 'your own folder was moved to another branch'
+    } },
+  { name: 'code: fixing a ticket makes its branch in the common work folder',
+    say: 'fix 37101 in shop',
+    form: F({ ticket: '37101', project: 'shop', claude: true, change_code: true, new_branch: true, title: 'Fix login page spinning', brief: 'Fix the login page that keeps spinning.' }),
+    expect: { steps: 'ticket,folder,claude', waits: false }, keep: true,
+    async check(t, r, since) {
+      const j = await t.run(r.job.id), p = prompt(since), dir = t.dir + '/work/shop/bugfix-TFS-37101'
+      if (j.branch !== 'bugfix/TFS-37101') return 'branch is ' + j.branch
+      if (!t.exists(dir + '/README.md')) return 'the folder was not made in the common work folder: ' + j.steps[1].note
+      if (!p.includes(dir) || !/It spins after the second try/.test(p) || !/Do not push, merge/.test(p)) return 'the briefing lacks the folder, the ticket text or the limits'
+      if (!j.tile) return 'the job has no terminal'
+      if (!/Use the "bugfix" skill/.test(p) || !/headings: Cause, Changed, Checked, Left for you/.test(p)) return 'a bug fix should use the project\'s bugfix skill and report as Cause / Changed / Checked / Left for you'
+      if (!/bugfix skill/.test(j.steps[2].note)) return 'the card does not say which skill is used: ' + j.steps[2].note
+    } },
+  { name: 'follow-up: a further instruction goes to the same terminal',
+    say: 'also run the unit tests for it', fixed: true,
+    form: F({ act: 'tell', to: '', brief: 'Also run the unit tests.' }), keep: true,
+    expect: { say: /Passed on/ },
+    check: (t, r, since) => (since.hive().some((a) => a.includes('send') && a.includes('Also run the unit tests.')) ? (spawned(since).length ? 'a second terminal was opened' : '') : 'nothing was sent to the terminal') },
+  { name: 'follow-up: an instruction that reaches others is held for a press',
+    say: 'push it', fixed: true, form: F({ act: 'tell', brief: 'Push it.' }), keep: true,
+    expect: { held: true }, check: (t, r, since) => (since.hive().some((a) => a.includes('send')) ? 'it was sent without a press' : '') },
+  { name: 'follow-up: the same ticket again is passed to the same Claude, not started twice',
+    say: 'in 37101 also correct the label of the button', fixed: true,
+    form: F({ ticket: '37101', project: 'shop', claude: true, change_code: true, brief: 'Also correct the label of the button.' }), keep: true,
+    expect: { say: /Passed on|already following/ }, check: (t, r, since) => (spawned(since).length ? 'a second terminal was opened' : '') },
+  { name: 'follow-up: show its terminal',
+    say: 'show its terminal', fixed: true, form: F({ act: 'open' }), keep: true,
+    expect: { say: /Here is its terminal/ }, check: (t, r) => (/^tile-/.test(r.show || '') ? '' : 'no terminal to show came back') },
+  { name: 'follow-up: stop following',
+    say: 'stop following that', fixed: true, form: F({ act: 'finish' }),
+    expect: { say: /No longer following/ }, check: async (t) => ((await t.state()).length ? 'the job is still listed' : '') },
+  { name: 'follow-up: nothing is being followed',
+    say: 'push it', fixed: true, form: F({ act: 'tell', brief: 'Push it.' }), expect: { say: /not following any work/ } },
+  { name: 'skills: a review uses your lead-review skill',
+    say: 'review the branch fix/login-label in shop', fixed: true,
+    form: F({ project: 'shop', branch: 'fix/login-label', claude: true, brief: 'Review the branch fix/login-label.' }),
+    expect: { steps: 'folder,claude' }, async check(t, r, since) { await t.run(r.job.id); const p = prompt(since); return /Use the "lead-review" skill/.test(p) && /verdict/.test(p) ? '' : 'the briefing does not name the lead-review skill' } },
+  { name: 'skills: a skill that is not installed is not named',
+    say: 'build 37200 in shop', fixed: true,
+    form: F({ ticket: '37200', project: 'shop', claude: true, change_code: true, new_branch: true, brief: 'Build the PDF export of the report.' }),
+    expect: { steps: 'ticket,folder,claude' }, async check(t, r, since) { const j = await t.run(r.job.id), p = prompt(since); if (j.branch !== 'feature/TFS-37200') return 'branch is ' + j.branch; return /skill/.test(p) ? 'it named a skill that is not there' : /headings: Cause, Changed/.test(p) ? '' : 'the report headings are missing' } },
+  { name: 'about: every kind, step and way describes itself',
+    say: 'x', fixed: true, form: F({ act: 'none' }), expect: { none: true },
+    async check(t) { const a = await t.post({ do: 'about' }); const bad = [...a.kinds.filter((k) => !k.does || !k.wait).map((k) => k.name), ...a.steps.filter((s) => !s.does || !s.outside).map((s) => s.kind), ...a.ways.filter((w) => !w.for || !w.report).map((w) => w.name)]; return bad.length ? 'not fully described: ' + bad.join(', ') : a.kinds.length < 7 || a.steps.length < 10 ? 'kinds or steps are missing' : '' } },
+  { name: 'code: a change with no branch, ticket or pull request asks which branch',
+    say: 'correct the footer text in shop', fixed: true,
+    form: F({ project: 'shop', claude: true, change_code: true, new_branch: true, brief: 'Correct the footer text.' }),
+    expect: { say: /Which branch in shop/ } },
+  { name: 'code: "on a new branch called ..." makes that branch from master',
+    say: 'correct the footer text in shop on a new branch called feature/footer-text',
+    form: F({ project: 'shop', claude: true, change_code: true, new_branch: true, new_name: 'feature/footer-text', brief: 'Correct the footer text.' }),
+    expect: { steps: 'folder,claude' },
+    async check(t, r) { const j = await t.run(r.job.id); if (!/Started from origin\/master/.test(j.steps[0].note)) return 'folder step said: ' + j.steps[0].note; if (!t.exists(t.dir + '/work/shop/feature-footer-text')) return 'the folder is missing' } },
+  { name: 'code: a pull request is worked on its own branch, never a new one',
+    say: 'https://dev.azure.com/Org/Proj/_git/shop/pullrequest/722 check this pr has 3 comment open claude and check this barnch and coorect comments if valid',
+    form: F({ project: 'shop', claude: true, change_code: true, new_branch: true, title: 'Review PR 722 comments', brief: 'Check the 3 comments on pull request 722 and correct the valid ones.' }),
+    expect: { steps: 'folder,claude' },
+    async check(t, r) { if (r.job.branch !== 'feature/pr-branch' || r.job.fresh || r.job.ticket) return `branch ${r.job.branch}, new ${r.job.fresh}, ticket ${r.job.ticket}`; const j = await t.run(r.job.id); if (!t.exists(t.dir + '/work/shop/feature-pr-branch/feature_pr_branch.txt')) return 'the folder does not hold the code of the pull request: ' + j.steps[0].note } },
+  { name: 'code: a pull request that is not among the open ones',
+    say: 'check pr 999 in shop and fix the comments', fixed: true,
+    form: F({ project: 'shop', claude: true, change_code: true }), expect: { say: /could not find pull request 999/ } },
+  { name: 'code: a pull request of a project that is not on this computer',
+    say: 'fix the comments of pr 800', fixed: true, form: F({ claude: true, change_code: true }), expect: { say: /do not have that project/ } },
+  { name: 'code: a branch that does not exist',
+    say: 'check the branch feature/nope in shop', fixed: true,
+    form: F({ project: 'shop', branch: 'feature/nope', claude: true }), expect: { say: /could not find a branch called "feature\/nope"/ } },
+  { name: 'code: no project can be told',
+    say: 'check why the export is slow', fixed: true, form: F({ claude: true, brief: 'Find why the export is slow.' }), expect: { say: /Which project/ } },
+  { name: 'code: push, merge and the like wait for a press',
+    say: 'fix 37101 in shop and push it',
+    form: F({ ticket: '37101', project: 'shop', claude: true, change_code: true, new_branch: true, brief: 'Fix the login page that keeps spinning and push it.' }),
+    expect: { steps: 'ticket,folder,claude', waits: true }, check: (t, r, since) => noWrite(since) },
+  { name: 'code: a server is planned with the folder it needs',
+    say: 'bring up the server for fix/login-label in shop', fixed: true,
+    form: F({ project: 'shop', branch: 'fix/login-label', server: true }), expect: { steps: 'folder,server' } },
+  { name: 'code: a terminal in a group that is not a project',
+    say: 'open claude in notes and list the open questions', fixed: true,
+    form: F({ project: 'notes', claude: true, brief: 'List the open questions.' }),
+    expect: { steps: 'claude' }, async check(t, r, since) { await t.run(r.job.id); return since.hive().some((a) => a.includes('spawn') && a.includes('--frame=frame-notes')) ? '' : 'the terminal was not opened in the notes group' } },
+
+  // ---- not work ----
+  { name: 'setup: anyone can make it their own; a secret goes in and never comes out; a part that is off asks nobody',
+    run: async (t) => {
+      const get = async (q = '') => (await fetch(t.B + '/api/setup' + q)).json(), conn = (s, id) => s.conns.find((c) => c.id === id)
+      try {
+        if ((await fetch(t.B + '/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":true}' })).status !== 403) return 'Setup can be changed without the header'
+        const s0 = await get(); if (!Array.isArray(s0.conns) || !['azure', 'tfs', 'cadence', 'aos', 'keka', 'teams', 'deskdive', 'phone'].every((id) => conn(s0, id))) return 'a connection is missing from Setup: ' + s0.conns?.map((c) => c.id)
+        let r = await t.bridge('/api/setup', { profile: { name: 'Asha Rao\n', org: 'Acme' } }); if (!r.ok || r.profile.name !== 'Asha Rao' || r.profile.org !== 'Acme') return 'the profile was not kept: ' + JSON.stringify(r.profile)
+        r = await t.bridge('/api/setup', { id: 'cadence', values: { url: 'not a link' } }); if (r.ok || !/web address/.test(r.why)) return 'an address that is no address was taken: ' + JSON.stringify(r).slice(0, 160)
+        r = await t.bridge('/api/setup', { id: 'keka', values: { subdomain: 'acme', clientId: 'cid', clientSecret: 'S3CRET-VALUE-1', apiKey: 'K3Y-VALUE-2' } }); const k = conn(r, 'keka')
+        if (!r.ok || k.fields.find((f) => f.k === 'subdomain').value !== 'acme' || !k.fields.find((f) => f.k === 'apiKey').has) return 'the Keka values were not kept: ' + JSON.stringify(k).slice(0, 300)
+        const all = JSON.stringify(r) + JSON.stringify(await get('?check=1')); if (all.includes('S3CRET-VALUE-1') || all.includes('K3Y-VALUE-2')) return 'a secret came back to the page'
+        r = await t.bridge('/api/setup', { id: 'keka', values: { subdomain: 'acme2', apiKey: '' } }); if (!conn(r, 'keka').fields.find((f) => f.k === 'apiKey').has || conn(r, 'keka').fields.find((f) => f.k === 'subdomain').value !== 'acme2') return 'an empty secret box did not keep the one that was set'
+        r = await t.bridge('/api/setup', { id: 'keka', forget: true }); if (conn(r, 'keka').fields.some((f) => f.has || f.value)) return 'Disconnect left something behind: ' + JSON.stringify(conn(r, 'keka').fields)
+        r = await t.bridge('/api/setup', { repos: ['/no/such/folder/anywhere'] }); if (r.ok || !/not a folder/.test(r.why)) return 'a folder that does not exist was taken'
+        r = await t.bridge('/api/setup', { repos: [t.dir, t.dir + '/'] }); if (!r.ok || !r.restart || r.repos.length !== 1 || !r.repos[0].ok) return 'a real folder was not taken once: ' + JSON.stringify(r.repos)
+        r = await t.bridge('/api/setup', { roots: ['/no/such/folder/anywhere'] }); if (r.ok || !/not a folder/.test(r.why)) return 'a folder to look in that does not exist was taken'
+    r = await t.bridge('/api/setup', { roots: [t.dir, t.dir + '/'] }); if (!r.ok || !r.restart || !Array.isArray(r.folders?.roots) || !r.folders.work) return 'the folders to look in were not taken: ' + JSON.stringify(r.folders)
+    r = await t.bridge('/api/setup', { work: 'somewhere/relative' }); if (r.ok || !/full path/.test(r.why)) return 'a work folder that is no full path was taken'
+    r = await t.bridge('/api/setup', { work: t.dir + '/branches' }); if (!r.ok || !r.restart) return 'a work folder was not taken: ' + JSON.stringify(r).slice(0, 200)
+    await t.bridge('/api/setup', { roots: [], work: '' })
+    { const c = await get('?check=1'), names = (c.tools || []).map((x) => x.name); for (const n of ['Node.js', 'Git', 'Voice models', 'Tailscale', 'Screen control', 'Cortex']) if (!names.includes(n)) return 'the check of this computer misses ' + n + ': ' + names.join(', ') }
+    r = await t.bridge('/api/setup', { id: 'teams', on: false }); if (r.ok) return 'a part without a switch was switched off'
+        if ((await t.bridge('/api/setup', { id: 'nothing', on: false })).ok) return 'an unknown connection was accepted'
+        // off: the routes of that part answer "off" and nothing is asked outside
+        await t.bridge('/api/setup', { id: 'cadence', on: false }); const before = t.requests().length, off = await (await fetch(t.B + '/api/cadence/status')).json()
+        if (!off.off || off.ok || t.requests().length !== before) return 'Cadence was still asked while switched off: ' + JSON.stringify(off).slice(0, 160)
+        if (conn(await get('?check=1'), 'cadence').on) return 'Setup does not show Cadence as off'
+        await t.bridge('/api/setup', { id: 'cadence', on: true }); if ((await (await fetch(t.B + '/api/cadence/status')).json()).off) return 'Cadence stayed off after switching it on'
+        const chk = await get('?check=1'); if (!Array.isArray(chk.tools) || !chk.tools.find((x) => x.name === 'Node.js')?.ok || typeof conn(chk, 'aos').text !== 'string') return 'the check of this computer is not complete: ' + JSON.stringify(chk.tools).slice(0, 200)
+        r = await t.bridge('/api/setup', { areas: [{ who: 'Asha', area: 'Reports', words: 'report, widget:0.6' }, { who: '', words: 'x' }, { who: 'B', words: '' }] }); if (r.areas.length !== 1 || r.areas[0].who !== 'Asha') return 'the team areas were not kept clean: ' + JSON.stringify(r.areas)
+        await t.bridge('/api/setup', { areas: [] })
+        if ((await t.bridge('/api/setup', { notes: 'web is the Vue app\nline two' })).notes !== 'web is the Vue appline two') return 'the project notes were not kept as one line'
+        await t.bridge('/api/setup', { notes: '' })
+        if (!(await t.bridge('/api/setup', { done: true })).done) return 'finishing Setup was not kept'
+      } finally { await t.bridge('/api/setup', { id: 'cadence', on: true }); await t.bridge('/api/setup', { id: 'keka', forget: true }); await t.bridge('/api/setup', { repos: [] }); await t.bridge('/api/setup', { profile: { name: '', org: '' } }) }
+    } },
+  { name: 'phone: nothing works without pairing, and work stays closed until its own switch is on',
+    say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
+    async check(t) {
+      await t.bridge('/api/phone', { on: true }); const st = await t.bridge('/api/phone', { code: true }); if (!st.on || !st.code || st.work) return 'phone link did not start, or work is on by itself: ' + JSON.stringify(st).slice(0, 160)
+      if ((await t.phone('/p/work/state')).status !== 401) return 'work answered a phone that is not paired'
+      // the installed app: its page, its description and its icons are served; nothing else of the built app is
+      for (const [f, ty] of [['/', 'text/html'], ['/phone.webmanifest', 'application/manifest+json'], ['/brain-192.png', 'image/png'], ['/brain-512.png', 'image/png']]) { const g = await t.phoneGet(f); if (g.status !== 200 || !g.type.startsWith(ty) || g.size < 200) return 'the app file ' + f + ' is not served: ' + JSON.stringify(g) }
+      for (const f of ['/index.html', '/capture.html', '/../bridge.mjs', '/assets/nope.js']) if ((await t.phoneGet(f)).status !== 404) return 'the phone server gives out ' + f
+      if ((await t.phone('/p/pair', { code: '000000' === st.code ? '111111' : '000000' })).status !== 403) return 'a wrong code was accepted'
+      const p = await t.phone('/p/pair', { code: st.code, name: 'Android phone' }); if (!p.token) return 'pairing failed: ' + JSON.stringify(p)
+      t.token = p.token
+      if ((await t.phone('/p/work/state', {}, p.token)).status !== 403) return 'work answered while its switch is off'
+      if ((await t.phone('/p/work/ask', { text: 'add 37101 to agent os' }, p.token)).status !== 403) return 'a job could be started while work is off'
+      if ((await t.phone('/p/work/state', {}, 'f'.repeat(64))).status !== 401) return 'a made-up token was accepted'
+      const on = await t.bridge('/api/phone', { work: true }); if (!on.work) return 'the work switch did not turn on'
+      const s = await t.phone('/p/work/state', {}, p.token); if (s.status !== 200 || !Array.isArray(s.jobs)) return 'state: ' + JSON.stringify(s).slice(0, 160)
+      if (JSON.stringify(s).match(/brief|payload|"said"|19:/)) return 'the phone is given more than a card needs'
+    } },
+  { name: 'phone: a sentence becomes the same job, and Wait, Start and Cancel work from the phone',
+    say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
+    async check(t) {
+      const a = await t.phone('/p/work/ask', { text: 'add 37200 to agent os' }, t.token); if (!a.job || a.job.kind !== 'agent-os' || a.job.how !== 'rules' || !a.job.startsAt) return 'no counting job: ' + JSON.stringify(a).slice(0, 200)
+      const h = await t.phone('/p/work/do', { do: 'hold', id: a.job.id }, t.token); if (h.jobs.find((j) => j.id === a.job.id).startsAt) return 'Wait did not stop the countdown'
+      const n = t.aos().length; await t.phone('/p/work/do', { do: 'start', id: a.job.id }, t.token); let j
+      for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 200)); j = (await t.phone('/p/work/state', {}, t.token)).jobs.find((x) => x.id === a.job.id); if (j && j.state !== 'ready' && j.state !== 'running') break }
+      if (!j || j.steps.some((s) => s.state !== 'done') || t.aos().length !== n + 1) return 'Start from the phone did not add it: ' + JSON.stringify(j?.steps).slice(0, 200)
+      const b = await t.phone('/p/work/ask', { text: 'add 37101 to agent os' }, t.token); await t.phone('/p/work/do', { do: 'cancel', id: b.job.id }, t.token)
+      if ((await t.phone('/p/work/state', {}, t.token)).jobs.some((x) => x.id === b.job.id)) return 'Cancel left the job there'
+      for (const bad of [{ do: 'server', id: a.job.id }, { do: 'focus', id: a.job.id }, { do: 'make', id: a.job.id }, { do: 'start', id: '../x' }]) if ((await t.phone('/p/work/do', bad, t.token)).ok) return 'the phone could do ' + bad.do
+    } },
+  { name: 'phone: sessions, today, a ticket list, a time log and a plain session, with no AI and nothing written outside',
+    say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
+    async check(t, r, since) {
+      const s = await t.phone('/p/work/state', {}, t.token); if (!Array.isArray(s.sessions) || !s.day || !Array.isArray(s.day.items) || !s.glance || typeof s.glance.prs !== 'number') return 'state lacks sessions, day or glance: ' + JSON.stringify(s).slice(0, 200)
+      const l = await t.phone('/p/work/ask', { text: 'get list of 8.7.10 item' }, t.token); if (l.job || !l.list || l.list.items.length !== 2 || !l.list.states.length) return 'ticket list: ' + JSON.stringify(l).slice(0, 220)
+      const b = await t.phone('/p/work/ask', { text: '8.7.10 bugs' }, t.token); if (b.list?.items.length !== 1 || b.list.items[0].type !== 'Bug') return 'ticket list by kind: ' + JSON.stringify(b.list).slice(0, 200)
+      const g = await t.phone('/p/work/ask', { text: 'log 2h reviewed pr 722' }, t.token); if (g.job || !/logged/.test(g.say || '')) return 'time log: ' + JSON.stringify(g).slice(0, 160)
+      const inbox = (await t.get('/api/phone')).inbox; if (!inbox.some((x) => x.kind === 'log' && x.t === '2h reviewed pr 722')) return 'the log did not reach the computer: ' + JSON.stringify(inbox)
+      const o = await t.phone('/p/work/ask', { text: 'open claude in shop' }, t.token); if (!o.job || o.job.how !== 'rules' || o.job.kind !== 'work' || !o.job.steps.some((x) => x.kind === 'claude')) return 'plain session: ' + JSON.stringify(o).slice(0, 200)
+      await t.phone('/p/work/do', { do: 'cancel', id: o.job.id }, t.token)
+      if ((await t.phone('/p/work/tell', { tile: 'tile-nope-123', text: 'run the tests' }, t.token)).ok) return 'a terminal that is not there was told'
+      if ((await t.phone('/p/work/session', { tile: '../etc' }, t.token)).ok) return 'a bad terminal id was read'
+      if (s.sessions.length) { const x = s.sessions[0], n = t.hive().length, a = await t.phone('/p/work/tell', { tile: x.tile, text: 'run the tests' }, t.token); if (!a.ok) return 'tell: ' + a.say; await new Promise((r) => setTimeout(r, 1500)); if (t.hive().length === n) return 'the terminal was not told'
+        const gr = await t.phone('/p/work/tell', { tile: x.tile, text: 'push it and raise a pr' }, t.token); if (gr.job?.state !== 'ready') return 'a push went out without a second press: ' + JSON.stringify(gr).slice(0, 160); await t.phone('/p/work/do', { do: 'cancel', id: gr.job.id }, t.token) }
+      return noWrite(since)
+    } },
+  { name: 'phone: a message waits for the press, is sent once, and never guesses between two people',
+    say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
+    async check(t) {
+      const two = await t.phone('/p/work/ask', { text: 'tell jay "build is red"' }, t.token); if (two.job || !/Jay Shah/.test(two.say) || !/Jay Patel/.test(two.say)) return 'two Jays: ' + JSON.stringify(two).slice(0, 200)
+      const n = t.teams().length, a = await t.phone('/p/work/ask', { text: 'tell mira "PR 722 waits for your review"' }, t.token)
+      if (!a.job || a.job.kind !== 'message' || a.job.startsAt || a.job.to?.name !== 'Mira Rao' || a.job.make.text !== 'PR 722 waits for your review') return 'no waiting message: ' + JSON.stringify(a).slice(0, 220)
+      await new Promise((r) => setTimeout(r, 400)); if (t.teams().length !== n) return 'it was sent without a press'
+      await t.phone('/p/work/do', { do: 'edit', id: a.job.id, make: { text: 'Hi Mira, PR 722 waits for your review.' } }, t.token); await t.phone('/p/work/do', { do: 'start', id: a.job.id }, t.token); await t.phone('/p/work/do', { do: 'start', id: a.job.id }, t.token)
+      await new Promise((r) => setTimeout(r, 1200)); const sent = t.teams().slice(n); if (sent.length !== 1 || sent[0].text !== 'Hi Mira, PR 722 waits for your review.' || sent[0].id !== '19:mira_rao@unq.gbl.spaces') return 'sent: ' + JSON.stringify(sent)
+      const q = await t.phone('/p/work/ask', { text: 'tell the frontend team "hello"', form: 'rules' }, t.token); if (q.job?.kind === 'message') return 'a group chat was messaged from the phone'
+      await t.bridge('/api/phone', { work: false }); if ((await t.phone('/p/work/state', {}, t.token)).status !== 403) return 'switching work off did not close it'
+      await t.bridge('/api/phone', { on: false })
+    } },
+  { name: 'phone: notifications are encrypted for the phone alone, reminders and waiting jobs ring there, only real push services are written to',
+    say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
+    async check(t) {
+      const http = await import('node:http'), c = await import('node:crypto'), { pushOk } = await import('../push.mjs'), nap = (ms) => new Promise((r) => setTimeout(r, ms))
+      await t.bridge('/api/phone', { on: true }); await t.bridge('/api/phone', { work: true })
+      if (pushOk('http://127.0.0.1:9/x') || pushOk('https://evil.example/x') || pushOk('https://fcm.googleapis.com.evil.example/x') || !pushOk('https://fcm.googleapis.com/fcm/send/abc')) return 'the check of push addresses is wrong'
+      const got = [], srv = http.createServer((q, a) => { const b = []; q.on('data', (x) => b.push(x)); q.on('end', () => { got.push({ h: q.headers, b: Buffer.concat(b) }); a.writeHead(201); a.end() }) }); await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+      try {
+        const e = c.createECDH('prime256v1'); e.generateKeys(); const auth = c.randomBytes(16), ua = e.getPublicKey()
+        // what the phone does with what arrives (RFC 8291)
+        const open = (m) => { const salt = m.b.subarray(0, 16), as = m.b.subarray(21, 21 + m.b[20]), ct = m.b.subarray(21 + m.b[20]), ikm = Buffer.from(c.hkdfSync('sha256', e.computeSecret(as), auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua, as]), 32))
+          const dc = c.createDecipheriv('aes-128-gcm', Buffer.from(c.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16)), Buffer.from(c.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12))); dc.setAuthTag(ct.subarray(-16))
+          const p = Buffer.concat([dc.update(ct.subarray(0, -16)), dc.final()]); if (p[p.length - 1] !== 2) throw new Error('no end mark'); return JSON.parse(p.subarray(0, -1).toString()) }
+        const till = async (f) => { for (let i = 0; i < 40; i++) { const m = got.map((x) => { try { return open(x) } catch { return null } }).find((x) => x && f(x)); if (m) return m; await nap(200) } return null }
+        const sub = { endpoint: `http://127.0.0.1:${srv.address().port}/push/1`, keys: { p256dh: ua.toString('base64url'), auth: auth.toString('base64url') } }
+        if ((await t.phone('/p/push', { sub })).status !== 401) return 'a phone that is not paired could ask for notifications'
+        if ((await t.phone('/p/push', { sub: { endpoint: 'ftp://x/y', keys: sub.keys } }, t.token)).status !== 400) return 'a wrong address was accepted'
+        const r = await t.phone('/p/push', { sub, test: true }, t.token); if (r.sent !== 'ok' || !r.key || !r.on) return 'the test notification was not sent: ' + JSON.stringify(r)
+        const m = got[0]; if (!m || m.h['content-encoding'] !== 'aes128gcm') return 'nothing arrived at the push service, or not as aes128gcm'
+        if (m.b.includes('Notifications work')) return 'the text went out readable'
+        const v = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(m.h.authorization || ''); if (!v || v[4] !== r.key) return 'the sender is not named as the standard asks'
+        const pk = Buffer.from(v[4], 'base64url'), key = c.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pk.subarray(1, 33).toString('base64url'), y: pk.subarray(33).toString('base64url') }, format: 'jwk' })
+        if (!c.verify('sha256', Buffer.from(v[1] + '.' + v[2]), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(v[3], 'base64url'))) return 'the signature of the sender does not hold'
+        const claims = JSON.parse(Buffer.from(v[2], 'base64url').toString()); if (claims.aud !== new URL(sub.endpoint).origin || !(claims.exp > Date.now() / 1000) || /@(?!localhost\.invalid)/.test(claims.sub)) return 'the sender claims are wrong, or carry a real address: ' + JSON.stringify(claims)
+        const n = open(m); if (n.title !== 'Cortex' || !/Notifications work/.test(n.body)) return 'the phone could not read it: ' + JSON.stringify(n)
+        if ((await t.bridge('/api/phone', {})).push !== 1) return 'the computer does not count this phone'
+        await t.bridge('/api/phone', { reminders: [{ id: 'rtest1', at: Date.now() + 600, t: 'check the build' }, { id: 'rtest2', at: Date.now() + 9e6, t: 'much later' }] })
+        const rem = await till((x) => x.title === 'Reminder'); if (!rem || rem.body !== 'check the build' || rem.tab !== 'home') return 'the reminder did not ring on the phone: ' + JSON.stringify(rem)
+        if (got.some((x) => { try { return open(x).body === 'much later' } catch { return false } })) return 'a reminder rang before its time'
+        await nap(900) // the first look only remembers what is already so
+        const a = await t.phone('/p/work/ask', { text: 'tell mira "the build is red"', auto: false }, t.token); if (!a.job) return 'no job to wait for: ' + JSON.stringify(a).slice(0, 160)
+        const w = await till((x) => x.tag === 'job-' + a.job.id); await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
+        if (!w || w.tab !== 'work' || !/Waits for your/.test(w.title)) return 'a job that waits for you did not ring: ' + JSON.stringify(w)
+        const before = got.length; await t.bridge('/api/phone', { notify: { title: 'PR 722', body: 'Mira approved', tag: 'n1' } }); const f = await till((x) => x.tag === 'n1'); if (!f || f.body !== 'Mira approved') return 'a notice from the computer was not passed on'
+        if ((await t.phone('/p/push', { off: true }, t.token)).on) return 'turning it off did not work'
+        const cnt = got.length; await t.bridge('/api/phone', { notify: { title: 'x', body: 'y', tag: 'n2' } }); await nap(700); if (got.length !== cnt || before < 3) return 'something was sent after it was turned off'
+      } finally { srv.close(); await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
+    } },
+  { name: 'phone: the six pages only read, have one shape, and stay closed without Work',
+    run: async (t) => {
+      await t.bridge('/api/phone', { on: true })
+      try {
+        if ((await t.phone('/p/work/page', { name: 'tickets' }, t.token)).status !== 403) return 'a page was given while Work from the phone is off'
+        await t.bridge('/api/phone', { work: true }); const before = t.requests().length
+        for (const name of ['reviews', 'tickets', 'agentos', 'alerts', 'team', 'usage']) {
+          const r = await t.phone('/p/work/page', { name }, t.token); if (r.status !== 200 || !r.ok || !r.title || !Array.isArray(r.groups)) return name + ' has not the shape of a page: ' + JSON.stringify(r).slice(0, 200)
+          for (const g of r.groups) for (const i of g.items) if (typeof i.t !== 'string' || (i.tags || []).some((x) => typeof x.t !== 'string')) return name + ' has a row the phone cannot draw: ' + JSON.stringify(i).slice(0, 160)
+        }
+        const tk = await t.phone('/p/work/page', { name: 'tickets' }, t.token); if (!tk.groups.length || !tk.groups[0].items[0].id) return 'the pretend tickets are not on the page: ' + JSON.stringify(tk).slice(0, 200)
+        if ((await t.phone('/p/work/page', { name: 'chats' }, t.token)).status !== 404 || (await t.phone('/p/work/page', { name: '../api/teams' }, t.token)).status !== 404) return 'a page that does not exist was answered'
+        const g = (await t.phone('/p/work/state', {}, t.token)).glance; if (typeof g.aos !== 'number' || typeof g.alerts !== 'number' || typeof g.limit !== 'number') return 'the home numbers are not complete: ' + JSON.stringify(g)
+        if (t.requests().slice(before).some((l) => /^(POST|PATCH|PUT|DELETE)/.test(l))) return 'reading a page wrote something'
+      } finally { await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
+    } },
+  { name: 'phone: a task on the screen needs its own switch, starts only on a press, and can be stopped and answered',
+    run: async (t) => {
+      await t.bridge('/api/phone', { on: true }); await t.bridge('/api/phone', { work: true })
+      try {
+        const say = 'use the desktop and search for cats'
+        const off = await t.phone('/p/work/ask', { text: say }, t.token); if (off.ok || off.deskAsk || !/switched off/.test(off.why || '')) return 'with the switch off, asking was not refused: ' + JSON.stringify(off).slice(0, 200)
+        if ((await t.phone('/p/work/desk', { do: 'start', task: 'search for cats' }, t.token)).ok) return 'a task started while the switch is off'
+        if ((await t.phone('/p/work/state', {}, t.token)).desk) return 'the screen task is shown while the switch is off'
+        if (!(await t.bridge('/api/phone', { desk: true })).desk) return 'the switch did not turn on'
+        const a = await t.phone('/p/work/ask', { text: say }, t.token); if (!a.ok || a.deskAsk !== 'search for cats' || a.job) return 'asking did not come back as a task to confirm: ' + JSON.stringify(a).slice(0, 200)
+        const b = await t.phone('/p/work/ask', { text: 'open firefox on my desktop' }, t.token); if (b.deskAsk !== 'open firefox') return 'the other way of saying it was not understood: ' + JSON.stringify(b).slice(0, 200)
+        for (const [say2, want] of [['desk dive and open youtube', 'open youtube'], ['Deskdive, open the downloads folder', 'open the downloads folder'], ['hey desk drive search for cats', 'search for cats'], ['in deskdive scroll down', 'scroll down'], ['open youtube', 'open youtube'], ['Open YouTube and play lofi music', 'Open YouTube and play lofi music'], ['play the first video', 'play the first video'], ['search for cats on google', 'search for cats on google']]) { const x = await t.phone('/p/work/ask', { text: say2 }, t.token); if (x.deskAsk !== want) return `“${say2}” was not understood as a screen task: ` + JSON.stringify(x).slice(0, 160) }
+        for (const no of ['how do i open youtube?', 'what is playing on youtube', 'search for the login ticket']) { const x = await t.phone('/p/work/ask', { text: no }, t.token); if (x.deskAsk) return `“${no}” was taken as a screen task` }
+        let d = (await t.phone('/p/work/state', {}, t.token)).desk; if (!d || d.phase !== 'idle') return 'asking alone started something: ' + JSON.stringify(d)
+        d = (await t.phone('/p/work/desk', { do: 'start', task: 'search for cats' }, t.token)).desk; if (d?.phase !== 'waiting' || d.ask?.kind !== 'allow' || !d.steps.length) return 'the task did not start and ask: ' + JSON.stringify(d).slice(0, 300)
+        if ('history' in d || 'opt' in d || 'ink' in d) return 'the phone was given more than the steps'
+        if ((await t.phone('/p/work/desk', { do: 'start', task: 'another' }, t.token)).ok) return 'a second task started over the first'
+        if ((await t.phone('/p/work/desk', { do: 'answer', id: '../x', yes: true }, t.token)).ok) return 'an answer for no question was taken'
+        d = (await t.phone('/p/work/desk', { do: 'answer', id: d.ask.id, yes: true }, t.token)).desk; if (d.phase !== 'done' || d.ask) return 'Allow did not let it finish: ' + JSON.stringify(d).slice(0, 200)
+        await t.phone('/p/work/desk', { do: 'start', task: 'search again' }, t.token); d = (await t.phone('/p/work/desk', { do: 'stop' }, t.token)).desk; if (d.phase !== 'stopped') return 'Stop did not stop it: ' + JSON.stringify(d).slice(0, 200)
+        if ((await t.phone('/p/work/desk', { do: 'logout' }, t.token)).ok || (await t.phone('/p/work/desk', { do: 'set', mode: 'drive' }, t.token)).ok) return 'the phone could do more than start, stop and answer'
+        // screen mode: the next thing typed is the next step and starts; the next thing spoken waits for Start; nothing of it reaches the planner
+        const before = t.requests().length, spoken = await t.phone('/p/work/ask', { text: 'play the first video', desk: true, auto: false }, t.token); if (spoken.deskAsk !== 'play the first video' || spoken.deskGo || spoken.job) return 'in screen mode, what was spoken did not wait for Start: ' + JSON.stringify(spoken).slice(0, 200)
+        const typed = await t.phone('/p/work/ask', { text: 'play the first video', desk: true }, t.token); if (typed.deskGo !== 'play the first video' || typed.desk?.phase !== 'waiting' || typed.desk.task !== 'play the first video' || typed.job) return 'in screen mode, what was typed was not the next step: ' + JSON.stringify(typed).slice(0, 300)
+        const busy = await t.phone('/p/work/ask', { text: 'and the second one', desk: true }, t.token); if (busy.ok || busy.deskGo) return 'a step started while the last one was still asking'
+        await t.phone('/p/work/desk', { do: 'stop' }, t.token); if (t.requests().length !== before) return 'screen mode asked something outside: ' + t.requests().slice(before).join(' | ').slice(0, 200)
+        await t.bridge('/api/phone', { desk: false }); if ((await t.phone('/p/work/ask', { text: 'play the first video', desk: true }, t.token)).ok) return 'screen mode worked with the switch off'
+        await t.bridge('/api/phone', { work: false }); if ((await t.phone('/p/work/desk', { do: 'stop' }, t.token)).status !== 403) return 'the screen route answered with Work off'
+      } finally { await t.bridge('/api/phone', { desk: false }); await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
+    } },
+  { name: 'phone: health reports, the shared conversation, step mode, one picture on request, and words while talking',
+    run: async (t) => {
+      await t.bridge('/api/phone', { on: true }); await t.bridge('/api/phone', { work: true }); await t.bridge('/api/phone', { desk: true })
+      try {
+        // health: only a paired phone writes it, only this computer reads it, and it is cut to size
+        if ((await t.phone('/p/health', { fps: 58 }, 'f'.repeat(64))).status === 200) return 'a phone that is not paired wrote a health report'
+        await t.phone('/p/health', { fps: 58.26, low: 31, slow: 4, errs: ['TypeError: x is undefined', 'y'.repeat(900)], w: 412, h: 915, dpr: 2.6, ua: 'Test', app: true, view: 'brain', extra: 'no' }, t.token)
+        if ((await fetch(t.B + '/api/phone/health')).status !== 403) return 'the health reports can be read without the header'
+        const h = await (await fetch(t.B + '/api/phone/health', { headers: { 'x-lead-hub': '1' } })).json(), rep = h.phones.flatMap((p) => p.reports).pop()
+        if (!rep || rep.fps !== 58.3 || rep.low !== 31 || rep.errs.length !== 2 || rep.errs[1].length > 220 || 'extra' in rep || rep.w !== 412) return 'the health report was not kept as sent: ' + JSON.stringify(rep).slice(0, 300)
+        // one conversation: both sides add, both sides read
+        await t.phone('/p/talk', { add: { you: 'what needs me?', say: 'Two reviews.' } }, t.token); const st = await t.bridge('/api/phone', { said: { you: 'who is blocked?', say: 'Nobody.' } })
+        const talk = (await t.phone('/p/talk', {}, t.token)).talk; if (talk.length !== 2 || talk[0].by !== 'phone' || talk[1].by !== 'computer' || st.talk.length !== 2) return 'the conversation is not shared: ' + JSON.stringify(talk).slice(0, 300)
+        // step mode asked from the phone, and one picture only while a task works
+        if ((await t.phone('/p/work/desk', { do: 'look' }, t.token)).ok) return 'a picture of the screen was given with no task working'
+        const d = (await t.phone('/p/work/desk', { do: 'start', task: 'open the calculator', step: true }, t.token)).desk; if (d?.mode !== 'step') return 'step mode was not passed on: ' + JSON.stringify(d).slice(0, 200)
+        const pic = await t.phone('/p/work/desk', { do: 'look' }, t.token); if (!pic.ok || typeof pic.img !== 'string' || pic.img.length < 20) return 'no picture while a task works: ' + JSON.stringify(pic).slice(0, 200)
+        await t.phone('/p/work/desk', { do: 'stop' }, t.token); await t.bridge('/api/phone', { desk: false }); if ((await t.phone('/p/work/desk', { do: 'look' }, t.token)).ok) return 'a picture was given with the switch off'
+        // words while talking: a part never waits; with nobody listening it is skipped at once
+        const t0 = Date.now(), part = await fetch(t.phoneUrl + '/p/voice', { method: 'POST', headers: { 'content-type': 'audio/webm', 'x-part': '1', authorization: 'Bearer ' + t.token }, body: Buffer.alloc(4000, 7) }).then((r) => r.json())
+        if (!part.skip || Date.now() - t0 > 500) return 'a part of what is being said waited: ' + JSON.stringify(part) + ' after ' + (Date.now() - t0) + ' ms'
+      } finally { await t.bridge('/api/phone', { desk: false }); await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
+    } },
+  { name: 'phone: what you say is turned into text by the computer alone, and only for a paired phone with Work on',
+    run: async (t) => {
+      const say = (token, type = 'audio/webm', n = 4000) => fetch(t.phoneUrl + '/p/voice', { method: 'POST', headers: { 'content-type': type, ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: Buffer.alloc(n, 7) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))
+      const take = (h = { 'x-lead-hub': '1' }) => fetch(t.B + '/api/phone/voice', { headers: h }).then(async (r) => ({ status: r.status, id: r.headers.get('x-voice-id'), type: r.headers.get('content-type'), size: (await r.arrayBuffer()).byteLength }))
+      await t.bridge('/api/phone', { on: true })
+      try {
+        if ((await say('')).status !== 401) return 'a phone that is not paired could send a recording'
+        if ((await say(t.token)).status !== 403) return 'a recording was taken while Work from the phone is off'
+        await t.bridge('/api/phone', { work: true })
+        if ((await take({})).status !== 403) return 'any page could take the recording'
+        if ((await say(t.token, 'application/json')).status !== 400) return 'something that is not a recording was accepted'
+        if ((await say(t.token, 'audio/webm', 1000001)).status !== 400) return 'a far too long recording was accepted'
+        if ((await say(t.token, 'audio/webm', 100)).error !== 'I did not hear anything.') return 'an empty recording was passed on'
+        // the computer is listening: it gets the same bytes and its text goes back to the phone
+        const ear = take(), told = say(t.token), got = await ear; if (got.status !== 200 || got.size !== 4000 || got.type !== 'audio/webm' || !got.id) return 'the computer did not get the recording: ' + JSON.stringify(got)
+        await t.bridge('/api/phone', { heard: { id: 'nope', text: 'someone else' } }); await t.bridge('/api/phone', { heard: { id: got.id, text: '  what needs me  ' } })
+        const r = await told; if (r.text !== 'what needs me') return 'the phone did not get the text: ' + JSON.stringify(r)
+        // said just before the computer asks again: it waits a moment
+        const told2 = say(t.token); await new Promise((x) => setTimeout(x, 200)); const got2 = await take(); await t.bridge('/api/phone', { heard: { id: got2.id, error: 'The speech engine did not start.' } })
+        if ((await told2).error !== 'The speech engine did not start.') return 'the reason was not passed on'
+        // nobody listens: the phone is told so, and the recording is gone
+        const lost = await say(t.token); if (!/not open on your computer/.test(lost.error || '')) return 'no word that the computer is not listening: ' + JSON.stringify(lost)
+        if ((await take()).status !== 204) return 'a recording was kept after the phone was told it failed'
+      } finally { await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
+    } },
+  { name: 'not work: a question is left to the normal answer',
+    say: 'how many tickets are open in 8.7.10', form: F({ act: 'none' }), expect: { none: true }, check: (t, r, since) => noWrite(since) },
+  { name: 'not work: the AI asks when something essential is missing',
+    say: 'fix the thing', fixed: true, form: F({ ask: 'Which thing do you mean?' }), expect: { say: /Which thing/ } },
+]

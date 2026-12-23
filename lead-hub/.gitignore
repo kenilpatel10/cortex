@@ -1,0 +1,5 @@
+# manual snapshots from before this folder had git
+*.pre-*
+node_modules/
+*.log
+.env*

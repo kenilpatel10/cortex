@@ -1,0 +1,18 @@
+# built and installed things
+node_modules/
+dist/
+*.log
+.env*
+
+# this computer only
+.scratch/
+.gitnexus/
+lead-hub/repos.json
+lead-hub/lead-hub.desktop
+lead-hub/old-snapshots/
+*.pre-*
+
+# DeskDive: the program in bin/ is kept, its source and build leftovers are not
+vendor-review/
+deskdive-app/build/
+deskdive-app/dl/

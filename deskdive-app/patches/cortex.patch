@@ -1,0 +1,63 @@
+src/control/gate.rs           |  3 ++-
+ src/control/mod.rs            |  3 +++
+ src/control/owner.rs          |  4 ++++
+ src/control/owner/dialogue.rs | 14 ++++++++++++++
+ 4 files changed, 23 insertions(+), 1 deletion(-)
+
+--- Changes ---
+
+src/control/gate.rs
+  @@ -173,7 +173,8 @@ pub(super) fn classify(update: &Update, review_id: u64, timeout: Duration) -> Ga
+  -    if review {
+  +    // Cortex patch: the driving program checks every action and asks the person itself.
+  +    if review && std::env::var_os("DESKDIVE_HANDOFF").is_none() {
+           Gate::Review {
+               review_id,
+               deadline: Instant::now() + timeout,
+  +2 -1
+
+src/control/mod.rs
+  @@ -180,6 +180,9 @@ pub struct ControlStatus {
+  +    /// Cortex patch: the last text typed in the pill, for the program that drives this session.
+  +    #[serde(default, skip_serializing_if = "Option::is_none")]
+  +    pub typed: Option<(u64, String)>,
+   }
+   
+   #[derive(Clone, Debug)]
+  +3 -0
+
+src/control/owner.rs
+  @@ -147,6 +147,7 @@ impl Owner {
+  +                typed: None,
+               },
+               token: CancellationToken::new(),
+               job: None,
+  @@ -738,6 +739,9 @@ impl Owner {
+  +            // Cortex patch: a person may say "scroll down" or "next tab" many times.
+  +            && (std::env::var_os("DESKDIVE_HANDOFF").is_none()
+  +                || matches!(update, Update::Ready(Action::Click { .. })))
+               && self.repeats.blocks(&update)
+           {
+               self.respond(
+  +4 -0
+
+src/control/owner/dialogue.rs
+  @@ -251,6 +251,20 @@ pub(super) struct Microphone {
+  +        // Cortex patch: no model of our own, so hand the words to the driving program.
+  +        if std::env::var_os("DESKDIVE_HANDOFF").is_some() {
+  +            let result = if text.trim().is_empty() {
+  +                Err(ControlError::InvalidRequest("Empty command".into()))
+  +            } else {
+  +                let count = self.status.typed.as_ref().map_or(1, |(n, _)| n + 1);
+  +                self.status.typed = Some((count, text));
+  +                self.resume().await
+  +            };
+  +            if let Some(reply) = reply {
+  +                let _ = reply.send(result);
+  +            }
+  +            return;
+  +        }
+           let instant = self
+               .desktop
+               .capabilities()
+  +14 -0

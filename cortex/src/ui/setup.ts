@@ -1,0 +1,130 @@
+import { h } from './dom'
+import { li } from './lucide'
+import { setModules } from '../core/triage'
+
+/** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
+ *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
+interface Field { k: string; label: string; ph: string; help: string; secret: boolean; has?: boolean; value?: string }
+interface Conn { id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string }
+interface Area { who: string; area: string; words: string }
+interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
+
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+const call = async (b?: unknown, check = false): Promise<State | null> => { try { const r = await fetch('/api/setup' + (check ? '?check=1' : ''), b ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) } : { cache: 'no-store' }); return r.ok ? ((await r.json()) as State) : null } catch { return null } }
+const ICON: Record<string, string> = { azure: 'pr', tfs: 'items', cadence: 'calendar', aos: 'board', keka: 'users', teams: 'message', deskdive: 'eye', phone: 'link' }
+/** "asset, ci:0.7" to the words the suggestions use. */
+const toModules = (l: Area[]) => l.map((a) => ({ owner: a.who, name: a.area || a.who, kw: a.words.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(.*?):\s*(0?\.\d+|1)$/.exec(x); return m ? { w: m[1]!.trim().toLowerCase(), wt: Number(m[2]) } : { w: x.toLowerCase(), wt: 1 } }) }))
+
+export function mountSetup(app: HTMLElement): void {
+  const box = h('section', 'setov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Setup'); app.append(box)
+  let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
+  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['pc', 'This computer', 'term']] as const
+
+  const pill = (c: Conn) => {
+    if (c.sw && !c.on) return '<em class="sp soff">Off</em>'
+    const need = c.fields.length > 0 && !c.fields.some((f) => f.has || f.value)
+    if (c.ok === true) return '<em class="sp ok">Connected</em>'
+    if (checking && c.ok === undefined) return '<em class="sp wait">Checking…</em>'
+    if (need || c.idle) return `<em class="sp">${c.fields.length ? 'Not set up' : 'Not connected'}</em>`
+    return c.ok === false ? '<em class="sp bad">Needs attention</em>' : '<em class="sp">Not checked</em>'
+  }
+  const connHtml = (c: Conn) => {
+    const isOpen = open === c.id
+    return `<div class="sc${isOpen ? ' open' : ''}${c.sw && !c.on ? ' scoff' : ''}" data-c="${c.id}">
+      <button class="sch" data-open="${c.id}" aria-expanded="${isOpen}"><i>${li(ICON[c.id] ?? 'link', 18)}</i><span><b>${esc(c.name)}</b><small>${esc(c.what)}</small></span>${pill(c)}<s>${li('chevron', 15)}</s></button>
+      ${isOpen ? `<div class="scb">
+        ${c.text && !(c.sw && !c.on) ? `<p class="sst ${c.ok ? 'ok' : c.idle ? 'idle' : 'bad'}">${li(c.ok ? 'check-circle' : 'alert', 14)}<span>${esc(c.text)}</span></p>` : ''}
+        ${c.note ? `<p class="snote">${esc(c.note)}</p>` : ''}
+        ${c.fields.map((f) => `<label class="sf"><span>${esc(f.label)}</span><input data-f="${f.k}" type="${f.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" placeholder="${esc(f.secret ? (f.has ? 'Saved. Type a new one to replace it' : 'Not set') : f.ph)}" value="${f.secret ? '' : esc(f.value)}">${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`).join('')}
+        <div class="sa">${c.fields.length ? `<button class="act pri" data-save="${c.id}" ${busy === c.id ? 'disabled' : ''}>${busy === c.id ? 'Saving…' : 'Save and check'}</button>` : `<button class="act" data-check>Check again</button>`}
+          ${c.sw ? `<button class="act" data-sw="${c.id}">${c.on ? 'Turn off' : 'Turn on'}</button>` : ''}
+          ${c.fields.some((f) => f.has || f.value) ? `<button class="act sdanger" data-forget="${c.id}">${sure === c.id ? 'Yes, remove what is saved' : 'Disconnect'}</button>` : ''}</div>
+        ${bad && busy === '' && open === c.id ? `<p class="serr">${esc(bad)}</p>` : ''}
+      </div>` : ''}</div>`
+  }
+  const body = () => {
+    if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : '<p>Reading your setup…</p>'}</div>`
+    if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Three short steps make it yours. Everything you enter stays on this computer.'}</p>
+      <label class="sf"><span>Your name</span><input data-p="name" autocomplete="off" placeholder="As your team writes it, for example Asha Rao" value="${esc(st.profile.name)}"></label>
+      <label class="sf"><span>Company or team</span><input data-p="org" autocomplete="off" placeholder="For example Acme Engineering" value="${esc(st.profile.org)}"></label>
+      <div class="sa"><button class="act pri" data-prof>${busy === 'prof' ? 'Saving…' : st.done ? 'Save' : 'Save and continue'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}
+      ${st.done ? '' : `<ol class="ssteps"><li class="on"><b>1</b>Tell Cortex who you are</li><li><b>2</b>Connect what your team uses</li><li><b>3</b>Add your project folders</li></ol>`}`
+    if (tab === 'conn') { const live = st.conns.filter((c) => c.ok === true).length; return `<h3>Connections</h3><p class="slead">Connect only what you use. A part that is off is never contacted. ${checking ? 'Checking each one now…' : `${live} of ${st.conns.length} connected.`}</p><div class="scl">${st.conns.map(connHtml).join('')}</div><div class="sa"><button class="act" data-check ${checking ? 'disabled' : ''}>${li('refresh', 14)} ${checking ? 'Checking…' : 'Check all again'}</button></div>` }
+    if (tab === 'repos') return `<h3>Projects</h3><p class="slead">The folders of the code you work on. Cortex reads their branches and commits, and opens Claude terminals in them. Nothing in them is changed by adding them here.</p>
+      <div class="srl">${st.repos.length ? st.repos.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('folder', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp bad">Folder not found</em>'}<button class="sx" data-rm="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button></div>`).join('') : '<p class="sempty">No folder added yet.</p>'}</div>
+      <label class="sf"><span>Add a folder</span><div class="srow"><input data-newrepo autocomplete="off" spellcheck="false" placeholder="/home/you/projects/app"><button class="act pri" data-addrepo>${li('plus', 14)} Add</button></div><small>The full path, starting with /</small></label>
+      <label class="sf"><span>What Cortex should know about your projects</span><div class="srow"><input data-notes autocomplete="off" maxlength="600" placeholder="For example: web is the Vue app, api is the Java backend" value="${esc(st.notes)}"><button class="act" data-savenotes>Save</button></div><small>Used when you ask for work in plain words, to pick the right project</small></label>
+      ${st.folders ? `<h4 class="sh4">Where Cortex looks and works</h4><p class="slead">When you name a project that is not in the list above, Cortex looks for a folder of that name here. Every branch it works on gets its own folder in the work folder, so your own copies stay as they are.</p>
+      <div class="srl">${st.folders.roots.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('search', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp">Not on this computer</em>'}${st!.folders!.fixed ? '' : `<button class="sx" data-rmroot="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button>`}</div>`).join('')}</div>
+      ${st.folders.fixed ? '<p class="snote">These are set by an environment variable (CORTEX_ROOTS, CORTEX_WORK) on this computer, so they cannot be changed here.</p>' : `<label class="sf"><span>Add a folder to look in</span><div class="srow"><input data-newroot autocomplete="off" spellcheck="false" placeholder="/home/you/projects"><button class="act" data-addroot>${li('plus', 14)} Add</button></div><small>The folder that holds your project folders</small></label>
+      <label class="sf"><span>Work folder</span><div class="srow"><input data-work autocomplete="off" spellcheck="false" placeholder="/home/you/cortex-work" value="${esc(st.folders.work)}"><button class="act" data-savework>Save</button></div><small>Cortex makes it when it is first needed</small></label>`}` : ''}${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+    if (tab === 'areas') return `<h3>Team areas</h3><p class="slead">Who owns which part of the product. When a new ticket comes in, Cortex suggests the owner whose words appear in it, and shows that as the reason. Leave it empty and suggestions use code history and past tickets only. A word that should count less gets a number after it, like widget:0.6.</p>
+      <div class="sal">${areas.length ? `<div class="sar head"><span>Person</span><span>Area</span><span>Words in a ticket, with commas</span><span></span></div>` : '<p class="sempty">No area added yet.</p>'}${areas.map((a, i) => `<div class="sar" data-i="${i}"><input data-a="who" aria-label="Person" placeholder="Name" value="${esc(a.who)}"><input data-a="area" aria-label="Area" placeholder="Reports" value="${esc(a.area)}"><input data-a="words" aria-label="Words" placeholder="report, dashboard, widget" value="${esc(a.words)}"><button class="sx" data-rma="${i}" aria-label="Remove this row">${li('x', 14)}</button></div>`).join('')}</div>
+      <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+    return `<h3>This computer</h3><p class="slead">The programs Cortex uses here. One that is missing only switches off the part that needs it.</p>
+      <div class="srl">${st.tools ? st.tools.map((t) => `<div class="sr${t.ok || t.optional ? '' : ' bad'}"><i>${li(t.ok ? 'check-circle' : t.optional ? 'circle' : 'alert', 16)}</i><span class="st"><b>${esc(t.name)}${t.optional && !t.ok ? ' <u class="sopt">optional</u>' : ''}</b><small>${esc(t.fix || t.what)}</small></span><em class="sp ${t.ok ? 'ok' : t.optional ? '' : 'bad'}">${esc(t.text)}</em></div>`).join('') : '<p class="sempty">Checking…</p>'}</div>`
+  }
+  const draw = () => {
+    const keepFocus = (document.activeElement as HTMLElement | null)?.dataset
+    box.innerHTML = `<div class="setc"><header><span>${li('settings', 17)}<b>Setup</b></span><button class="pairx" data-x aria-label="Close">${li('x', 16)}</button></header>
+      <nav role="tablist" aria-label="Setup sections">${TABS.map(([id, name, ic]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}">${li(ic, 16)}<span>${name}</span>${id === 'conn' && st?.conns.some((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)) ? '<u></u>' : ''}</button>`).join('')}</nav>
+      <div class="setb" role="tabpanel">${body()}</div>
+      <footer>${restart ? `<span class="sre">${li('refresh', 14)} Some changes start working after Cortex restarts its helper.</span><button class="act pri" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart it now'}</button>` : `<span class="sok">${note ? li('check', 14) + esc(note) : 'Kept on this computer only.'}</span>`}${st && !st.done ? `<button class="act pri" data-done>Finish setup</button>` : restart ? '' : `<button class="act" data-x>Done</button>`}</footer></div>`
+    if (keepFocus?.f || keepFocus?.p) (box.querySelector<HTMLElement>(keepFocus.f ? `[data-f="${keepFocus.f}"]` : `[data-p="${keepFocus.p}"]`))?.focus()
+  }
+  const take = (s: State | null, keepChecks = true) => {
+    if (!s) { down = !st; return false }
+    down = false
+    if (keepChecks && st) for (const c of s.conns) { const o = st.conns.find((x) => x.id === c.id); if (o && c.ok === undefined && o.on === c.on) { c.ok = o.ok; c.idle = o.idle; c.text = o.text } }
+    if (!s.tools && st?.tools) s.tools = st.tools
+    st = s; if (!dirtyAreas) areas = (s.areas ?? []).map((a) => ({ ...a })); setModules(toModules(s.areas ?? [])); return true
+  }
+  const check = async () => { if (checking) return; checking = true; if (st) for (const c of st.conns) { delete c.ok; delete c.idle; delete c.text } draw(); const s = await call(undefined, true); checking = false; take(s, false); draw() }
+  const save = async (b: unknown, key: string, done = 'Saved'): Promise<boolean> => {
+    busy = key; bad = ''; note = ''; draw(); const s = await call(b); busy = ''
+    if (!s) { bad = 'Cortex could not save that. Its helper program did not answer.'; draw(); return false }
+    if (s.ok === false) { bad = s.why ?? 'That could not be saved.'; draw(); return false }
+    if (s.restart) restart = true
+    take(s); note = done; draw(); return true
+  }
+  const show = async (to?: string) => { box.hidden = false; if (to) tab = to; bad = ''; note = ''; sure = ''; draw(); if (take(await call())) { if (!st!.done) tab = to ?? 'you'; draw(); void check() } else draw() }
+  const hide = () => { box.hidden = true }
+
+  box.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement, row = t.closest<HTMLElement>('.sar')
+    if (row && t.dataset.a) { const a = areas[Number(row.dataset.i)]; if (a) { a[t.dataset.a as keyof Area] = t.value; if (!dirtyAreas) { dirtyAreas = true; box.querySelector<HTMLButtonElement>('[data-savea]')?.removeAttribute('disabled') } } }
+  })
+  box.addEventListener('keydown', (e) => {
+    e.stopPropagation() // the app's one-key shortcuts must not fire while typing here
+    if (e.key === 'Escape') { hide(); return }
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
+    const t = e.target; (t.dataset.newrepo !== undefined ? box.querySelector<HTMLElement>('[data-addrepo]') : t.dataset.newroot !== undefined ? box.querySelector<HTMLElement>('[data-addroot]') : t.dataset.work !== undefined ? box.querySelector<HTMLElement>('[data-savework]') : t.dataset.notes !== undefined ? box.querySelector<HTMLElement>('[data-savenotes]') : t.dataset.p ? box.querySelector<HTMLElement>('[data-prof]') : t.dataset.f ? box.querySelector<HTMLElement>('[data-save]') : null)?.click()
+  })
+  box.addEventListener('click', (e) => {
+    if (e.target === box) return hide()
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return
+    const d = b.dataset
+    if ('x' in d) return hide()
+    if (d.tab) { tab = d.tab; bad = ''; note = ''; sure = ''; return draw() }
+    if (d.open) { open = open === d.open ? '' : d.open; bad = ''; sure = ''; return draw() }
+    if ('check' in d) { if (st) void check(); else void show(); return }
+    if ('prof' in d) { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; const first = !st?.done; void save({ profile: { name: v('name'), org: v('org') } }, 'prof').then((ok) => { if (ok && first) { tab = 'conn'; note = ''; draw() } }); return }
+    if (d.save) { const values: Record<string, string> = {}; box.querySelectorAll<HTMLInputElement>(`[data-c="${d.save}"] [data-f]`).forEach((i) => { values[i.dataset.f!] = i.value }); void save({ id: d.save, values }, d.save).then((ok) => { if (ok) void check() }); return }
+    if (d.sw) { const c = st?.conns.find((x) => x.id === d.sw); if (c) void save({ id: c.id, on: !c.on }, c.id, c.on ? `${c.name} is off` : `${c.name} is on`).then((ok) => { if (ok) { dispatchEvent(new CustomEvent('cortex:setup-changed')); void check() } }); return }
+    if (d.forget) { if (sure !== d.forget) { sure = d.forget; return draw() } sure = ''; void save({ id: d.forget, forget: true }, d.forget, 'Disconnected').then((ok) => { if (ok) void check() }); return }
+    if ('addrepo' in d) { const v = box.querySelector<HTMLInputElement>('[data-newrepo]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ repos: [...(st?.repos.map((r) => r.path) ?? []), v] }, 'repos', 'Folder added'); return }
+    if ('addroot' in d) { const v = box.querySelector<HTMLInputElement>('[data-newroot]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ roots: [...(st?.folders?.roots.map((r) => r.path) ?? []), v] }, 'roots', 'Folder added'); return }
+    if (d.rmroot) { void save({ roots: (st?.folders?.roots ?? []).map((r) => r.path).filter((p) => p !== d.rmroot) }, 'roots', 'Folder removed'); return }
+    if ('savework' in d) { void save({ work: box.querySelector<HTMLInputElement>('[data-work]')?.value ?? '' }, 'work'); return }
+    if ('savenotes' in d) { void save({ notes: box.querySelector<HTMLInputElement>('[data-notes]')?.value ?? '' }, 'notes'); return }
+    if (d.rm) { void save({ repos: (st?.repos ?? []).map((r) => r.path).filter((p) => p !== d.rm) }, 'repos', 'Folder removed'); return }
+    if ('adda' in d) { areas.push({ who: '', area: '', words: '' }); dirtyAreas = true; draw(); box.querySelector<HTMLInputElement>('.sar:last-child input')?.focus(); return }
+    if (d.rma) { areas.splice(Number(d.rma), 1); dirtyAreas = true; return draw() }
+    if ('savea' in d) { const half = areas.find((a) => (a.who.trim() || a.area.trim() || a.words.trim()) && !(a.who.trim() && a.words.trim())); if (half) { bad = 'Every row needs a person and at least one word.'; return draw() } dirtyAreas = false; void save({ areas: areas.filter((a) => a.who.trim()) }, 'areas').then((ok) => { if (!ok) dirtyAreas = true }); return }
+    if ('done' in d) { void save({ done: true }, 'done', 'Setup is finished').then((ok) => { if (ok && !restart) hide() }); return }
+    if ('restart' in d) { busy = 'restart'; draw(); void call({ restart: true }).then(async () => { for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1000)); const s = i > 1 ? await call() : null; if (s) { restart = false; busy = ''; take(s, false); note = 'Restarted'; draw(); dispatchEvent(new CustomEvent('cortex:setup-changed')); void check(); return } } busy = ''; bad = 'It has not come back yet. Close Cortex and open it again.'; draw() }); return }
+  })
+  addEventListener('cortex:setup', (e) => void show((e as CustomEvent<string | undefined>).detail || undefined))
+  // at the start: the team areas for suggestions, and the welcome on a computer that was never set up
+  void call().then((s) => { if (!s) return; setModules(toModules(s.areas ?? [])); if (!s.done) void show('you') })
+}

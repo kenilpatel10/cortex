@@ -1,0 +1,92 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'"><title>Cortex mind</title><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}
+#c{display:block;width:180px;height:124px}
+</style></head><body><canvas id="c" width="180" height="124"></canvas><script>
+// Cortex's mind over the screen while it works it: a brain made of particles. It never takes a click, and it clears itself while a picture of the screen is taken.
+// The words, the button to type and Stop are in the line under it (mindbar.html).
+// What it shows: waking (the particles gather), ready and listening (calm), hearing you (rings), thinking and working (currents and sparks between the particles),
+// asking (a halo turns around it, amber), done (a green breath), stopped (it lets go, red).
+const cv = document.getElementById('c'), g = cv.getContext('2d')
+const W = 180, H = 124, DPR = Math.min(2, window.devicePixelRatio || 1); cv.width = W * DPR; cv.height = H * DPR; g.scale(DPR, DPR)
+const N = 1150, R = 66, CX = W / 2, CY = 62, calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const rnd = (a = 1, b = 0) => b + Math.random() * (a - b), P = []
+for (let i = 0; i < N; i++) {
+  let x, y, z; const k = Math.random()
+  if (k < 0.84) { // the two halves, folded
+    const s = i % 2 ? 1 : -1, th = rnd(Math.PI * 2), ph = Math.acos(rnd(1, -1)), inner = Math.random() < 0.16 ? rnd(0.9, 0.35) : 1
+    const fold = 1 + 0.075 * Math.sin(9 * th + 3 * ph) * Math.cos(7 * ph) + 0.03 * Math.sin(17 * ph)
+    const px = Math.sin(ph) * Math.cos(th), py = Math.cos(ph), pz = Math.sin(ph) * Math.sin(th)
+    x = s * (0.035 + Math.abs(px) * 0.47 * fold * inner); y = py * (py < 0 ? 0.4 : 0.52) * fold * inner + 0.06; z = pz * 0.7 * fold * inner
+  } else if (k < 0.96) { const th = rnd(Math.PI * 2), ph = Math.acos(rnd(1, -1)), r = 1 + 0.08 * Math.sin(14 * ph); x = Math.sin(ph) * Math.cos(th) * 0.3 * r; y = -0.36 + Math.cos(ph) * 0.15 * r; z = -0.42 + Math.sin(ph) * Math.sin(th) * 0.22 * r } // the small brain at the back
+  else { const t = Math.random(); x = rnd(0.05, -0.05); y = -0.4 - t * 0.36; z = -0.22 + t * 0.1 + rnd(0.04, -0.04) } // the stem
+  P.push({ hx: x, hy: y, hz: z, x: x * 3 + rnd(2, -2), y: y * 3 + rnd(2, -2), z: z * 3 + rnd(2, -2), vx: 0, vy: 0, vz: 0, k: Math.random(), f: rnd(2.2, 0.6), ph: rnd(6.28), halo: Math.random() < 0.3, ha: rnd(6.28), hr: rnd(1.08, 0.9) })
+}
+// each particle knows two near ones: a spark runs between neighbours
+for (const p of P) { p.n = []; let tries = 0; while (p.n.length < 2 && tries++ < 60) { const q = P[(Math.random() * N) | 0]; if (q !== p && (q.hx - p.hx) ** 2 + (q.hy - p.hy) ** 2 + (q.hz - p.hz) ** 2 < 0.05) p.n.push(q) } }
+const LOOK = { // colours from → to, how much it stirs, sparks a second, how far it breathes, the halo, the turning speed
+  wake:   { c: [[110, 168, 255], [150, 220, 255]], stir: 0.05, sparks: 6, breath: 0.03, halo: 0, turn: 0.5 },
+  ready:  { c: [[86, 190, 232], [110, 168, 255]], stir: 0.012, sparks: 2, breath: 0.035, halo: 0, turn: 0.22 },
+  hear:   { c: [[88, 214, 170], [120, 220, 255]], stir: 0.03, sparks: 8, breath: 0.06, halo: 0, turn: 0.3 },
+  think:  { c: [[122, 150, 255], [186, 140, 255]], stir: 0.05, sparks: 26, breath: 0.03, halo: 0, turn: 0.55 },
+  work:   { c: [[92, 170, 255], [120, 232, 255]], stir: 0.035, sparks: 38, breath: 0.025, halo: 0, turn: 0.42 },
+  ask:    { c: [[240, 178, 88], [255, 214, 140]], stir: 0.012, sparks: 3, breath: 0.05, halo: 1, turn: 0.18 },
+  off:    { c: [[110, 120, 140], [140, 150, 170]], stir: 0.006, sparks: 0, breath: 0.015, halo: 0, turn: 0.08 },
+  done:   { c: [[88, 199, 148], [150, 236, 190]], stir: 0.012, sparks: 4, breath: 0.06, halo: 0, turn: 0.2 },
+  stop:   { c: [[229, 115, 122], [170, 120, 130]], stir: 0.01, sparks: 0, breath: 0.01, halo: 0, turn: 0.06 },
+}
+let look = 'wake', L = { ...LOOK.wake, c: LOOK.wake.c.map((c) => [...c]) }, shown = false, vis = 0, blind = false, fall = 0, t0 = performance.now(), last = t0, sparks = [], rings = [], acc = 0, ringAt = 0
+const ease = (a, b, k) => a + (b - a) * k
+function setLook(n) {
+  if (n === look) return; const was = look; look = n
+  if (n === 'done') for (const p of P) { const d = Math.hypot(p.x, p.y, p.z) || 1; p.vx += p.x / d * 0.05; p.vy += p.y / d * 0.05; p.vz += p.z / d * 0.05 } // one breath out
+  if (n === 'stop') fall = 0.0001; else fall = 0
+  if (was === 'stop' || (n === 'wake' && !shown)) for (const p of P) { p.x = p.hx * 3 + rnd(2, -2); p.y = p.hy * 3 + rnd(2, -2); p.z = p.hz * 3 + rnd(2, -2); p.vx = p.vy = p.vz = 0 }
+}
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now; const t = (now - t0) / 1000, T = LOOK[look]
+  vis = ease(vis, shown && !blind ? 1 : 0, shown && !blind ? 0.12 : 0.3); g.clearRect(0, 0, W, H); if (blind || vis < 0.01) return
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) L.c[i][j] = ease(L.c[i][j], T.c[i][j], 0.06)
+  for (const k of ['stir', 'sparks', 'breath', 'halo', 'turn']) L[k] = ease(L[k], T[k], 0.05)
+  if (fall) fall = Math.min(1, fall + dt * 0.9)
+  const ang = 0.95 + (calm ? 0 : 0.42 * Math.sin(t * L.turn)), ca = Math.cos(ang), sa = Math.sin(ang), tilt = -0.16, ct = Math.cos(tilt), st = Math.sin(tilt), br = 1 + (calm ? 0 : L.breath * Math.sin(t * 1.7))
+  // no disc and no rim: a shade you can barely see, and under each particle a slightly bigger dark speck, so the brain reads over a white page too
+  const sh = g.createRadialGradient(CX, CY, 8, CX, CY, 64); sh.addColorStop(0, `rgba(8,11,18,${(0.16 * vis).toFixed(3)})`); sh.addColorStop(0.6, `rgba(8,11,18,${(0.08 * vis).toFixed(3)})`); sh.addColorStop(1, 'rgba(8,11,18,0)'); g.fillStyle = sh; g.beginPath(); g.arc(CX, CY, 64, 0, 6.3); g.fill()
+  for (const p of P) {
+    let tx = p.hx * br, ty = p.hy * br, tz = p.hz * br
+    if (L.halo > 0.02 && p.halo) { const a = p.ha + t * 0.7, h = L.halo; tx = ease(tx, Math.cos(a) * 0.86 * p.hr, h); ty = ease(ty, 0.02 + Math.sin(a * 2 + p.ph) * 0.03, h); tz = ease(tz, Math.sin(a) * 0.86 * p.hr, h) }
+    if (!calm) { const s = L.stir; tx += Math.sin(t * p.f + p.ph) * s; ty += Math.cos(t * p.f * 0.9 + p.ph * 1.7) * s; tz += Math.sin(t * p.f * 1.1 + p.ph * 0.6) * s }
+    if (fall) { ty -= fall * fall * (0.5 + p.k * 1.4); tx += (p.k - 0.5) * fall * 0.5 }
+    p.vx = (p.vx + (tx - p.x) * 0.09) * 0.8; p.vy = (p.vy + (ty - p.y) * 0.09) * 0.8; p.vz = (p.vz + (tz - p.z) * 0.09) * 0.8; p.x += p.vx; p.y += p.vy; p.z += p.vz
+    const rx = p.x * ca + p.z * sa, rz = -p.x * sa + p.z * ca, ry = p.y * ct - rz * st, dz = p.y * st + rz * ct, sc = R * (1 + dz * 0.22)
+    p.sx = CX + rx * sc; p.sy = CY - ry * sc; p.d = dz
+    const near = 0.5 + dz * 0.6, a = Math.max(0, Math.min(1, 0.22 + near * 0.6)) * vis * (1 - fall * 0.85), c0 = L.c[0], c1 = L.c[1], m = p.k
+    p.col = `rgba(${(c0[0] + (c1[0] - c0[0]) * m) | 0},${(c0[1] + (c1[1] - c0[1]) * m) | 0},${(c0[2] + (c1[2] - c0[2]) * m) | 0},${a.toFixed(3)})`
+    const r = p.r = 0.55 + Math.max(0, near) * 0.75; g.fillStyle = `rgba(6,9,16,${(a * 0.6).toFixed(3)})`; g.fillRect(p.sx - r / 2 - 0.9, p.sy - r / 2 - 0.9, r + 1.8, r + 1.8)
+  }
+  g.globalCompositeOperation = 'lighter'
+  for (const p of P) { g.fillStyle = p.col; g.fillRect(p.sx - p.r / 2, p.sy - p.r / 2, p.r, p.r) }
+  // sparks: a thought running from one particle to its neighbour
+  if (!calm) { acc += dt * L.sparks; while (acc > 1) { acc--; const p = P[(Math.random() * N) | 0]; if (p.n.length) sparks.push({ a: p, b: p.n[(Math.random() * p.n.length) | 0], t: 0 }) } }
+  g.lineCap = 'round'
+  sparks = sparks.filter((s) => { s.t += dt * 3.2; if (s.t >= 1) { if (Math.random() < 0.55 && s.b.n.length) { s.a = s.b; s.b = s.a.n[(Math.random() * s.a.n.length) | 0]; s.t = 0; s.hops = (s.hops || 0) + 1; return s.hops < 5 } return false }
+    const x = ease(s.a.sx, s.b.sx, s.t), y = ease(s.a.sy, s.b.sy, s.t), c = L.c[1], al = (0.75 * vis * Math.sin(Math.PI * s.t)).toFixed(3)
+    g.strokeStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${(al * 0.45).toFixed(3)})`; g.lineWidth = 0.6; g.beginPath(); g.moveTo(s.a.sx, s.a.sy); g.lineTo(x, y); g.stroke()
+    g.fillStyle = `rgba(255,255,255,${al})`; g.beginPath(); g.arc(x, y, 1.1, 0, 6.3); g.fill(); return true })
+  // rings: it hears you
+  if (look === 'hear' && !calm && t - ringAt > 0.55) { ringAt = t; rings.push({ t: 0 }) }
+  rings = rings.filter((r) => { r.t += dt * 0.9; if (r.t >= 1) return false; const c = L.c[0]; g.strokeStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${(0.5 * (1 - r.t) * vis).toFixed(3)})`; g.lineWidth = 1; g.beginPath(); g.arc(CX, CY, 56 + r.t * 6, 0, 6.3); g.stroke(); return true })
+  g.globalCompositeOperation = 'source-over'
+}
+requestAnimationFrame(frame)
+let hideAt = 0
+over.on(({ n, want, end }) => {
+  clearTimeout(hideAt); if (!want || !LOOK[n]) { shown = false; return }
+  if (!shown) setLook('wake'); shown = true; setLook(n)
+  if (end) hideAt = setTimeout(() => { shown = false }, 5200)
+})
+// while a picture of the screen is taken, nothing of this is on it; "blank" is said once the empty frame is really out
+over.look?.((on) => {
+  blind = !!on; document.body.style.visibility = on ? 'hidden' : 'visible'
+  if (on) { g.clearRect(0, 0, W, H); requestAnimationFrame(() => requestAnimationFrame(() => over.blank?.())) } else for (const p of P) { p.x *= 1.12; p.y *= 1.12; p.z *= 1.12 }
+})
+</script></body></html>

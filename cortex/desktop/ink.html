@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'"><title>Cortex marks</title><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}
+svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.under{fill:none;stroke:rgba(8,11,18,.72);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.over{fill:none;stroke:#6ea8ff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.dot{fill:#6ea8ff;stroke:rgba(8,11,18,.72);stroke-width:1.5}.head{fill:#6ea8ff;stroke:rgba(8,11,18,.72);stroke-width:1.5;stroke-linejoin:round;paint-order:stroke}
+g.m{transform-box:fill-box;transform-origin:center;animation:in .24s cubic-bezier(.2,.7,.2,1) both}
+.wave{fill:none;stroke:#6ea8ff;stroke-width:1.5;transform-box:fill-box;transform-origin:center;opacity:0;animation:wave .9s cubic-bezier(.2,.7,.2,1) .2s 2}
+.tag{position:absolute;max-width:360px;padding:4px 8px;border-radius:8px;background:rgba(8,11,18,.92);border:1px solid rgba(110,168,255,.45);color:#e9eef8;font:500 12.5px/16px Inter,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:tag .24s cubic-bezier(.2,.7,.2,1) .08s both}
+@keyframes in{from{opacity:0;transform:scale(1.35)}to{opacity:1;transform:none}}@keyframes wave{from{opacity:.7;transform:scale(1)}to{opacity:0;transform:scale(1.7)}}@keyframes tag{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){g.m,.tag{animation:none}.wave{display:none}}
+</style></head><body><svg id="s" aria-hidden="true"></svg><div id="t"></div><script>
+// The marks Cortex draws on the screen to show where something is: a ring on a spot, a box around an area, an arrow from one place to another, each with a few words.
+// Clicks go through this window, and it clears itself while a picture of the screen is taken, so the marks are never in what Cortex sees.
+const svg = document.getElementById('s'), tags = document.getElementById('t'), NS = 'http://www.w3.org/2000/svg'
+const mk = (n, a, cls) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (cls) e.setAttribute('class', cls); return e }
+const both = (g, n, a) => g.append(mk(n, a, 'under'), mk(n, a, 'over'))
+let was = ''
+over.on(({ w = 0, h = 0, shapes = [] }) => {
+  const key = JSON.stringify([w, h, shapes]); if (key === was) return; was = key; svg.replaceChildren(); tags.replaceChildren()
+  for (const m of shapes) {
+    const g = mk('g', {}, 'm'); let lx = m.x, ly = m.y, flip = () => {}
+    if (m.kind === 'ring') {
+      g.append(mk('circle', { cx: m.x, cy: m.y, r: m.r }, 'wave')); both(g, 'circle', { cx: m.x, cy: m.y, r: m.r }); g.append(mk('circle', { cx: m.x, cy: m.y, r: 2.5 }, 'dot'))
+      lx = m.x + m.r + 8; ly = m.y - 13; flip = (tw) => { if (lx + tw > w - 4) lx = m.x - m.r - 8 - tw }
+    } else if (m.kind === 'box') {
+      both(g, 'rect', { x: m.x, y: m.y, width: Math.max(4, m.w), height: Math.max(4, m.h), rx: 6 }); lx = m.x; ly = m.y + m.h + 8; flip = () => { if (ly + 26 > h - 2) ly = m.y - 34 }
+    } else {
+      const dx = m.x2 - m.x, dy = m.y2 - m.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, bx = m.x2 - ux * 12, by = m.y2 - uy * 12 // the line ends where the head begins
+      both(g, 'path', { d: `M${m.x} ${m.y}L${bx} ${by}` }); g.append(mk('path', { d: `M${m.x2} ${m.y2}L${bx - uy * 6} ${by + ux * 6}L${bx + uy * 6} ${by - ux * 6}Z` }, 'head'), mk('circle', { cx: m.x, cy: m.y, r: 2.5 }, 'dot'))
+      lx = m.x + 10; ly = m.y + (dy > 0 ? -34 : 10)
+    }
+    svg.append(g); if (!m.label) continue
+    const t = document.createElement('div'); t.className = 'tag'; t.textContent = m.label; tags.append(t); flip(t.offsetWidth)
+    t.style.left = Math.max(2, Math.min(w - t.offsetWidth - 2, lx)) + 'px'; t.style.top = Math.max(2, Math.min(h - 28, ly)) + 'px'
+  }
+})
+over.look?.((on) => { document.body.style.visibility = on ? 'hidden' : 'visible'; if (on) requestAnimationFrame(() => requestAnimationFrame(() => over.blank?.())) })
+</script></body></html>
