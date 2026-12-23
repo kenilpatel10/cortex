@@ -7,11 +7,12 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { connDefs } from './connections/index.mjs' // one file per service in connections/: each brings its own entry for the list below
 
 const DIR = process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), F = (n) => path.join(DIR, n)
 const read = (n, d) => { try { const j = JSON.parse(readFileSync(F(n), 'utf8')); return j && typeof j === 'object' ? j : d } catch { return d } }
 const write = (n, v) => { mkdirSync(DIR, { recursive: true, mode: 0o700 }); writeFileSync(F(n), JSON.stringify(v, null, 1), { mode: 0o600 }) }
-const SECRET_FILES = ['tfs.json', 'hub.json', 'cadence.json', 'keka.json']
+const SECRET_FILES = [...new Set(['tfs.json', 'hub.json', 'cadence.json', ...connDefs().map((d) => d.id + '.json')])]
 // someone who already uses Cortex is not asked to set it up again
 const fresh = !existsSync(F('settings.json')) && !SECRET_FILES.some((f) => existsSync(F(f)))
 let S = { profile: { name: '', org: '' }, on: {}, urls: {}, repos: [], done: !fresh, ...read('settings.json', {}) }
@@ -47,9 +48,7 @@ const CONNS = [
   { id: 'aos', name: 'Agent OS', what: 'The board of tasks agents work on, and adding or starting a ticket there', sw: true, fields: [
     { k: 'aos', at: 'settings', label: 'Agent OS address', ph: 'http://server:3030', url: true, restart: true },
     { k: 'aosDir', at: 'settings', label: 'Folder of the Agent OS app', ph: '/home/you/agentic-os/app', dir: true, restart: true, help: 'Only when Agent OS runs on this computer' }] },
-  { id: 'keka', name: 'Keka (leave)', what: 'Who is on leave, read only', sw: true, fields: [
-    { k: 'subdomain', at: 'keka.json', label: 'Keka subdomain', ph: 'company' }, { k: 'clientId', at: 'keka.json', label: 'Client ID' },
-    { k: 'clientSecret', at: 'keka.json', secret: true, label: 'Client secret' }, { k: 'apiKey', at: 'keka.json', secret: true, label: 'API key' }] },
+  ...connDefs(), // GitHub, Keka and any file you add
   { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', fields: [] },
   { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
   { id: 'phone', name: 'Phone', what: 'The Cortex app on your Android phone', note: 'Turn it on and pair a phone under Preferences, Phone.', fields: [] },

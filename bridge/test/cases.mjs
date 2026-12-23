@@ -283,6 +283,31 @@ export default [
     expect: { steps: 'claude' }, async check(t, r, since) { await t.run(r.job.id); return since.hive().some((a) => a.includes('spawn') && a.includes('--frame=frame-notes')) ? '' : 'the terminal was not opened in the notes group' } },
 
   // ---- not work ----
+  { name: 'connections: a service is one file; Setup and the lists are built from what it says, and a secret never comes back',
+    run: async (t) => {
+      const gh = t.mock + '/gh', find = (s, id) => s.conns.find((c) => c.id === id)
+      try {
+        let a = await t.get('/api/connect'), g = find(a, 'github')
+        if (!g || g.set || g.lists.map((l) => l.id).join() !== 'pulls,issues' || !find(a, 'keka') || !find(a, 'builds')?.own) return 'the connection files were not all found: ' + JSON.stringify(a.conns.map((c) => c.id))
+        if (!a.skipped.some((s) => s.file === 'broken.mjs') || find(a, 'Bad Id')) return 'a broken connection file was not skipped: ' + JSON.stringify(a.skipped)
+        let r = await t.get('/api/connect/github/pulls'); if (r.ok || !r.unset) return 'a list answered before the connection was set: ' + JSON.stringify(r).slice(0, 200)
+        const s0 = await t.get('/api/setup'), sg = find(s0, 'github'); if (!sg || !sg.sw || sg.fields.map((f) => f.k + (f.secret ? '*' : '')).join() !== 'repos,token*,url') return 'Setup did not get the form of the connection file: ' + JSON.stringify(sg)
+        r = await t.bridge('/api/setup', { id: 'github', values: { repos: 'not a repo', token: 'GH-TOKEN-1', url: gh } }); if (!r.ok) return 'the values were not saved: ' + JSON.stringify(r).slice(0, 200)
+        if (JSON.stringify(r).includes('GH-TOKEN-1') || JSON.stringify(await t.get('/api/connect')).includes('GH-TOKEN-1')) return 'the token came back to the page'
+        let c = find(await t.get('/api/setup?check=1'), 'github'); if (c.ok || !/owner\/name/.test(c.text)) return 'a wrong repository name was not explained: ' + JSON.stringify(c.text)
+        await t.bridge('/api/setup', { id: 'github', values: { repos: 'acme/shop' } })
+        c = find(await t.get('/api/setup?check=1'), 'github'); if (!c.ok || c.text !== 'Signed in as asha') return 'the check of the connection file was not used: ' + JSON.stringify(c)
+        r = await t.get('/api/connect/github/pulls'); if (!r.ok || r.rows.length !== 1 || r.rows[0].title !== '#7 Fix the total' || r.rows[0].state !== 'Draft' || r.rows[0].repo !== 'acme/shop' || !r.rows[0].url) return 'the pull requests were not listed: ' + JSON.stringify(r).slice(0, 300)
+        r = await t.get('/api/connect/github/issues'); if (!r.ok || r.rows.length !== 1 || r.rows[0].title !== '#9 Cart is slow' || r.rows[0].labels !== 'bug, cart') return 'a pull request was listed as an issue, or the issue is missing: ' + JSON.stringify(r).slice(0, 300)
+        await t.bridge('/api/setup', { id: 'github', values: { token: 'WRONG' } }); r = await t.get('/api/connect/github/pulls'); if (r.ok || !/sign-in was not accepted/.test(r.error)) return 'a refused token was not said in plain words: ' + JSON.stringify(r).slice(0, 200)
+        await t.bridge('/api/setup', { id: 'github', values: { token: 'GH-TOKEN-1' } }); await t.bridge('/api/setup', { id: 'github', on: false }); const before = t.requests().length
+        r = await t.get('/api/connect/github/pulls'); if (r.ok || !r.off || t.requests().length !== before) return 'a connection that is off was asked anyway'
+        await t.bridge('/api/setup', { id: 'builds', values: { team: 'web' } }); r = await t.get('/api/connect/builds/recent')
+        if (!r.ok || r.rows[0].name !== 'shop #12' || 'hidden' in r.rows[0] || 'team' in r.rows[0]) return 'your own connection file did not work, or more than its columns left the bridge: ' + JSON.stringify(r).slice(0, 300)
+        if ((await t.get('/api/connect/builds/nothing')).ok || (await t.get('/api/connect/nothing/recent')).ok) return 'an unknown list answered'
+        return ''
+      } finally { await t.bridge('/api/setup', { id: 'github', forget: true }); await t.bridge('/api/setup', { id: 'github', on: true }); await t.bridge('/api/setup', { id: 'builds', forget: true }) }
+    } },
   { name: 'setup: anyone can make it their own; a secret goes in and never comes out; a part that is off asks nobody',
     run: async (t) => {
       const get = async (q = '') => (await fetch(t.B + '/api/setup' + q)).json(), conn = (s, id) => s.conns.find((c) => c.id === id)

@@ -8,6 +8,8 @@
 //
 // Read-only except one action: POST /api/focus brings a terminal tile forward in Hivemind.
 // Binds 127.0.0.1 only. Nothing is sent anywhere. Commit subjects and file names stay on this machine.
+import { connAbout, connCheck, connDefs, connForget, connRows } from './connections/index.mjs'
+import { kekaLeave, kekaForget } from './connections/keka.mjs'
 import { isOn, profile, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
 import http from 'node:http'
 import https from 'node:https'
@@ -359,31 +361,8 @@ async function cached() {
 }
 const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)) }
 
-// ---- Keka (HR): leave, read-only. Credentials live in ~/.cortex/keka.json and never leave this machine. ----
-// { "subdomain": "yourcompany", "clientId": "...", "clientSecret": "...", "apiKey": "..." }   (create them in Keka: Settings > Integrations > API keys)
-const KEKA = { at: 0, v: null, tok: null, tokAt: 0 }
-async function keka() {
-  if (KEKA.v && Date.now() - KEKA.at < 120000) return KEKA.v
-  let cfg = null
-  try { cfg = JSON.parse(await readFile(new URL('file://' + CDIR + '/keka.json'), 'utf8')) } catch {}
-  if (!cfg?.subdomain || !cfg.clientId || !cfg.clientSecret || !cfg.apiKey) {
-    // no admin API key: use the team-leave snapshot read from your own signed-in Keka page (~/.cortex/leave.json), clearly dated
-    try { const sn = JSON.parse(await readFile(CDIR + '/leave.json', 'utf8')); if (Array.isArray(sn.leaves)) return (KEKA.v = { configured: true, ok: true, snapshot: true, at: sn.at || 0, range: [sn.from, sn.to], leaves: sn.leaves }, KEKA.at = Date.now(), KEKA.v) } catch {}
-  }
-  if (!cfg?.subdomain || !cfg.clientId || !cfg.clientSecret || !cfg.apiKey) return (KEKA.v = { configured: false, ok: false, leaves: [], hint: 'Keka is not connected yet. Add it in Setup, Connections, Keka.' }, KEKA.at = Date.now(), KEKA.v)
-  try {
-    if (!KEKA.tok || Date.now() - KEKA.tokAt > 50 * 60000) {
-      const r = await fetch('https://login.keka.com/connect/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'kekaapi', scope: 'kekaapi', client_id: cfg.clientId, client_secret: cfg.clientSecret, api_key: cfg.apiKey }), signal: AbortSignal.timeout(8000) })
-      const j = await r.json(); if (!r.ok || !j.access_token) throw new Error('token: ' + (j.error_description || j.error || r.status))
-      KEKA.tok = j.access_token; KEKA.tokAt = Date.now()
-    }
-    const d = (x) => new Date(x).toISOString().slice(0, 10), from = d(Date.now() - 86400000), to = d(Date.now() + 14 * 86400000)
-    const r = await fetch(`https://${cfg.subdomain}.keka.com/api/v1/time/leaverequests?from=${from}&to=${to}&pageSize=200`, { headers: { authorization: 'Bearer ' + KEKA.tok }, signal: AbortSignal.timeout(10000) })
-    const j = await r.json(); if (!r.ok) throw new Error('leave: ' + (j.message || r.status))
-    const leaves = (j.data || []).filter((x) => /approved/i.test(String(x.status ?? ''))).map((x) => ({ name: x.employeeName || x.employee?.displayName || '', from: String(x.fromDate || '').slice(0, 10), to: String(x.toDate || '').slice(0, 10), type: x.selection?.[0]?.leaveTypeName || x.leaveTypeName || 'Leave' })).filter((x) => x.name)
-    return (KEKA.v = { configured: true, ok: true, leaves, at: Date.now() }, KEKA.at = Date.now(), KEKA.v)
-  } catch (e) { KEKA.tok = null; return (KEKA.v = { configured: true, ok: false, leaves: [], error: String(e.message || e) }, KEKA.at = Date.now(), KEKA.v) }
-}
+// ---- Keka (leave) lives in connections/keka.mjs, like every service that is one file. The people screens read it here. ----
+const keka = kekaLeave
 
 
 // ---- Cadence client: one session cookie from ~/.cortex/cadence.json, used only against the configured Cadence URL ----
@@ -542,6 +521,7 @@ const SETUP = {
     (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
     (async () => { const o = await sh('git', ['-C', path.join(HERE, '..'), 'log', '-1', '--format=%h %cs'], undefined, 6000), v = (() => { try { return JSON.parse(readFileSync(path.join(HERE, '..', 'cortex', 'package.json'), 'utf8')).version } catch { return '' } })(); return { name: 'Cortex', what: 'This copy. Update it with ./update.sh in the Cortex folder', ok: true, optional: true, text: ('v' + v + (o.ok ? ' · ' + String(o.out).trim() : '')).slice(0, 40) } })()])),
 }
+for (const d of connDefs()) SETUP.check[d.id] ??= () => connCheck(d.id) // a connection file brings its own check
 http.createServer(async (req, res) => {
   const host = req.headers.host || ''
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return send(res, 403, { error: 'bad host' })
@@ -554,7 +534,7 @@ http.createServer(async (req, res) => {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 30000) break }
       const j = JSON.parse(body || '{}'); if (j.restart === true) { setTimeout(() => process.exit(0), 400); return send(res, 200, { ok: true, restarting: true }) } // the desktop app starts the bridge again within seconds
-      const r = setupSave(j); if (r.ok) cache.at = 0; return send(res, 200, { ...(await setupState(SETUP, false)), ...r })
+      const r = setupSave(j); if (r.ok) { cache.at = 0; connForget(); kekaForget() } return send(res, 200, { ...(await setupState(SETUP, false)), ...r })
     }
     if (req.method === 'GET' && (pth === '/' || pth === '/index.html')) return send(res, 200, await readFile(path.join(HERE, 'lead-hub.html'), 'utf8'), 'text/html')
     const ASSET = { '/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/icon-192.png': ['app/icon-192.png', 'image/png'], '/app/icon-512.png': ['app/icon-512.png', 'image/png'] }
@@ -590,6 +570,9 @@ http.createServer(async (req, res) => {
       if (nm) for (const ext of ['jpg', 'jpeg', 'png', 'webp']) { try { const b = await readFile(CDIR + '/avatars/' + nm + '.' + ext); res.writeHead(200, { 'content-type': ext === 'jpg' ? 'image/jpeg' : 'image/' + ext, 'cache-control': 'max-age=300' }); return res.end(b) } catch {} }
       res.writeHead(404); return res.end()
     }
+    if (req.method === 'GET' && pth === '/api/connect') return send(res, 200, connAbout(isOn)) // what the Connected screen can show; no saved value is in it
+    { const m = req.method === 'GET' && /^\/api\/connect\/([a-z][a-z0-9-]{1,30})\/([a-z][a-z0-9-]{1,30})$/.exec(pth)
+      if (m) return send(res, 200, isOn(m[1]) ? await connRows(m[1], m[2], (req.url || '').includes('fresh=1')) : { ok: false, off: true, error: 'That connection is switched off in Setup.' }) }
     if (req.method === 'GET' && pth === '/api/keka') return send(res, 200, await keka())
     if (req.method === 'GET' && pth === '/api/aos') return send(res, 200, await aos())
     if (pth.startsWith('/api/tfs/')) { await tfsRoute(req, res, pth, send); if (res.headersSent) return } // TFS reads: tfs.mjs

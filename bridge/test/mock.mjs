@@ -9,6 +9,11 @@ export function mock(dir) {
     // the hub: open pull requests
     if (p === '/hub/api/prs') return J(200, [{ id: 722, repoId: 'r1', repoName: 'shop', title: 'Feature 50358: checkout total', source: 'feature/pr-branch', target: 'master', author: { name: 'Jay Shah' } }, { id: 800, repoId: 'r2', repoName: 'not-on-this-computer', title: 'Other', source: 'feature/other', target: 'master' }])
     if (p.startsWith('/hub/')) return J(200, {})
+    // GitHub
+    if (p.startsWith('/gh/') && q.headers.authorization !== 'Bearer GH-TOKEN-1') return J(401, { message: 'Bad credentials' })
+    if (p === '/gh/user') return J(200, { login: 'asha' })
+    if (p === '/gh/repos/acme/shop/pulls') return J(200, [{ number: 7, title: 'Fix the total', html_url: 'http://gh.example.test/acme/shop/pull/7', user: { login: 'jay' }, draft: true, updated_at: '2026-12-20T10:00:00Z' }])
+    if (p === '/gh/repos/acme/shop/issues') return J(200, [{ number: 7, title: 'Fix the total', html_url: 'x', pull_request: {}, updated_at: '2026-12-20T10:00:00Z' }, { number: 9, title: 'Cart is slow', html_url: 'http://gh.example.test/acme/shop/issues/9', user: { login: 'mira' }, labels: [{ name: 'bug' }, { name: 'cart' }], updated_at: '2026-12-21T10:00:00Z' }])
     // TFS
     if (p === '/Org/_apis/connectionData') return J(200, { authenticatedUser: { providerDisplayName: 'Test Lead', properties: { Account: { $value: 'lead@example.test' } } } })
     if (p.endsWith('/_apis/wit/workitemtypes')) return J(200, { value: ['Bug', 'Task', 'User Story', 'Feature', 'Improvement', 'Epic', 'Test Case'].map((name) => ({ name })) })

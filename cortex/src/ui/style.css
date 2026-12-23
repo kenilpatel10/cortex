@@ -750,3 +750,29 @@ html[data-motion=reduced] .asst-body.enter *{animation-duration:.2s!important;an
 @media (max-width:1180px){.wkside{position:absolute;inset:0 0 0 auto;z-index:2;width:min(520px,100%);box-shadow:-24px 0 48px rgba(0,0,0,.5)}}
 @media (max-width:760px){.wkv{left:12px;right:12px}.wkrow{grid-template-columns:8px minmax(0,1fr) auto}.wktrack{display:none}.wkpadd,.wkset{flex-wrap:wrap}.wkpr{grid-template-columns:minmax(0,1fr)}.wkprs{justify-content:flex-start}.wkempty ol{grid-template-columns:1fr}.wkempty{padding:24px;margin-top:16px}.wklh{flex-wrap:wrap}.wkgroup h3 span{display:none}}
 @media (prefers-reduced-motion:reduce){.wkv *{transition:none!important}}
+/* ===== Connected: lists drawn from what each connection file says. Uses the Works palette; every size is on a 4px grid. ===== */
+.cnbody{flex:1;min-height:0;display:grid;grid-template-columns:248px minmax(0,1fr);gap:12px}
+.cnnav{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:12px;background:var(--w1);border:1px solid var(--wl);border-radius:12px}
+.cngrp{display:grid;gap:2px}.cngrp header{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;color:var(--wt)}.cngrp header i{display:grid;color:var(--wt3)}.cngrp header b{font:500 13px/20px Inter,sans-serif;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnown{margin-left:auto;font:400 11px/16px Inter,sans-serif;font-style:normal;color:var(--wt3)}
+.cngrp.off header b{color:var(--wt2)}.cngrp>p{margin:0;padding:0 8px 4px 32px;font-size:12px;line-height:16px;color:var(--wt3)}.cngrp>.wkb{justify-self:start;margin-left:32px}
+.cnitem{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 32px;border-radius:8px;font:400 13px/20px Inter,sans-serif;color:var(--wt2);transition:background-color .12s,color .12s}
+.cnitem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cnitem em{font:400 12px/16px var(--wm);font-style:normal;color:var(--wt3);font-variant-numeric:tabular-nums}
+.cnitem:hover{background:var(--w2);color:var(--wt)}.cnitem[aria-current=true]{background:var(--w3);color:var(--wt)}
+.cnskip{display:flex;gap:8px;padding:8px;border-radius:8px;background:rgba(224,169,79,.08);color:var(--wwarn);font-size:12px;line-height:16px}.cnskip svg{flex:none;margin-top:1px}
+.cnhelp{margin:auto 0 0;padding:8px 8px 0;border-top:1px solid var(--wl);font-size:12px;line-height:16px;color:var(--wt3)}.cnhelp code{font:400 11px/16px var(--wm);color:var(--wt2)}
+.cnmain{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--w1);border:1px solid var(--wl);border-radius:12px;overflow:hidden}
+.cnhead{flex:none;display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--wl)}.cnhead>div{flex:1;min-width:0}.cnhead h3{margin:0;font:500 16px/24px Inter,sans-serif;color:var(--wt)}.cnhead p{margin:0;font-size:12px;line-height:16px;color:var(--wt3)}
+.cnfind{all:unset;box-sizing:border-box;width:220px;height:32px;padding:0 12px;border:1px solid var(--wl2);border-radius:8px;background:var(--w0);color:var(--wt);font:400 13px/20px Inter,sans-serif}.cnfind::placeholder{color:var(--wt3)}
+.cnscroll{flex:1;min-height:0;overflow:auto}
+.cntab{width:100%;border-collapse:collapse;font-size:13px;line-height:20px}.cntab th{position:sticky;top:0;z-index:1;padding:8px 16px;background:var(--w1);border-bottom:1px solid var(--wl);text-align:left;font:500 12px/16px Inter,sans-serif;color:var(--wt3);white-space:nowrap}
+.cntab td{padding:8px 16px;border-bottom:1px solid var(--wl);color:var(--wt2);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}.cntab td.first{color:var(--wt);max-width:520px}.cntab tr:last-child td{border-bottom:0}.cntab tbody tr:hover td{background:var(--w2)}
+.cntab .num{text-align:right;font-variant-numeric:tabular-nums}
+.cnlink{all:unset;cursor:pointer;color:inherit;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}.cnlink:hover{color:var(--wa);text-decoration:underline;text-underline-offset:3px}
+.cnbadge{display:inline-block;padding:0 8px;border:1px solid var(--wl2);border-radius:8px;font:400 12px/20px Inter,sans-serif;font-style:normal;color:var(--wt2)}.cnnil{color:var(--wt3)}
+.cncards{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:16px;align-content:start}
+.cncard{display:grid;gap:8px;padding:12px;background:var(--w2);border:1px solid var(--wl);border-radius:8px}.cncard>b{font:500 14px/20px Inter,sans-serif;color:var(--wt);min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cncard dl{margin:0;display:grid;gap:4px}.cncard dl div{display:flex;justify-content:space-between;gap:12px;font-size:12px;line-height:20px}.cncard dt{color:var(--wt3)}.cncard dd{margin:0;color:var(--wt2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnwait,.cnempty{margin:0;padding:32px 16px;text-align:center;color:var(--wt3)}
+.cnmsg{margin:auto;display:grid;gap:8px;justify-items:center;max-width:440px;padding:32px 16px;text-align:center}.cnmsg h3{margin:0;font:500 16px/24px Inter,sans-serif;color:var(--wt)}.cnmsg p{margin:0;color:var(--wt2)}.cnmsg.bad h3{color:var(--wwarn)}.cnmsg>div{display:flex;gap:8px;margin-top:4px}.cnmsg>.wkb{margin-top:4px}
+@media(max-width:860px){.cnbody{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.cnnav{max-height:200px}.cnhelp{display:none}}

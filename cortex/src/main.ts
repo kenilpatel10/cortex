@@ -20,6 +20,7 @@ import './views/works'
 import { startWorks } from './core/works'
 import './views/cockpit'
 import './views/classic'
+import './views/connected' // last, so the number keys of the screens before it stay as they were
 import { MockAdapter } from './adapters/mock'
 import { LiveAdapter } from './adapters/live'
 import { snapshot, type Adapter } from './adapters/types'
