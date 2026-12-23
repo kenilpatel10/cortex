@@ -38,14 +38,34 @@ async function glance() {
 const tag = (t, c = '') => ({ t, c }), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 const STAGES = ['dev_running', 'critic_running', 'arch_review', 'dev_review', 'qa_review', 'backlog', 'done']
 const inH = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days' }
+/** One pull request for the phone's own screen of it: read only. What can be done there is a review on your computer (a job, with its countdown and Cancel), its page in the browser, and a question. */
+const VOTE = { 10: ['Approved', 'ok'], 5: ['Approved with suggestions', 'ok'], '-5': ['Waiting for the author', 'warn'], '-10': ['Rejected', 'bad'] }, VERDICT = { APPROVE: ['Approve', 'ok'], APPROVE_WITH_COMMENTS: ['Approve with comments', 'warn'], CHANGES_REQUESTED: ['Changes requested', 'bad'] }
+async function pr(id) {
+  if (!/^\d{1,9}$/.test(String(id ?? ''))) return { ok: false, why: 'Which pull request?' }
+  const r = await once('pr' + id, 20000, () => D.get('/api/azure/pr/' + id)); if (!r?.ok || !r.pr) { kept.delete('pr' + id); return { ok: false, why: s(r?.error, 300) || 'That pull request could not be read from your computer.' } }
+  const p = r.pr, g = p.git, rv = p.review?.last, places = (await once('places', 60000, () => D.get('/api/works')))?.places || [], here = places.some((x) => x.name === p.repo)
+  const ci = { succeeded: ['Passed', 'ok'], failed: ['Failed', 'bad'], running: ['Running', ''], pending: ['Waiting', ''] }[p.ci], cm = p.threads
+  return { ok: true, pr: { id: p.id, title: s(p.title, 300), repo: s(p.repo, 80), author: s(p.author, 80), source: s(p.source, 160), target: s(p.target, 120), at: Date.parse(p.createdAt) || 0, url: /^https:\/\/[\w.-]+\//.test(p.url || '') ? s(p.url, 400) : '', here, mine: !!p.isMyReview,
+    vote: VOTE[p.myVote] ? { t: 'You: ' + VOTE[p.myVote][0].toLowerCase(), c: VOTE[p.myVote][1] } : p.isMyReview ? { t: 'Waits for your review', c: 'warn' } : null,
+    facts: [
+      { k: 'Merge', v: p.mergeStatus === 'conflicts' ? 'Conflicts' : p.mergeStatus === 'succeeded' ? 'No conflicts' : 'Not known', c: p.mergeStatus === 'conflicts' ? 'bad' : p.mergeStatus === 'succeeded' ? 'ok' : '' },
+      ...(ci ? [{ k: 'Build', v: ci[0], c: ci[1] }] : []),
+      ...(g && g.files != null ? [{ k: 'Size', v: plural(g.files, 'file'), sub: `+${g.add || 0} −${g.del || 0}` }] : []),
+      ...(g && g.behind ? [{ k: 'Behind ' + s(p.target, 20), v: plural(g.behind, 'commit'), c: g.behind > 50 ? 'warn' : '' }] : []),
+      { k: 'Comments', v: cm?.total ? (cm.active ? cm.active + ' open' : 'All closed') : 'None', sub: cm?.total ? 'of ' + cm.total : '', c: cm?.awaitingMe ? 'warn' : '' },
+    ],
+    reviewers: (p.reviewers || []).slice(0, 20).map((x) => ({ name: s(x.name, 60), t: VOTE[x.vote]?.[0] || 'No vote yet', c: VOTE[x.vote]?.[1] || '', req: !!x.required })),
+    review: rv ? { t: VERDICT[rv.verdict]?.[0] || s(rv.verdict, 40) || 'Done', c: VERDICT[rv.verdict]?.[1] || '', at: rv.at || 0, counts: ['BLOCKER', 'MAJOR', 'MINOR', 'SUGGESTION'].map((k) => ({ k: k[0] + k.slice(1).toLowerCase(), n: rv.findings ? rv.findings.filter((f) => f.sev === k).length : +rv.counts?.[k] || 0 })).filter((c) => c.n || c.k !== 'Suggestion') /* counted from the findings shown, so the line and the list agree */, findings: rv.findings ? rv.findings.map((f) => ({ sev: s(f.sev, 10), c: f.sev === 'BLOCKER' ? 'bad' : f.sev === 'MAJOR' ? 'warn' : '', title: s(f.title, 240), where: f.file ? s(f.file, 200) + (f.line ? ':' + f.line : '') : '', failure: s(f.failure, 700), fix: s(f.fix, 700) })) : null } : null,
+    running: p.review?.active ? s(p.review.active.status, 20) : '',
+    threads: p.threadList ? p.threadList.map((t) => ({ open: !!t.open, where: t.file ? s(t.file, 200) + (t.line ? ':' + t.line : '') : '', by: s(t.by, 60), text: s(t.text, 600), at: t.at, replies: t.replies, last: t.last ? { by: s(t.last.by, 60), text: s(t.last.text, 300) } : null })) : null,
+    desc: s(p.description, 4000), wi: (p.wi || []).slice(0, 12).map((x) => s(x, 12)) } }
+}
 async function page(name) {
   if (name === 'reviews' || name === 'team') {
     const az = await once('azure', 60000, () => D.get('/api/azure')), prs = az?.prs || []; if (!az?.ok) return { ok: true, title: name === 'team' ? 'Team' : 'Reviews', sub: '', note: 'Pull requests could not be read. The office network may not be reachable from your computer.', groups: [] }
-    const row = (p) => ({ id: 'PR ' + p.id, t: s(p.title, 130), sub: [s(p.repo, 40), s(p.author, 40)].filter(Boolean).join(' · '), at: Date.parse(p.createdAt) || 0, q: `what is the state of pull request ${p.id}, and what is left before it can merge?`,
-      // two things to do with it from the phone: a review on your computer (a job like any other, with its countdown and Cancel), and its own page
-      acts: [{ t: 'Review it', go: `q:review pull request ${p.id}` }, ...(/^https:\/\/[\w.-]+\//.test(p.url || '') ? [{ t: 'Open', url: s(p.url, 400) }] : [])],
+    const row = (p) => ({ id: 'PR ' + p.id, t: s(p.title, 130), sub: [s(p.repo, 40), s(p.author, 40)].filter(Boolean).join(' · '), at: Date.parse(p.createdAt) || 0, q: `what is the state of pull request ${p.id}, and what is left before it can merge?`, go: 'pr:' + p.id, // a tap opens the pull request itself; the question stays for Search
       tags: [p.myVote > 0 ? tag('you approved', 'ok') : p.myVote < 0 ? tag('you asked for changes', 'warn') : null, p.mergeStatus === 'conflicts' ? tag('conflicts', 'bad') : null, p.threads?.awaitingMe ? tag(plural(p.threads.awaitingMe, 'comment') + ' for you', 'warn') : p.threads?.active ? tag(plural(p.threads.active, 'open comment')) : null, p.ci && p.ci !== 'none' ? tag('build ' + p.ci, /fail|broken|red/i.test(p.ci) ? 'bad' : /succ|pass|green/i.test(p.ci) ? 'ok' : '') : null].filter(Boolean) })
-    if (name === 'reviews') { const mine = prs.filter((p) => p.isMyReview && !p.myVote); return { ok: true, title: 'Reviews', sub: `${plural(mine.length, 'pull request')} wait for you · ${prs.length} open`, groups: [{ name: 'Waiting for your review', items: mine.map(row), none: 'Nothing waits for your review.' }, { name: 'Other open pull requests', items: prs.filter((p) => !mine.includes(p)).slice(0, 40).map(row) }] } }
+    if (name === 'reviews') { const mine = prs.filter((p) => p.isMyReview && !p.myVote); return { ok: true, title: 'Reviews', hint: 'Tap a pull request to open it.', sub: `${plural(mine.length, 'pull request')} wait for you · ${prs.length} open`, groups: [{ name: 'Waiting for your review', items: mine.map(row), none: 'Nothing waits for your review.' }, { name: 'Other open pull requests', items: prs.filter((p) => !mine.includes(p)).slice(0, 40).map(row) }] } }
     const by = new Map(); for (const p of prs) by.set(p.author, [...(by.get(p.author) || []), p])
     const people = [...by].map(([who, l]) => ({ who, l, wait: l.filter((p) => p.isMyReview && !p.myVote).length, bad: l.filter((p) => p.mergeStatus === 'conflicts').length })).sort((a, b) => b.wait - a.wait || b.l.length - a.l.length)
     return { ok: true, title: 'Team', sub: `${people.length} ${people.length === 1 ? 'person' : 'people'} with open pull requests`, note: 'From open pull requests only. Leave and hours stay on your computer.', groups: [{ name: 'Open pull requests by person', items: people.slice(0, 40).map((x) => ({ t: s(x.who, 60), sub: x.l.slice(0, 3).map((p) => 'PR ' + p.id).join(', ') + (x.l.length > 3 ? ' and ' + (x.l.length - 3) + ' more' : ''), n: x.l.length, q: `what is ${x.who} working on, and is anything of theirs blocked?`, tags: [x.wait ? tag(plural(x.wait, 'review') + ' for you', 'warn') : null, x.bad ? tag(x.bad + ' with conflicts', 'bad') : null].filter(Boolean) })) }] }
@@ -171,6 +191,7 @@ async function answer(p, b, t) {
   if (p === 'state') { const [jobs, ses, day, gl] = await Promise.all([list(), sessions(), today(), glance()]); return { ok: true, jobs, sessions: ses, day, glance: gl, desk: deskOn() ? deskCard() : undefined } }
   if (p === 'desk') return desk(b)
   if (p === 'page') return page(String(b.name || ''))
+  if (p === 'pr') return pr(b.id)
   if (p === 'session') { // the conversation of one terminal, newest last
     if (!TILE.test(b.tile || '')) return { ok: false, why: 'Which terminal?' }
     const r = await D.get('/api/term/transcript?tile=' + encodeURIComponent(b.tile)); if (!r || r.error) return { ok: false, why: 'That terminal is not there any more.' }

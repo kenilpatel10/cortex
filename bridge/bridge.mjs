@@ -313,6 +313,20 @@ async function azureRemote(cfg) {
   azCache = { at: Date.now(), data: { ok: true, src: 'lrh-remote', org: null, project: null, me: meName, syncedAt: st.lastSuccessAt || null, lastRun: st.last ? { at: st.last.ended_at, ok: !!st.last.ok, error: st.last.error || '' } : null, repos: Object.values(repos), prs: out, drafts, hub: { url: cfg.url, remote: true } } }
   return azCache.data
 }
+/** One open pull request in full: what the list knows, plus its description, its comment threads and the findings of the last review. Only reads; a part the hub does not give is left out. */
+const cut = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n)
+export async function prDetail(id) {
+  const az = await azure(); if (!az?.ok) return { ok: false, error: az?.error || 'Pull requests could not be read.' }
+  const p = (az.prs || []).find((x) => String(x.id) === String(id)); if (!p) return { ok: false, error: `Pull request ${cut(id, 12)} is not among the open ones. It may be merged, closed or a draft.` }
+  const base = `/api/prs/${encodeURIComponent(p.rid)}/${p.id}`, none = { ok: false, json: null }
+  const [d, th, rv] = await Promise.all([hubReq('GET', base).catch(() => none), hubReq('GET', base + '/threads').catch(() => none), p.review?.last?.id ? hubReq('GET', '/api/reviews/' + p.review.last.id).catch(() => none) : none])
+  const open = new Set(['active', 'pending'])
+  const threads = th.ok && Array.isArray(th.json?.threads) ? th.json.threads.map((t) => { const c = (t.comments || []).filter((x) => !x.system); return c.length ? { status: cut(t.status, 20), open: open.has(t.status), file: cut(t.file, 200), line: +t.line || 0, by: cut(c[0].author?.name, 60), text: cut(c[0].content, 600), at: Date.parse(t.updatedAt || t.createdAt) || 0, replies: c.length - 1, last: c.length > 1 ? { by: cut(c.at(-1).author?.name, 60), text: cut(c.at(-1).content, 300) } : null } : null }).filter(Boolean).sort((a, b) => +b.open - +a.open || b.at - a.at).slice(0, 40) : null
+  const r = rv.ok && rv.json ? rv.json : null, fl = r ? (Array.isArray(r.findings?.findings) ? r.findings.findings : []).filter((f) => f?.triage?.state !== 'drop') : null, rank = { BLOCKER: 0, MAJOR: 1, MINOR: 2 } // a finding the lead dropped in the hub is not shown
+  return { ok: true, pr: { ...p, description: d.ok ? cut(d.json?.description, 4000) : '', threadList: threads,
+    review: p.review?.last || p.review?.active ? { active: p.review.active || null, last: p.review.last ? { ...p.review.last, at: Date.parse(r?.endedAt || r?.finishedAt || r?.createdAt || '') || 0, verdict: cut(r?.live?.verdict || r?.verdict || p.review.last.verdict, 40),
+      findings: fl ? fl.map((f) => ({ sev: cut(f.severity, 10).toUpperCase(), title: cut(f.title, 240), file: cut(f.file, 200), line: +f.line || 0, failure: cut(f.failure, 700), fix: cut(f.fix, 700) })).sort((a, b) => (rank[a.sev] ?? 3) - (rank[b.sev] ?? 3)).slice(0, 40) : null } : null } : null } }
+}
 export async function azure() {
   if (azCache.data && Date.now() - azCache.at < 20000) return azCache.data
   const hc = await hubCfg(); if (hc.remote) return azureRemote(hc)
@@ -539,7 +553,8 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && (pth === '/' || pth === '/index.html')) return send(res, 200, await readFile(path.join(HERE, 'lead-hub.html'), 'utf8'), 'text/html')
     const ASSET = { '/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/icon-192.png': ['app/icon-192.png', 'image/png'], '/app/icon-512.png': ['app/icon-512.png', 'image/png'] }
     if (req.method === 'GET' && ASSET[pth]) { res.writeHead(200, { 'content-type': ASSET[pth][1], 'cache-control': 'no-cache' }); return res.end(await readFile(path.join(HERE, ASSET[pth][0]))) }
-    if (req.method === 'GET' && pth === '/api/azure') { const a = await azure(); return send(res, 200, { ...a, hub: await hubStatus() }) }
+    if (req.method === 'GET' && /^\/api\/azure\/pr\/\d{1,9}$/.test(pth)) return send(res, 200, await prDetail(pth.split('/').pop()))
+  if (req.method === 'GET' && pth === '/api/azure') { const a = await azure(); return send(res, 200, { ...a, hub: await hubStatus() }) }
     if (req.method === 'GET' && pth === '/api/local') return send(res, 200, await cached())
     if (req.method === 'GET' && pth === '/api/events') {
       // Server-sent events: the page hears about a change the moment it is seen here, instead of polling blindly.

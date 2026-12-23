@@ -10,10 +10,15 @@ interface Ses { tile: string; name: string; agent: string; state: string; since?
 interface DayV { date: string; goal: string; closed: boolean; items: { title: string; h: number; act: number; status: string; cat: string }[] }
 interface Tk { id: string; title: string; type: string; state: string; who: string; stage: string }
 interface Listing { title: string; states: { name: string; n: number }[]; stages: { name: string; n: number }[]; items: Tk[] }
-interface Row { acts?: { t: string; go?: string; url?: string }[]; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
+interface Tone { t: string; c: string }
+interface Pr { id: number; title: string; repo: string; author: string; source: string; target: string; at: number; url: string; here: boolean; mine: boolean; vote: Tone | null; running: string; desc: string; wi: string[]
+  facts: { k: string; v: string; sub?: string; c?: string }[]; reviewers: { name: string; t: string; c: string; req: boolean }[]
+  review: { t: string; c: string; at: number; counts: { k: string; n: number }[]; findings: { sev: string; c: string; title: string; where: string; failure: string; fix: string }[] | null } | null
+  threads: { open: boolean; where: string; by: string; text: string; at: number; replies: number; last: { by: string; text: string } | null }[] | null }
+interface Row { go?: string; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
 interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
 interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
-interface Got { img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
+interface Got { pr?: Pr; hint?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
 interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
 export type Tab = 'brain' | 'work' | 'sessions' | 'home'
 type Seg = 'need' | 'run' | 'done'
@@ -168,8 +173,33 @@ async function openPage(name: string, again = false) {
   const r = await call('page', { name }); if (pgName !== name) return
   if (!r.groups) { box.innerHTML = `<p class="empty">${esc(r.say ?? r.error ?? 'That page could not be read.')}</p>`; return }
   p.querySelector('header b')!.textContent = r.title ?? PAGES[name]!; p.querySelector('header small')!.textContent = r.sub ?? ''
-  const row = (x: Row) => { const inner = `${x.dot !== undefined ? `<i class="dot ${x.dot}"></i>` : x.id ? `<i class="id">${esc(x.id)}</i>` : ''}<span><b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.tags?.length ? `<div class="tg">${x.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}${x.pct != null ? `<div class="bar" role="progressbar" aria-valuenow="${x.pct}" aria-valuemin="0" aria-valuemax="100"><i class="${x.pct >= 90 ? 'bad' : x.pct >= 70 ? 'warn' : ''}" style="width:${Math.max(2, Math.min(100, x.pct))}%"></i></div>` : ''}</span><em>${x.pct != null ? x.pct + '%' : x.n != null ? x.n : ago(x.at)}</em>`; const acts = x.acts?.length ? `<div class="rwa">${x.acts.map((a) => (a.url ? `<button data-url="${esc(a.url)}">${esc(a.t)}</button>` : a.go ? `<button data-go="${esc(a.go)}">${esc(a.t)}</button>` : '')).join('')}</div>` : ''; return (x.q ? `<button class="rw" data-go="q:${esc(x.q)}">${inner}</button>` : `<div class="rw">${inner}</div>`) + acts }
-  box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? '<p class="empty">Tap a line to ask Cortex about it.</p>' : '')
+  const row = (x: Row) => { const inner = `${x.dot !== undefined ? `<i class="dot ${x.dot}"></i>` : x.id ? `<i class="id">${esc(x.id)}</i>` : ''}<span><b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.tags?.length ? `<div class="tg">${x.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}${x.pct != null ? `<div class="bar" role="progressbar" aria-valuenow="${x.pct}" aria-valuemin="0" aria-valuemax="100"><i class="${x.pct >= 90 ? 'bad' : x.pct >= 70 ? 'warn' : ''}" style="width:${Math.max(2, Math.min(100, x.pct))}%"></i></div>` : ''}</span><em>${x.pct != null ? x.pct + '%' : x.n != null ? x.n : ago(x.at)}</em>`; const to = x.go ?? (x.q ? 'q:' + x.q : ''); return to ? `<button class="rw${x.go ? ' nx' : ''}" data-go="${esc(to)}">${inner}${x.go ? `<i class="ch">${pi('next', 16)}</i>` : ''}</button>` : `<div class="rw">${inner}</div>` }
+  box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? `<p class="empty">${esc(r.hint ?? 'Tap a line to ask Cortex about it.')}</p>` : '')
+}
+
+// ---- one pull request: what it is, where it stands, who reviews it, what the last review found and what is being discussed. It only reads.
+// Three things can be done from it: a review on your computer (a job, with its countdown and Cancel), its own page in the browser, and a question
+let prId = 0
+const closePr = () => { prId = 0; $('#prd').hidden = true }
+async function openPr(id: number, again = false) {
+  prId = id; const p = $('#prd'), box = $('#prb'), bar = $('#pra'); p.hidden = false
+  if (!again) { p.querySelector('header b')!.textContent = 'PR ' + id; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld('Reading the pull request…'); minis(box); box.scrollTop = 0; bar.hidden = true }
+  const r = await call('pr', { id }); if (prId !== id) return
+  if (!r.ok || !r.pr) { box.innerHTML = `<p class="empty">${esc(r.why ?? 'That pull request could not be read.')}</p>`; bar.hidden = true; return }
+  const x = r.pr, sec = (name: string, n: number | null, body: string) => `<h2>${esc(name)}${n ? `<b>${n}</b>` : ''}</h2>${body}`, none = (t: string) => `<p class="empty">${esc(t)}</p>`
+  p.querySelector('header small')!.textContent = x.repo
+  const fnd = x.review?.findings, open = (x.threads ?? []).filter((t) => t.open), shut = (x.threads ?? []).length - open.length
+  box.innerHTML = `<div class="prh"><h1>${esc(x.title)}</h1><p>${esc([x.author, x.at ? 'opened ' + ago(x.at) + (ago(x.at) === 'now' ? '' : ' ago') : ''].filter(Boolean).join(' · '))}</p><p class="br"><code>${esc(x.source)}</code>${pi('next', 13)}<code>${esc(x.target)}</code></p>${x.vote ? `<div class="tg"><u class="${esc(x.vote.c)}">${esc(x.vote.t)}</u></div>` : ''}</div>`
+    + `<div class="prf">${x.facts.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b>${f.sub ? `<em>${esc(f.sub)}</em>` : ''}</div>`).join('')}</div>`
+    + sec('Last review', null, x.running ? none('A review is running on the review hub now.') : x.review ? `<div class="prv"><b class="${esc(x.review.c)}">${esc(x.review.t)}</b><span>${x.review.counts.map((c) => `${c.n} ${esc(c.k.toLowerCase())}`).join(' · ')}${x.review.at ? ' · ' + esc(ago(x.review.at)) + (ago(x.review.at) === 'now' ? '' : ' ago') : ''}</span></div>`
+      + (fnd?.length ? fnd.map((f) => `<details class="fd"><summary><u class="${esc(f.c)}">${esc(f.sev[0] + f.sev.slice(1).toLowerCase())}</u><span>${esc(f.title)}</span></summary>${f.where ? `<code>${esc(f.where)}</code>` : ''}${f.failure ? `<p><small>What goes wrong</small>${esc(f.failure)}</p>` : ''}${f.fix ? `<p><small>Fix</small>${esc(f.fix)}</p>` : ''}</details>`).join('') : fnd ? none('It found nothing to fix.') : '')
+      : none('Not reviewed yet. Review it starts one on your computer.'))
+    + sec('Reviewers', x.reviewers.length, x.reviewers.length ? x.reviewers.map((v) => `<div class="rw"><i class="dot ${esc(v.c)}"></i><span><b>${esc(v.name)}</b><small>${esc(v.t)}${v.req ? ' · required' : ''}</small></span></div>`).join('') : none('Nobody is asked to review it yet.'))
+    + (x.threads ? sec('Open comments', open.length, (open.length ? open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${esc(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('') : none('No comment is open.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '')) : '')
+    + (x.desc ? sec('Description', null, `<p class="ds">${esc(x.desc)}</p>`) : '')
+    + (x.wi.length ? sec('Linked work', x.wi.length, `<div class="chips">${x.wi.map((w) => `<button data-go="q:what is ${esc(w)}?">${esc(w)}</button>`).join('')}</div>`) : '')
+    + (x.here ? '' : `<p class="empty">${esc(x.repo)} is not in a folder Cortex knows on your computer, so a review cannot start from here.</p>`)
+  bar.innerHTML = `<button class="pri" data-go="q:review pull request ${x.id}"${x.here ? '' : ' disabled'}>${pi('play', 17)}Review it</button>${x.url ? `<button data-url="${esc(x.url)}">${pi('out', 16)}Open</button>` : ''}<button data-go="q:what is the state of pull request ${x.id}, and what is left before it can merge?">${pi('msg', 16)}Ask</button>`; bar.hidden = false
 }
 
 // ---- ask: what you said and what Cortex made of it, newest last. A job that comes out of it is started, changed or cancelled right here
@@ -272,7 +302,8 @@ function notice() {
 }
 /** Go to something by its short name: a tab, `s:` a session, `j:` a job, `q:` a question. */
 function goTo(g: string) {
-  if (g.startsWith('q:')) return void ask(g.slice(2)); if (g.startsWith('s:')) return void openSession(g.slice(2))
+  if (g.startsWith('pr:')) return void openPr(Number(g.slice(3)))
+  if (g.startsWith('q:')) { closePr(); return void ask(g.slice(2)) } if (g.startsWith('s:')) return void openSession(g.slice(2))
   if (g.startsWith('j:')) { const j = jobs.find((x) => x.id === g.slice(2)); if (j) { seg = segOf(j); segPick = true; opened.add(j.id) } askOpen(false); $('#pg').hidden = true; pgName = ''; return go('work') }
   go(g as Tab)
 }
@@ -306,6 +337,7 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('#toast').addEventListener('click', () => { $('#toast').hidden = true; if (toastGo) goTo(toastGo) })
   $('#wseg').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-seg]'); if (b) { seg = b.dataset.seg as Seg; segPick = true; drawJobs() } })
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
+  $('[data-prx]').addEventListener('click', closePr); $('[data-prr]').addEventListener('click', () => { if (prId) void openPr(prId, true) })
   // tiles and rows: go to a tab, a page, a session, a job, or ask the question written on them
   document.addEventListener('click', (e) => { const t = e.target as HTMLElement, p = t.closest<HTMLElement>('[data-pg]'), b = t.closest<HTMLElement>('[data-go]'), u = t.closest<HTMLElement>('[data-url]'); if (u) { if (/^https:\/\//.test(u.dataset.url ?? '')) window.open(u.dataset.url, '_blank', 'noopener') } else if (p) void openPage(p.dataset.pg!); else if (b) goTo(b.dataset.go!) })
   document.addEventListener('click', async (e) => { // a task on the computer's screen

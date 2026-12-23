@@ -453,8 +453,18 @@ export default [
         }
         // a pull request can be sent for review and opened from its row; the review is a job by rule, on the branch of the pull request, and changes nothing
         { const rv = await t.phone('/p/work/page', { name: 'reviews' }, t.token), row = rv.groups.flatMap((g) => g.items).find((i) => i.id === 'PR 722'), acts = row?.acts || []
-          if (acts.find((a) => a.go)?.go !== 'q:review pull request 722' || acts.find((a) => a.url)?.url !== 'https://dev.azure.com/Org/Proj/_git/shop/pullrequest/722') return 'a pull request row cannot be reviewed or opened from the phone: ' + JSON.stringify(row).slice(0, 300)
-          if (rv.groups.flatMap((g) => g.items).some((i) => (i.acts || []).some((a) => a.url && !/^https:\/\//.test(a.url)))) return 'a row offers a link that is not https'
+          if (row?.go !== 'pr:722' || acts.length) return 'a pull request row does not open the pull request: ' + JSON.stringify(row).slice(0, 300)
+          // its own screen: the facts, who reviews it, what the last review found (worst first), the open comments only, and nothing but text
+          const d = await t.phone('/p/work/pr', { id: 722 }, t.token), x = d.pr || {}
+          if (!d.ok || x.title !== 'Feature 50358: checkout total' || x.url !== 'https://dev.azure.com/Org/Proj/_git/shop/pullrequest/722' || !x.here || x.source !== 'feature/pr-branch') return 'the pull request was not given in full: ' + JSON.stringify(d).slice(0, 300)
+          if (x.vote?.t !== 'Waits for your review' || x.reviewers.map((r) => r.name + ':' + r.t).join() !== 'Asha Rao:Approved,Lead:No vote yet') return 'the reviewers and votes are wrong: ' + JSON.stringify([x.vote, x.reviewers])
+          if (x.review?.t !== 'Changes requested' || x.review.findings?.map((f) => f.sev).join() !== 'BLOCKER,MINOR' || x.review.findings[0].where !== 'src/cart/total.js:41' || x.review.findings[0].fix !== 'Clamp at zero.' || x.review.counts.map((c) => c.n).join() !== '1,0,1') return 'the last review is not given, worst finding first: ' + JSON.stringify(x.review).slice(0, 300)
+          if (x.threads?.length !== 2 || !x.threads[0].open || x.threads[0].by !== 'Asha Rao' || x.threads[0].last?.text !== 'Will fix.' || x.threads[1].open) return 'the comments are wrong: ' + JSON.stringify(x.threads).slice(0, 300)
+          if (!/coupon/.test(x.desc) || x.wi.join() !== '50358' || !x.facts.some((f) => f.k === 'Size' && f.v === '4 files') || !x.facts.some((f) => f.k === 'Merge' && f.c === 'ok')) return 'the description, linked work or facts are missing: ' + JSON.stringify(x.facts)
+          // one whose project is not on this computer says so, and one that is not open is refused in words; a bad id never reaches the hub
+          const far = await t.phone('/p/work/pr', { id: 800 }, t.token); if (!far.ok || far.pr.here || far.pr.url || far.pr.review || far.pr.threads) return 'a pull request with nothing more known was not given plainly: ' + JSON.stringify(far).slice(0, 300)
+          const gone = await t.phone('/p/work/pr', { id: 999 }, t.token); if (gone.ok || !/not among the open ones/.test(gone.why)) return 'a pull request that is not open was not refused in words: ' + JSON.stringify(gone)
+          for (const bad of ['722/../x', '', 'abc']) { const b = await t.phone('/p/work/pr', { id: bad }, t.token); if (b.ok || b.why !== 'Which pull request?') return 'a bad pull request id was not refused: ' + JSON.stringify(b) }
           const a = await t.phone('/p/work/ask', { text: 'review pull request 722', auto: false }, t.token), j = a.job && (await t.state()).find((x) => x.id === a.job.id)
           if (!j || j.how !== 'rules' || j.branch !== 'feature/pr-branch' || j.fresh || j.steps.map((s) => s.kind).join() !== 'folder,claude') return 'the review did not become a job by rule on the branch of the pull request: ' + JSON.stringify(j || a).slice(0, 300)
           await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
