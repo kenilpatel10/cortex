@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Cortex for Teams",
-  "version": "1.1.0",
-  "description": "Lets Cortex on this computer see your Teams chat list, jump to a chat in the tab you already have open, and send a message you approved. Works only on Teams and talks only to Cortex on this computer.",
+  "name": "Cortex helper",
+  "version": "1.2.0",
+  "description": "Lets Cortex on this computer use your signed-in Teams tab, and, only when you press Connect in Chrome in Cortex, read one service's own sign-in so you need not copy it. Talks only to Cortex on this computer (127.0.0.1).",
   "icons": { "128": "icon.png" },
-  "permissions": ["alarms", "scripting"],
-  "host_permissions": ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*", "http://127.0.0.1:4318/*"],
+  "permissions": ["alarms", "scripting", "cookies"],
+  "host_permissions": ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*", "http://127.0.0.1:4318/*", "<all_urls>"],
   "background": { "service_worker": "bg.js" },
   "content_scripts": [{ "matches": ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*"], "js": ["page.js"], "run_at": "document_idle" }]
 }

@@ -9,6 +9,7 @@ const each = async (cfg, what, row) => (await Promise.all(repos(cfg).map(async (
 
 export default {
   id: 'github', name: 'GitHub', icon: 'pr', what: 'Open pull requests and issues of the repositories you name, read only',
+  open: (cfg) => ({ label: 'Open the token page', url: (cfg.url && /^https?:\/\//.test(cfg.url) ? cfg.url.replace(/\/api\/v3\/?$/, '').replace(/\/+$/, '') : 'https://github.com') + '/settings/tokens/new?description=Cortex&scopes=repo,read:org' }),
   fields: [
     { k: 'repos', label: 'Repositories', ph: 'owner/name, owner/other', help: 'With commas. Up to 15' },
     { k: 'token', label: 'Personal access token', secret: true, help: 'On GitHub: Settings, Developer settings, Personal access tokens. Read access to pull requests and issues is enough' },

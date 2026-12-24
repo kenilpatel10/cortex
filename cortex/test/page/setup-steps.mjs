@@ -21,7 +21,20 @@ export default [
   ['s-5-tfs-saved', ''],
   ['-tfs-forget', `${q('[data-forget=tfs]')}.click(); await sleep(200); const ask = ${q('[data-forget=tfs]')}.innerText; ${q('[data-forget=tfs]')}.click(); ${wait(`!${q('[data-forget=tfs]')}`)} return { ask, gone: !${q('[data-forget=tfs]')}, addr: ${q('.sc.open [data-f=tfs]')}.value }`],
   ['-cadence-off', `${q('[data-open=cadence]')}.click(); await sleep(200); ${q('[data-sw=cadence]')}.click(); ${wait(`/Off/.test(${q('[data-c=cadence] .sp')}.innerText)`)} const off = ${q('[data-c=cadence] .sp')}.innerText, offBtn = ${q('[data-sw=cadence]')}.innerText; const api = await (await fetch('/api/cadence/status')).json(); ${q('[data-sw=cadence]')}.click(); ${wait(`!/Off/.test(${q('[data-c=cadence] .sp')}.innerText)`)} return { off, offBtn, api: api.error, back: ${q('[data-c=cadence] .sp')}.innerText }`],
-  ['-teams-optional', `const inOpt = [...document.querySelectorAll('.sh4')][1]?.nextElementSibling; ${q('[data-open=teams]')}.click(); await sleep(200); return { note: ${q('.sc.open .snote')}.innerText, sw: !!${q('[data-sw=teams]')}, save: !!${q('.sc.open [data-save]')}, teamsIsOptional: !!document.querySelector('.sh4 ~ .scl [data-c=teams]') }`],
+  ['-teams-optional', `const inOpt = [...document.querySelectorAll('.sh4')][1]?.nextElementSibling; ${q('[data-open=teams]')}.click(); await sleep(200); const teamsUrl = ${q('.sc.open [data-weburl]')}?.dataset.weburl; ${q('[data-open=teams]')}.click(); return { teamsUrl, sw: !!${q('[data-sw=teams]')}, save: !!${q('.sc.open [data-save]')}, teamsIsOptional: !!document.querySelector('.sh4 ~ .scl [data-c=teams]') }`],
+  // every connection that has a browser page offers a one-click link to it
+  ['-open-links', `${q('[data-open=github]')}.click(); await sleep(200); const gh = { label: ${q('.sc.open [data-weburl]')}?.innerText.trim(), url: ${q('.sc.open [data-weburl]')}?.dataset.weburl }; ${q('.sc.open [data-weburl]')}.click(); ${q('[data-open=github]')}.click(); return { gh }`],
+  ['s-6-open-links', ''],
+  // Cadence connects from the browser: Cortex arms it, the Chrome helper (simulated here) brings back the cookie, and it counts only once the check passes
+  ['-cadence-connect', `${q('[data-open=cadence]')}.click(); await sleep(200); ${type('.sc.open [data-f=url]', 'http://127.0.0.1:1/cad')} ${q('[data-save=cadence]')}.click(); ${wait(`!/Saving/.test((${q('[data-save=cadence]')}||{}).innerText || '')`, 15000)} await sleep(400);
+    const hasConnect = !!${q('.sc.open [data-capture=cadence]')};
+    const H = { 'content-type': 'application/json', 'x-lead-hub': '1', 'x-helper': '1.2.0' };
+    const arm = await (await fetch('/api/signin', { method: 'POST', headers: H, body: JSON.stringify({ id: 'cadence' }) })).json();
+    const pend = await (await fetch('/api/signin/pending', { headers: H })).json();
+    await fetch('/api/signin/cookie', { method: 'POST', headers: H, body: JSON.stringify({ token: pend.token, cookie: 'cad=1' }) });
+    const stat = await (await fetch('/api/signin?id=cadence', { headers: { 'x-lead-hub': '1' } })).json();
+    const cad = (await (await fetch('/api/setup')).json()).conns.find((c) => c.id === 'cadence');
+    return { hasConnect, armedOk: arm.ok, armedHost: arm.host, pendMatchesArm: pend.url === arm.url, token: !!pend.token, cookieSaved: cad.fields.find((f) => f.k === 'cookie')?.has, stillArmed: stat.armed }`],
   // Next → Projects, with the folder validation
   ['-repos', `${q('[data-next]')}.click(); ${wait(`${q('.wstep.won span')}?.innerText === 'Projects'`)} ${q('[data-addrepo]')}.click(); await sleep(100); const e0 = ${q('.serr')}?.innerText; ${type('[data-newrepo]', '/no/such/place')} ${q('[data-addrepo]')}.click(); ${wait(`/not a folder/.test(${q('.serr')}?.innerText ?? '')`)} const e1 = ${q('.serr')}?.innerText; ${type('[data-newrepo]', '/tmp')} ${q('[data-addrepo]')}.click(); ${wait(`${q('.sr code')}`)} return { e0, e1, rows: [...document.querySelectorAll('.sr code')].map((c) => c.innerText) }`],
   ['s-6-projects', ''],

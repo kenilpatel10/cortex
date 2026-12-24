@@ -38,18 +38,23 @@ export const profile = () => S.profile
 const CONNS = [
   { id: 'azure', name: 'Pull requests and reviews', what: 'Open pull requests, who reviews what, builds and merges. Read from Azure DevOps through Lead Review Hub', sw: true, fields: [
     { k: 'url', at: 'hub.json', label: 'Lead Review Hub address', ph: 'http://server:4400', url: true, help: 'Leave empty when the hub runs on this computer' },
-    { k: 'email', at: 'hub.json', label: 'Your work email', ph: 'you@company.com', help: 'Picks your account on the company sign-in page of a shared hub' }] },
+    { k: 'email', at: 'hub.json', label: 'Your work email', ph: 'you@company.com', help: 'Picks your account on the company sign-in page of a shared hub' }],
+    open: () => { const u = read('hub.json', {}).url; return u ? { label: 'Open the hub to sign in', url: u } : { label: 'Open the hub to sign in', hint: 'Add the hub address above first, or leave it empty when the hub runs on this computer.' } } },
   { id: 'tfs', name: 'TFS work items', what: 'Tickets assigned to you, lists by fix version, and creating bugs, tasks and stories', sw: true, fields: [
     { k: 'tfs', at: 'settings', label: 'Server address', ph: 'https://tfs.company.com/tfs/Collection', url: true, restart: true, help: 'The address of your collection. Leave empty to take it from Agent OS' },
-    { k: 'token', at: 'tfs.json', secret: true, label: 'Personal access token', help: 'In TFS: your picture, Security, Personal access tokens. Give it Work Items (read and write)' }] },
+    { k: 'token', at: 'tfs.json', secret: true, label: 'Personal access token', help: 'In TFS: your picture, Security, Personal access tokens. Give it Work Items (read and write)' }],
+    open: () => { const u = S.urls.tfs; return u ? { label: 'Open the token page', url: u.replace(/\/+$/, '') + '/_usersSettings/tokens' } : { label: 'Open the token page', hint: 'Enter the server address above first.' } } },
   { id: 'cadence', name: 'Cadence', what: 'Your day plan and time log, and the team’s days', sw: true, fields: [
     { k: 'url', at: 'cadence.json', label: 'Cadence address', ph: 'http://server', url: true },
-    { k: 'cookie', at: 'cadence.json', secret: true, label: 'Session cookie', help: 'Sign in to Cadence in your browser, then copy the value of the Cookie header of any request to it' }] },
+    { k: 'cookie', at: 'cadence.json', secret: true, label: 'Session cookie', help: 'Easiest: press “Connect in Chrome” above after signing in. Or copy the value of the Cookie header of any request to Cadence.' }],
+    open: () => { const u = read('cadence.json', {}).url; return u ? { label: 'Open Cadence to sign in', url: u } : { label: 'Open Cadence to sign in', hint: 'Enter the Cadence address above first.' } },
+    capture: { field: 'cookie', at: 'cadence.json' } }, // the Chrome helper can grab the session cookie after you sign in, so nothing is copied by hand
   { id: 'aos', name: 'Agent OS', what: 'The board of tasks agents work on, and adding or starting a ticket there', sw: true, fields: [
     { k: 'aos', at: 'settings', label: 'Agent OS address', ph: 'http://server:3030', url: true, restart: true },
-    { k: 'aosDir', at: 'settings', label: 'Folder of the Agent OS app', ph: '/home/you/agentic-os/app', dir: true, restart: true, help: 'Only when Agent OS runs on this computer' }] },
+    { k: 'aosDir', at: 'settings', label: 'Folder of the Agent OS app', ph: '/home/you/agentic-os/app', dir: true, restart: true, help: 'Only when Agent OS runs on this computer' }],
+    open: () => { const u = S.urls.aos; return u ? { label: 'Open Agent OS', url: u } : null } },
   ...connDefs(), // GitHub, Keka and any file you add
-  { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', fields: [] },
+  { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', open: () => ({ label: 'Open Teams in Chrome', url: 'https://teams.microsoft.com' }), fields: [] },
   { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
   { id: 'phone', name: 'Phone', what: 'The Cortex app on your Android phone', note: 'Turn it on and pair a phone under Preferences, Phone.', fields: [] },
 ]
@@ -63,7 +68,8 @@ export async function setupState(deps, check = false) {
   const conns = await Promise.all(CONNS.map(async (c) => {
     const fields = c.fields.map((f) => ({ k: f.k, label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, ...(f.secret ? { has: !!val(f) } : { value: String(val(f)) }) }))
     const on = isOn(c.id), st = check && on && deps.check[c.id] ? await Promise.race([deps.check[c.id]().catch((e) => ({ ok: false, text: String(e.message || e).slice(0, 160) })), new Promise((r) => setTimeout(() => r({ ok: false, text: 'It did not answer within 15 seconds.' }), 15000))]) : null
-    return { id: c.id, name: c.name, icon: c.icon || '', what: c.what, note: c.note || '', sw: !!c.sw, on, fields, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
+    const open = typeof c.open === 'function' ? c.open(read(c.id + '.json', {})) : (c.open ?? null)
+    return { id: c.id, name: c.name, icon: c.icon || '', what: c.what, note: c.note || '', sw: !!c.sw, on, fields, open: open && (open.url || open.hint) ? { label: String(open.label || 'Open in browser'), ...(open.url ? { url: String(open.url) } : {}), ...(open.hint ? { hint: String(open.hint) } : {}) } : null, capture: !!c.capture, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
   }))
   return { ok: true, fresh, done: !!S.done, profile: S.profile, conns, repos: S.repos.map((p) => ({ path: p, ok: isDir(p) })), areas: Array.isArray(S.areas) ? S.areas : [], notes: String(S.notes || ''), folders: { roots: (ENV_ROOTS ? ENV_ROOTS.split(':').filter(Boolean) : S.roots.length ? S.roots : DEF_ROOTS).map((p) => ({ path: p, ok: isDir(p) })), work: ENV_WORK || S.work || DEF_WORK, own: S.roots.length > 0, fixed: !!(ENV_ROOTS || ENV_WORK) }, tools: check ? await deps.tools() : undefined, dir: DIR }
 }
@@ -96,3 +102,34 @@ export function setupSave(j) {
   }
   keep(); return { ok: true, restart }
 }
+
+// ---- Connect in Chrome: the Chrome helper reads a service's own session cookie after you sign in, so nothing is copied by hand.
+// Only one connection at a time, only after Setup arms it (because you pressed the button), only the cookie of that one host, and the helper posts it back to this computer alone.
+// The cookie is written, then the connection's own check must pass before it counts as connected, so a cookie read before you finish signing in is simply tried again.
+let armed = null, lastCap = {}, lastCookie = '' // armed: { id, url, host, token, field, at, born }; lastCap[id]: { at, ok, error }
+const randId = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36)
+const connById = (id) => CONNS.find((c) => c.id === id)
+/** Setup asks to connect a service in the browser. Returns the sign-in address to open, or why it cannot. */
+export function connectStart(id) {
+  const c = connById(id); if (!c || !c.capture) return { ok: false, why: 'That connection cannot be connected from the browser.' }
+  const o = typeof c.open === 'function' ? c.open(read(c.id + '.json', {})) : c.open, url = o && o.url
+  if (!url) return { ok: false, why: (o && o.hint) || 'Add its address in Setup first.' }
+  let host; try { host = new URL(url).host } catch { return { ok: false, why: 'Its address is not a web address.' } }
+  armed = { id, url, host, token: randId(), field: c.capture.field, at: c.capture.at, born: Date.now() }; lastCookie = ''; delete lastCap[id]
+  return { ok: true, url, host }
+}
+/** The helper asks what to capture. Only a live arm (three minutes), only the one host. */
+export function connectPending() { if (armed && Date.now() - armed.born < 180000) return { url: armed.url, token: armed.token }; if (armed) armed = null; return {} }
+/** The helper brings back the cookie it read for that host. A new cookie is written and handed to the caller to verify; the same cookie again is ignored. */
+export function connectCookie(b) {
+  if (!armed || !b || b.token !== armed.token) return { ok: false }
+  if (b.error) { const id = armed.id; armed = null; lastCap[id] = { at: Date.now(), ok: false, error: String(b.error).slice(0, 140) }; return { ok: true } }
+  if (!b.cookie || b.cookie === lastCookie) return { ok: true } // nothing new to try yet
+  lastCookie = String(b.cookie).slice(0, 8000)
+  const o = read(armed.at, {}); o[armed.field] = lastCookie; write(armed.at, o)
+  return { ok: true, verify: armed.id }
+}
+/** The caller ran the connection's check on the cookie just written: keep waiting, or finish. */
+export function connectConfirm(id, ok) { if (armed && armed.id === id) { if (ok) { armed = null; lastCap[id] = { at: Date.now(), ok: true } } } } // not ok: leave it armed, you may still be signing in
+/** Setup polls this while it waits for the sign-in. */
+export function connectStatus(id) { return { armed: !!(armed && armed.id === id), done: !!(lastCap[id] && lastCap[id].ok), error: lastCap[id] && !lastCap[id].ok ? lastCap[id].error : '' } }

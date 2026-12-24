@@ -636,4 +636,6 @@ html[data-isle] .works{opacity:0;pointer-events:none}html[data-works] .lean{padd
 .wri>i{flex:none;display:grid;color:#9fb0d0;margin-top:1px}.wri.ok>i{color:#5fe3ad}.wri.bad>i{color:#ffc47a}
 .wri span{display:flex;flex-direction:column;min-width:0}.wri b{font-weight:500;color:#e6ecff}.wri small{color:#8a96b8;font-size:12px;overflow-wrap:anywhere}
 .wri.warn{border-color:rgba(255,180,84,.3);background:rgba(255,180,84,.06);margin-bottom:16px}.wri.warn>i{color:#ffc47a}.wri .act{flex:none;align-self:center;margin-left:auto}
+.setc .act.brow{display:inline-flex;align-items:center;gap:6px;border-color:#2f4578;color:#bcd3ff}.setc .act.brow svg{opacity:.85}
+.shint{display:flex;gap:6px;align-items:center;margin:8px 0 0;color:#8a96b8;font-size:12px}.shint svg{flex:none;opacity:.8}
 @media(max-width:640px){.setc>nav .wstep{gap:0}.setc>nav .wstep b{margin:0 auto}.wri.warn{flex-wrap:wrap}.wri .act{margin-left:46px}}

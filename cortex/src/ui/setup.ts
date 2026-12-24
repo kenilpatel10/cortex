@@ -5,7 +5,7 @@ import { setModules } from '../core/triage'
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
 interface Field { k: string; label: string; ph: string; help: string; secret: boolean; has?: boolean; value?: string }
-interface Conn { icon?: string; id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string }
+interface Conn { icon?: string; id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string; open?: { label: string; url?: string; hint?: string } | null; capture?: boolean }
 interface Area { who: string; area: string; words: string }
 interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
 
@@ -18,6 +18,7 @@ const toModules = (l: Area[]) => l.map((a) => ({ owner: a.who, name: a.area || a
 export function mountSetup(app: HTMLElement): void {
   const box = h('section', 'setov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Setup'); app.append(box)
   let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
+  let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
   const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['pc', 'This computer', 'term']] as const
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
@@ -42,9 +43,13 @@ export function mountSetup(app: HTMLElement): void {
         ${c.text && !(c.sw && !c.on) ? `<p class="sst ${c.ok ? 'ok' : c.idle ? 'idle' : 'bad'}">${li(c.ok ? 'check-circle' : 'alert', 14)}<span>${esc(c.text)}</span></p>` : ''}
         ${c.note ? `<p class="snote">${esc(c.note)}</p>` : ''}
         ${c.fields.map((f) => `<label class="sf"><span>${esc(f.label)}</span><input data-f="${f.k}" type="${f.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" placeholder="${esc(f.secret ? (f.has ? 'Saved. Type a new one to replace it' : 'Not set') : f.ph)}" value="${f.secret ? '' : esc(f.value)}">${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`).join('')}
-        <div class="sa">${c.fields.length ? `<button class="act pri" data-save="${c.id}" ${busy === c.id ? 'disabled' : ''}>${busy === c.id ? 'Saving…' : 'Save and check'}</button>` : `<button class="act" data-check>Check again</button>`}
+        <div class="sa">
+          ${c.capture ? `<button class="act brow" data-capture="${c.id}" ${capId === c.id ? 'disabled' : ''}>${li('external', 14)} ${capId === c.id ? 'Waiting for sign-in…' : 'Connect in Chrome'}</button>` : c.open && c.open.url ? `<button class="act brow" data-weburl="${esc(c.open.url)}">${li('external', 14)} ${esc(c.open.label)}</button>` : ''}
+          ${c.fields.length ? `<button class="act pri" data-save="${c.id}" ${busy === c.id ? 'disabled' : ''}>${busy === c.id ? 'Saving…' : 'Save and check'}</button>` : `<button class="act" data-check>Check again</button>`}
           ${c.sw ? `<button class="act" data-sw="${c.id}">${c.on ? 'Turn off' : 'Turn on'}</button>` : ''}
           ${c.fields.some((f) => f.has || f.value) ? `<button class="act sdanger" data-forget="${c.id}">${sure === c.id ? 'Yes, remove what is saved' : 'Disconnect'}</button>` : ''}</div>
+        ${c.open && !c.open.url && c.open.hint ? `<p class="shint">${li('external', 13)} ${esc(c.open.label)} — ${esc(c.open.hint)}</p>` : ''}
+        ${capId === c.id ? `<p class="sst idle">${li('alert', 14)}<span>${esc(capMsg || 'Opening the browser…')}</span></p>` : ''}
         ${bad && busy === '' && open === c.id ? `<p class="serr">${esc(bad)}</p>` : ''}
       </div>` : ''}</div>`
   }
@@ -116,6 +121,25 @@ export function mountSetup(app: HTMLElement): void {
     st = s; if (!dirtyAreas) areas = (s.areas ?? []).map((a) => ({ ...a })); setModules(toModules(s.areas ?? [])); return true
   }
   const check = async () => { if (checking) return; checking = true; if (st) for (const c of st.conns) { delete c.ok; delete c.idle; delete c.text } draw(); const s = await call(undefined, true); checking = false; take(s, false); draw() }
+  const conn = (p: string): Promise<{ ok?: boolean; url?: string; host?: string; why?: string; armed?: boolean; done?: boolean; error?: string; helper?: boolean } | null> =>
+    fetch('/api/signin' + p, p.startsWith('?') ? { cache: 'no-store', headers: { 'x-lead-hub': '1' } } : { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: p }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  // Connect in Chrome: arm the bridge for this service, open its sign-in in the browser, then wait while the Chrome helper reads its cookie and brings it back.
+  const connect = async (id: string) => {
+    capId = id; capMsg = 'Opening the browser…'; bad = ''; note = ''; draw()
+    const r = await conn(JSON.stringify({ id }))
+    if (!r?.ok || !r.url) { capId = ''; capMsg = ''; bad = r?.why || 'Cortex could not start the browser connect.'; return draw() }
+    window.open(r.url, '_blank', 'noopener')
+    capMsg = `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`; draw()
+    for (let n = 0; n < 60; n++) {
+      await new Promise((f) => setTimeout(f, 2000)); if (capId !== id) return // the user closed Setup or started another
+      const s = await conn('?id=' + encodeURIComponent(id)); if (!s) continue
+      if (s.done) { capId = ''; capMsg = ''; note = `${st?.conns.find((c) => c.id === id)?.name ?? 'It'} is connected`; take(await call()); draw(); return void check() }
+      if (s.error) { capId = ''; capMsg = ''; bad = s.error; return draw() }
+      capMsg = s.helper === false && n > 1 ? 'Waiting for the Cortex helper in Chrome. Install it (Preferences, or the Teams step) and sign in to the service.' : `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`
+      if (capId === id) draw()
+    }
+    capId = ''; capMsg = ''; bad = 'No sign-in came through. Check that the Cortex helper is installed in Chrome and that you signed in.'; draw()
+  }
   const save = async (b: unknown, key: string, done = 'Saved'): Promise<boolean> => {
     busy = key; bad = ''; note = ''; draw(); const s = await call(b); busy = ''
     if (!s) { bad = 'Cortex could not save that. Its helper program did not answer.'; draw(); return false }
@@ -124,7 +148,7 @@ export function mountSetup(app: HTMLElement): void {
     take(s); note = done; draw(); return true
   }
   const show = async (to?: string) => { box.hidden = false; if (to) tab = to; bad = ''; note = ''; sure = ''; draw(); if (take(await call())) { if (!st!.done) tab = to ?? 'you'; draw(); void check() } else draw() }
-  const hide = () => { box.hidden = true }
+  const hide = () => { box.hidden = true; capId = ''; capMsg = '' } // a pending browser connect stops when Setup is closed
 
   box.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement, row = t.closest<HTMLElement>('.sar')
@@ -148,6 +172,8 @@ export function mountSetup(app: HTMLElement): void {
     if ('back' in d) { tab = WIZ[Math.max(stepAt() - 1, 0)]!; bad = ''; note = ''; sure = ''; return draw() }
     if (d.tab) { tab = d.tab; bad = ''; note = ''; sure = ''; return draw() }
     if (d.open) { open = open === d.open ? '' : d.open; bad = ''; sure = ''; return draw() }
+    if (d.weburl) { window.open(d.weburl, '_blank', 'noopener'); return }
+    if (d.capture) { if (capId !== d.capture) void connect(d.capture); return }
     if ('check' in d) { if (st) void check(); else void show(); return }
     if ('prof' in d) { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; const first = !st?.done; void save({ profile: { name: v('name'), org: v('org') } }, 'prof').then((ok) => { if (ok && first) { tab = 'conn'; note = ''; draw() } }); return }
     if (d.save) { const values: Record<string, string> = {}; box.querySelectorAll<HTMLInputElement>(`[data-c="${d.save}"] [data-f]`).forEach((i) => { values[i.dataset.f!] = i.value }); void save({ id: d.save, values }, d.save).then((ok) => { if (ok) void check() }); return }

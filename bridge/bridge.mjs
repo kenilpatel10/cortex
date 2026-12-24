@@ -10,7 +10,7 @@
 // Binds 127.0.0.1 only. Nothing is sent anywhere. Commit subjects and file names stay on this machine.
 import { connAbout, connCheck, connDefs, connForget, connRows } from './connections/index.mjs'
 import { kekaLeave, kekaForget } from './connections/keka.mjs'
-import { isOn, profile, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
+import { connectConfirm, connectCookie, connectPending, connectStart, connectStatus, isOn, profile, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -732,6 +732,24 @@ http.createServer(async (req, res) => {
       if (req.method === 'GET') return helperWait(res, (v) => { if (!res.writableEnded && !res.destroyed) send(res, 200, v) })
       let body = ''; for await (const c of req) { body += c; if (body.length > 80000) break }
       helperSays(JSON.parse(body || '{}')); return send(res, 200, { ok: true })
+    }
+    // Connect in Chrome: Setup arms a service, the helper reads its session cookie after you sign in and brings it back. Both ends need the header a web page cannot add. (Its own path: /api/connect is the Connected screen.)
+    if (pth === '/api/signin') {
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+      if (req.method === 'GET') return send(res, 200, { ...connectStatus(new URL(req.url, 'http://x').searchParams.get('id') || ''), helper: teamsState().helper })
+      let body = ''; for await (const c of req) { body += c; if (body.length > 4000) break }
+      return send(res, 200, connectStart(String(JSON.parse(body || '{}').id || '')))
+    }
+    if (pth === '/api/signin/pending') { // the helper asks what, if anything, to capture
+      if (req.headers['x-lead-hub'] !== '1' || !req.headers['x-helper']) return send(res, 403, { error: 'missing header' })
+      helperIs(req.headers['x-helper']); return send(res, 200, connectPending())
+    }
+    if (pth === '/api/signin/cookie' && req.method === 'POST') { // the helper brings back the cookie it read; it counts only once the connection's own check passes with it
+      if (req.headers['x-lead-hub'] !== '1' || !req.headers['x-helper']) return send(res, 403, { error: 'missing header' })
+      let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break }
+      const r = connectCookie(JSON.parse(body || '{}'))
+      if (r.verify) { cache.at = 0; connForget(); kekaForget(); let ok = false; try { ok = !!(await SETUP.check[r.verify]?.())?.ok } catch { /* not valid yet */ } connectConfirm(r.verify, ok) }
+      return send(res, 200, { ok: !!r.ok })
     }
     if (req.method === 'POST' && pth === '/api/aos') { // add a ticket to Agent OS, start its task, or sign in: each is one press (or one sentence) of yours
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })

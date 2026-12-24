@@ -29,6 +29,7 @@ export const kekaForget = () => { K.v = null; K.tok = null }
 
 export default {
   id: 'keka', name: 'Keka (leave)', icon: 'users', what: 'Who is on leave, read only',
+  open: (cfg) => (cfg.subdomain ? { label: 'Open Keka', url: `https://${String(cfg.subdomain).replace(/[^\w-]/g, '')}.keka.com/#/me/apikeys` } : { label: 'Open Keka', hint: 'Enter the subdomain first.' }),
   fields: [{ k: 'subdomain', label: 'Keka subdomain', ph: 'company' }, { k: 'clientId', label: 'Client ID' }, { k: 'clientSecret', label: 'Client secret', secret: true }, { k: 'apiKey', label: 'API key', secret: true }],
   ready: (cfg) => full(cfg) || !!snapshot(),
   async check() { const r = await kekaLeave(); return { ok: !!r.ok, idle: r.configured === false, text: r.ok ? (r.snapshot ? 'Using the leave list read from your Keka page' : 'Signed in') : r.error || 'Keka did not answer.' } },
