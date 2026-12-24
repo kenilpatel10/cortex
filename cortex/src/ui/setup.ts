@@ -19,6 +19,12 @@ export function mountSetup(app: HTMLElement): void {
   const box = h('section', 'setov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Setup'); app.append(box)
   let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
   const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['pc', 'This computer', 'term']] as const
+  // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
+  const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
+  const WIZ_META: Record<string, string> = { you: 'You', conn: 'Connect', repos: 'Projects', pc: 'This computer', finish: 'All set' }
+  const REC = ['azure', 'tfs', 'cadence', 'aos'] // the connections a lead sets up first; everything else is offered as optional
+  const wizard = () => !!st && !st.done
+  const stepAt = () => Math.max(0, (WIZ as readonly string[]).indexOf(tab))
 
   const pill = (c: Conn) => {
     if (c.sw && !c.on) return '<em class="sp soff">Off</em>'
@@ -42,14 +48,34 @@ export function mountSetup(app: HTMLElement): void {
         ${bad && busy === '' && open === c.id ? `<p class="serr">${esc(bad)}</p>` : ''}
       </div>` : ''}</div>`
   }
+  const connGroup = (title: string, hint: string, list: Conn[]) => (list.length ? `<h4 class="sh4">${title}</h4><p class="ghint">${hint}</p><div class="scl">${list.map(connHtml).join('')}</div>` : '')
+  const finishBody = () => {
+    const cs = st!.conns, live = cs.filter((c) => c.ok === true)
+    const off = cs.filter((c) => c.sw && !c.on), rest = cs.filter((c) => c.ok !== true && !(c.sw && !c.on))
+    const need = (st!.tools ?? []).filter((t) => !t.optional && !t.ok), repos = st!.repos
+    const line = (cls: string, icon: string, title: string, sub: string) => `<div class="wri ${cls}"><i>${li(icon, 15)}</i><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></div>`
+    return `<h3>You’re all set${st!.profile.name ? `, ${esc(st!.profile.name.trim().split(/\s+/)[0])}` : ''}</h3>
+      <p class="slead">Here is what Cortex can reach on this computer. Change any of it later from the gear at the top right.</p>
+      ${restart ? `<div class="wri warn"><i>${li('refresh', 15)}</i><span><b>A restart will finish applying some changes</b><small>Addresses like TFS and Agent OS are read when Cortex starts. Restart now, or finish and restart later from the gear.</small></span><button class="act" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart now'}</button></div>` : ''}
+      <div class="wrev">
+        <div class="wrg"><h4 class="sh4">Connected</h4>${live.length ? live.map((c) => line('ok', 'check-circle', c.name, c.text || '')).join('') : '<p class="sempty">Nothing is connected yet. That is fine — connect things when you need them.</p>'}</div>
+        ${need.length ? `<div class="wrg"><h4 class="sh4">Needs attention on this computer</h4>${need.map((t) => line('bad', 'alert', t.name, t.fix || t.text)).join('')}</div>` : ''}
+        ${rest.length || off.length ? `<div class="wrg"><h4 class="sh4">Not connected — add any time</h4>${[...rest, ...off].map((c) => line('', 'circle', c.name, c.sw && !c.on ? 'Switched off' : c.fields.length ? 'Not set up' : 'Not connected')).join('')}</div>` : ''}
+        <div class="wrg"><h4 class="sh4">Projects</h4>${repos.length ? repos.map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'folder' : 'alert', r.path, r.ok ? '' : 'Folder not found on this computer')).join('') : '<p class="sempty">No project folder added. Go Back to Projects to add one, so Works and Terminals have something to open.</p>'}</div>
+      </div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+  }
   const body = () => {
     if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : '<p>Reading your setup…</p>'}</div>`
-    if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Three short steps make it yours. Everything you enter stays on this computer.'}</p>
+    if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Follow the steps on the left — everything you enter stays on this computer.'}</p>
       <label class="sf"><span>Your name</span><input data-p="name" autocomplete="off" placeholder="As your team writes it, for example Asha Rao" value="${esc(st.profile.name)}"></label>
       <label class="sf"><span>Company or team</span><input data-p="org" autocomplete="off" placeholder="For example Acme Engineering" value="${esc(st.profile.org)}"></label>
-      <div class="sa"><button class="act pri" data-prof>${busy === 'prof' ? 'Saving…' : st.done ? 'Save' : 'Save and continue'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}
-      ${st.done ? '' : `<ol class="ssteps"><li class="on"><b>1</b>Tell Cortex who you are</li><li><b>2</b>Connect what your team uses</li><li><b>3</b>Add your project folders</li></ol>`}`
-    if (tab === 'conn') { const live = st.conns.filter((c) => c.ok === true).length; return `<h3>Connections</h3><p class="slead">Connect only what you use. A part that is off is never contacted. ${checking ? 'Checking each one now…' : `${live} of ${st.conns.length} connected.`}</p><div class="scl">${st.conns.map(connHtml).join('')}</div><div class="sa"><button class="act" data-check ${checking ? 'disabled' : ''}>${li('refresh', 14)} ${checking ? 'Checking…' : 'Check all again'}</button></div>` }
+      ${st.done ? `<div class="sa"><button class="act pri" data-prof>${busy === 'prof' ? 'Saving…' : 'Save'}</button></div>` : ''}${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+    if (tab === 'finish') return finishBody()
+    if (tab === 'conn') {
+      const live = st.conns.filter((c) => c.ok === true).length
+      const lead = `<h3>${wizard() ? 'Connect what your team uses' : 'Connections'}</h3><p class="slead">Connect only what you use. A part that is off is never contacted. ${checking ? 'Checking each one now…' : `${live} of ${st.conns.length} connected.`}${wizard() ? ' You can skip anything here and add it later.' : ''}</p>`
+      if (wizard()) { const rec = REC.flatMap((id) => st!.conns.filter((c) => c.id === id)), opt = st.conns.filter((c) => !REC.includes(c.id)); return `${lead}${connGroup('Recommended', 'The core of Cortex: pull requests and reviews, your tickets, your day, the task board.', rec)}${connGroup('Optional', 'Handy extras — add them whenever you want.', opt)}` }
+      return `${lead}<div class="scl">${st.conns.map(connHtml).join('')}</div><div class="sa"><button class="act" data-check ${checking ? 'disabled' : ''}>${li('refresh', 14)} ${checking ? 'Checking…' : 'Check all again'}</button></div>` }
     if (tab === 'repos') return `<h3>Projects</h3><p class="slead">The folders of the code you work on. Cortex reads their branches and commits, and opens Claude terminals in them. Nothing in them is changed by adding them here.</p>
       <div class="srl">${st.repos.length ? st.repos.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('folder', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp bad">Folder not found</em>'}<button class="sx" data-rm="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button></div>`).join('') : '<p class="sempty">No folder added yet.</p>'}</div>
       <label class="sf"><span>Add a folder</span><div class="srow"><input data-newrepo autocomplete="off" spellcheck="false" placeholder="/home/you/projects/app"><button class="act pri" data-addrepo>${li('plus', 14)} Add</button></div><small>The full path, starting with /</small></label>
@@ -66,10 +92,20 @@ export function mountSetup(app: HTMLElement): void {
   }
   const draw = () => {
     const keepFocus = (document.activeElement as HTMLElement | null)?.dataset
+    const i = stepAt(), last = i === WIZ.length - 1
+    const nav = wizard()
+      ? WIZ.map((id, n) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="wstep${n < i ? ' wdone' : ''}${tab === id ? ' won' : ''}"><b>${n < i ? li('check', 13) : n + 1}</b><span>${WIZ_META[id]}</span></button>`).join('')
+      : TABS.map(([id, name, ic]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}">${li(ic, 16)}<span>${name}</span>${id === 'conn' && st?.conns.some((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)) ? '<u></u>' : ''}</button>`).join('')
+    // In the wizard Back/Next stay put even when a restart is pending — the restart is offered on the last step instead, so a mid-setup change never traps the user.
+    const foot = wizard()
+      ? `<span class="sok">${note ? li('check', 14) + esc(note) : `Step ${i + 1} of ${WIZ.length} · kept on this computer only.`}</span>${i > 0 ? `<button class="act" data-back>Back</button>` : ''}${last ? `<button class="act pri" data-done>${busy === 'done' ? 'Finishing…' : 'Finish setup'}</button>` : `<button class="act pri" data-next>${tab === 'you' ? (busy === 'prof' ? 'Saving…' : 'Save and continue') : 'Next'} ${li('chevron', 14)}</button>`}`
+      : restart
+        ? `<span class="sre">${li('refresh', 14)} Some changes start working after Cortex restarts its helper.</span><button class="act pri" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart it now'}</button>`
+        : `<span class="sok">${note ? li('check', 14) + esc(note) : 'Kept on this computer only.'}</span><button class="act" data-x>Done</button>`
     box.innerHTML = `<div class="setc"><header><span>${li('settings', 17)}<b>Setup</b></span><button class="pairx" data-x aria-label="Close">${li('x', 16)}</button></header>
-      <nav role="tablist" aria-label="Setup sections">${TABS.map(([id, name, ic]) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}">${li(ic, 16)}<span>${name}</span>${id === 'conn' && st?.conns.some((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)) ? '<u></u>' : ''}</button>`).join('')}</nav>
+      <nav role="tablist" aria-label="Setup sections">${nav}</nav>
       <div class="setb" role="tabpanel">${body()}</div>
-      <footer>${restart ? `<span class="sre">${li('refresh', 14)} Some changes start working after Cortex restarts its helper.</span><button class="act pri" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart it now'}</button>` : `<span class="sok">${note ? li('check', 14) + esc(note) : 'Kept on this computer only.'}</span>`}${st && !st.done ? `<button class="act pri" data-done>Finish setup</button>` : restart ? '' : `<button class="act" data-x>Done</button>`}</footer></div>`
+      <footer>${foot}</footer></div>`
     if (keepFocus?.f || keepFocus?.p) (box.querySelector<HTMLElement>(keepFocus.f ? `[data-f="${keepFocus.f}"]` : `[data-p="${keepFocus.p}"]`))?.focus()
   }
   const take = (s: State | null, keepChecks = true) => {
@@ -105,6 +141,11 @@ export function mountSetup(app: HTMLElement): void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return
     const d = b.dataset
     if ('x' in d) return hide()
+    if ('next' in d) {
+      if (tab === 'you') { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; void save({ profile: { name: v('name'), org: v('org') } }, 'prof').then((ok) => { if (ok) { tab = 'conn'; note = ''; draw() } }); return }
+      tab = WIZ[Math.min(stepAt() + 1, WIZ.length - 1)]!; bad = ''; note = ''; sure = ''; return draw()
+    }
+    if ('back' in d) { tab = WIZ[Math.max(stepAt() - 1, 0)]!; bad = ''; note = ''; sure = ''; return draw() }
     if (d.tab) { tab = d.tab; bad = ''; note = ''; sure = ''; return draw() }
     if (d.open) { open = open === d.open ? '' : d.open; bad = ''; sure = ''; return draw() }
     if ('check' in d) { if (st) void check(); else void show(); return }

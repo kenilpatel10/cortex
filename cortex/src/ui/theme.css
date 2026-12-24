@@ -625,3 +625,15 @@ html[data-isle] .works{opacity:0;pointer-events:none}html[data-works] .lean{padd
 .sh4{margin:24px 0 6px;font-size:14px;font-weight:600;color:#dfe7ff}.sopt{margin-left:6px;font-size:11px;font-weight:400;text-decoration:none;color:#7f8db5}
 .srl .sr{position:static;width:auto;height:auto;overflow:visible;clip:auto}
 .srl .sr .st{width:auto;height:auto;border-radius:0;background:none;align-self:auto;min-width:0}.srl .sr{height:auto}
+/* Setup: the first-run wizard — a numbered step rail and the final review */
+.setc>nav .wstep{gap:11px}.setc>nav .wstep b{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:600 11.5px Inter,sans-serif;background:rgba(255,255,255,.08);color:#9fb0d0}
+.setc>nav .wstep.won{background:rgba(110,168,255,.14);color:#fff}.setc>nav .wstep.won b{background:#6aa9ff;color:#07101f}
+.setc>nav .wstep.wdone b{background:rgba(61,220,151,.2);color:#5fe3ad}.setc>nav .wstep.wdone span{color:#c9d4ee}
+.setc>footer .act[data-back]{margin-left:auto}.setc>footer .act[data-back]+.act{margin-left:0}
+.ghint{margin:-6px 0 10px;color:#8a96b8;font-size:12.5px;max-width:60ch}
+.wrev{display:grid;gap:18px}.wrg h4.sh4{margin:0 0 8px}
+.wri{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid #1d2a4a;border-radius:12px;margin-bottom:6px}
+.wri>i{flex:none;display:grid;color:#9fb0d0;margin-top:1px}.wri.ok>i{color:#5fe3ad}.wri.bad>i{color:#ffc47a}
+.wri span{display:flex;flex-direction:column;min-width:0}.wri b{font-weight:500;color:#e6ecff}.wri small{color:#8a96b8;font-size:12px;overflow-wrap:anywhere}
+.wri.warn{border-color:rgba(255,180,84,.3);background:rgba(255,180,84,.06);margin-bottom:16px}.wri.warn>i{color:#ffc47a}.wri .act{flex:none;align-self:center;margin-left:auto}
+@media(max-width:640px){.setc>nav .wstep{gap:0}.setc>nav .wstep b{margin:0 auto}.wri.warn{flex-wrap:wrap}.wri .act{margin-left:46px}}
