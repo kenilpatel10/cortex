@@ -7,6 +7,7 @@
 // folder and the live following are the ones Cortex already has.
 // Never done here: pushing, merging, opening a pull request, changing a ticket, sending a message.
 // Check every change with:  node test/run.mjs works
+import { HIVE_DIR } from '../hive-dir.mjs'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { D, HOME, jobs, step, str } from '../jobs/core.mjs'
@@ -91,7 +92,7 @@ export const ASKS = /Enable selected|Do you trust the files|Yes, I trust this fo
 /** What the item's terminal is waiting on, when it shows a question instead of working (a first-run question of Claude in a new folder, for one). Only the screen text of Hivemind's snapshot is read, never its environment block. Cortex does not answer it: that is yours to decide. */
 async function asking(tile) {
   try {
-    const dir = process.env.CORTEX_HIVE_SESSIONS || path.join(process.env.HOME || '', '.config/hivemind/sessions')
+    const dir = process.env.CORTEX_HIVE_SESSIONS || path.join(HIVE_DIR, 'sessions')
     const j = JSON.parse(await readFile(path.join(dir, Buffer.from('hm:' + tile).toString('base64url') + '.json'), 'utf8'))
     const lines = String(j.replay || '').slice(-6000).replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter((l) => l && !/^[─━═-]+$/.test(l)).slice(-14)
     if (!ASKS.test(lines.join('\n'))) return ''

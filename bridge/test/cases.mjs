@@ -593,6 +593,23 @@ export default [
         if ((await take()).status !== 204) return 'a recording was kept after the phone was told it failed'
       } finally { await t.bridge('/api/phone', { work: false }); await t.bridge('/api/phone', { on: false }) }
     } },
+  { name: 'terminals: a new one starts in a known project with the chosen mode and model, and is refused for anything else',
+    run: async (t, _r, since) => {
+      const o = await t.get('/api/term/options'), shop = o.folders?.find((f) => f.name === 'shop'); if (!shop || o.agents?.join() !== 'claude') return 'the form has no project or agent: ' + JSON.stringify(o)
+      if (o.modes.some((m) => /bypass|dontAsk/i.test(m.id))) return 'a mode that skips every question is offered'
+      const past = await t.get('/api/term/sessions?agent=claude&folder=' + encodeURIComponent(shop.path)); if (past.sessions?.[0]?.title !== 'Old work') return 'the past sessions were not listed: ' + JSON.stringify(past)
+      for (const [bad, what] of [[{ folder: '/etc' }, 'a folder that is no project'], [{ agent: 'sh' }, 'an unknown agent'], [{ mode: 'bypassPermissions' }, 'a mode that is not offered'], [{ model: '--help' }, 'an unknown model'], [{ resume: '--repo=/' }, 'a strange session id']]) { const r = await t.bridge('/api/term/new', { folder: shop.path, agent: 'claude', ...bad }); if (r.ok || r.tile) return what + ' was accepted' }
+      if (since.hive().some((a) => a.includes('spawn'))) return 'something was started for a refused request'
+      const r = await t.bridge('/api/term/new', { folder: shop.path, agent: 'claude', mode: 'plan', model: 'sonnet', name: '--Login; label', prompt: 'look at $(HOME)' }); if (!r.tile) return 'it did not start: ' + JSON.stringify(r)
+      const a = since.hive().find((x) => x.includes('spawn')); for (const w of ['--mode=plan', '--model=sonnet', '--name=Login label', '--prompt=look at $(HOME)']) if (!a.includes(w)) return `${w} is missing: ${a.join(' ')}`
+      const two = await t.bridge('/api/term/new', { folder: shop.path, agent: 'claude', resume: past.sessions[0].id, prompt: 'not sent' }), b = since.hive().filter((x) => x.includes('spawn'))[1]
+      if (!b?.includes('--resume=' + past.sessions[0].id) || b.some((x) => x.startsWith('--prompt'))) return 'going on with a past session was not asked for as it should'
+      if ((await t.bridge('/api/term', { op: 'connect', tile: r.tile, to: two.tile })).error) return 'two sessions could not be connected'
+      if (!(await t.bridge('/api/term', { op: 'connect', tile: r.tile, to: r.tile })).error) return 'a session was connected to itself'
+      if ((await t.bridge('/api/term', { op: 'tool', tile: r.tile, tool: '@hivemind/code/files' })).error) return 'the files panel did not open'
+      if (!(await t.bridge('/api/term', { op: 'tool', tile: r.tile, tool: '@hivemind/web/browser' })).error) return 'a panel that is not offered was opened'
+      if (!since.hive().some((x) => x.includes('open-tool') && x.includes('--frame=frame-shop'))) return 'the panel was not opened in the folder of the session'
+    } },
   { name: 'not work: a question is left to the normal answer',
     say: 'how many tickets are open in 8.7.10', form: F({ act: 'none' }), expect: { none: true }, check: (t, r, since) => noWrite(since) },
   { name: 'not work: the AI asks when something essential is missing',

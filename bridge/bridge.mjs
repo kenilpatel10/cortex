@@ -30,6 +30,8 @@ import os from 'node:os'
 import { helperDo, helperIs, helperOn, helperSays, helperWait, teamsForget, teamsListen, teamsOn, teamsState } from './teams.mjs'
 import { phoneCode, phoneForget, phoneNotify, phoneOn, phoneRem, phoneState, phoneTook, phoneHeard, phoneVoiceTake, phoneWater, phoneDesk, phoneDeskOn, phoneHealth, phoneSaid, phoneWork } from './phone.mjs'
 import { workInit } from './phone-work.mjs'
+import { HIVE_DIR } from './hive-dir.mjs'
+import { cleanName, termArgs, termNew, termOptions, termSessions } from './terms.mjs'
 
 const run = promisify(execFile)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -140,6 +142,10 @@ async function scanSessions(repos, hiveUp) {
       }
     } catch { notes.push(`${r.name}: unreadable hive output`) }
   }))
+  if (!sessions.length) { // a workspace that was never registered is not in the list of workspaces: ask for the one that is open
+    const o = await sh('hive', ['ctl', 'agents', '--json'])
+    try { for (const a of JSON.parse(o.out).agents || []) sessions.push({ tile: a.tile, name: a.name, agent: a.agent, state: a.state, since: a.since, session: a.session || null, repo: '', repoPath: '', tfs: tfsOf(a.name), supervised: !!a.supervised, line: String(a.line || '').slice(0, 200) }) } catch { /* none open */ }
+  }
   return { sessions, notes }
 }
 
@@ -992,7 +998,7 @@ http.createServer(async (req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1'), tile = u.searchParams.get('tile') || ''
       if (!TILE_RE.test(tile)) return send(res, 400, { error: 'bad tile' })
       try {
-        const f = (process.env.HOME || '') + '/.config/hivemind/sessions/' + Buffer.from('hm:' + tile).toString('base64url') + '.json'
+        const f = HIVE_DIR + '/sessions/' + Buffer.from('hm:' + tile).toString('base64url') + '.json'
         const j = JSON.parse(await readFile(f, 'utf8'))
         return send(res, 200, { replay: String(j.replay || ''), cols: j.spec?.cols || 120, rows: j.spec?.rows || 30, title: j.title || '', savedAt: j.savedAt || 0 })
       } catch { return send(res, 200, { replay: '', cols: 120, rows: 30, title: '', savedAt: 0, note: 'No saved screen for this tile.' }) }
@@ -1002,7 +1008,7 @@ http.createServer(async (req, res) => {
       // and forwards the daemon's screen + output as server-sent events. Typing goes back through POST /api/term/write.
       const qs = new URL(req.url, 'http://127.0.0.1').searchParams, tile = qs.get('tile') || '', vc = Math.min(400, Math.max(40, Number(qs.get('cols')) || 0)), vr = Math.min(120, Math.max(10, Number(qs.get('rows')) || 0))
       if (!TILE_RE.test(tile)) return send(res, 400, { error: 'bad tile' })
-      const sockPath = (process.env.HOME || '') + '/.config/hivemind/pty-daemon.sock', id = 'hm:' + tile
+      const sockPath = HIVE_DIR + '/pty-daemon.sock', id = 'hm:' + tile
       res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
       const sock = net.connect(sockPath), out = (m) => { try { res.write('data: ' + JSON.stringify(m) + '\n\n') } catch {} }
       let buf = ''; const prev = LIVEV.get(tile); if (prev) { try { prev.destroy() } catch {} }
@@ -1031,7 +1037,7 @@ http.createServer(async (req, res) => {
       if (!TILE_RE.test(tile)) return send(res, 400, { error: 'bad tile' })
       try {
         const HOME = process.env.HOME || '', key = Buffer.from('hm:' + tile).toString('base64url')
-        const sid = JSON.parse(await readFile(HOME + '/.config/hivemind/tile-sessions/' + key + '.json', 'utf8')).session_id
+        const sid = JSON.parse(await readFile(HIVE_DIR + '/tile-sessions/' + key + '.json', 'utf8')).session_id
         if (!/^[0-9a-f-]{36}$/.test(sid)) return send(res, 200, { items: [], note: 'No conversation recorded for this tile.' })
         const base = HOME + '/.claude/projects/'; let file = ''
         for (const d of await readdir(base)) { const f = base + d + '/' + sid + '.jsonl'; try { await stat(f); file = f; break } catch {} }
@@ -1074,6 +1080,15 @@ http.createServer(async (req, res) => {
       req.on('close', cleanup); res.on('close', cleanup); res.on('error', cleanup)
       return
     }
+    if (req.method === 'GET' && pth === '/api/term/options') return send(res, 200, await termOptions(sh))
+    if (req.method === 'GET' && pth === '/api/term/sessions') { const q = new URL(req.url, 'http://127.0.0.1').searchParams; return send(res, 200, await termSessions(sh, q.get('agent') || '', q.get('folder') || '')) }
+    if (req.method === 'POST' && pth === '/api/term/new') {
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+      let body = ''; for await (const c of req) { body += c; if (body.length > 12000) break }
+      let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { error: 'bad request' }) }
+      const r = await termNew(sh, j); cache.at = 0; HG.at = 0
+      return send(res, r.ok ? 200 : 400, r)
+    }
     if (req.method === 'POST' && pth === '/api/term') {
       // small, fixed set of terminal operations
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
@@ -1087,13 +1102,16 @@ http.createServer(async (req, res) => {
         const ks = String(j.keys || '').split(',').map((x) => x.trim()).filter(Boolean)
         if (!ks.length || ks.length > 8 || !ks.every((k) => /^(Enter|Esc|Tab|Up|Down|Left|Right|Space|BSpace|C-c|[a-zA-Z0-9])$/.test(k))) return send(res, 400, { error: 'bad keys' })
         a = [...base, 'keys', '--json', j.tile, ks.join(',')]
-      } else if (j.op === 'sleep') a = [...base, 'sleep', j.tile]
-      else if (j.op === 'wake') a = [...base, 'wake', j.tile]
+      } else if (j.op === 'connect' || j.op === 'disconnect' || j.op === 'tool') {
+        const all = (await cached()).sessions, r = await termArgs(sh, j, (id) => all.some((s) => s.tile === id)); if (r.error) return send(res, 400, r); a = r.args
+      } else if (j.op === 'sleep') a = [...base, 'sleep', '--json', j.tile]
+      else if (j.op === 'wake') a = [...base, 'wake', '--json', j.tile]
       else if (j.op === 'close') a = [...base, 'close', j.tile]
-      else if (j.op === 'rename') { const n = String(j.name || '').replace(/[^\w .:#-]/g, '').slice(0, 80); if (!n) return send(res, 400, { error: 'empty name' }); a = [...base, 'rename', j.tile, n] }
+      else if (j.op === 'rename') { const n = cleanName(j.name); if (!n) return send(res, 400, { error: 'empty name' }); a = [...base, 'rename', j.tile, n] }
       else return send(res, 400, { error: 'unknown op' })
       const o = await sh('hive', a, undefined, 20000)
-      cache.at = 0
+      cache.at = 0; HG.at = 0
+      if (j.op === 'sleep' || j.op === 'wake') { let sk = null; try { sk = JSON.parse(o.out || o.err).skipped?.[0] } catch { /* an older Hivemind */ } if (sk && !sk.already) return send(res, 409, { error: /^(waiting|working)/.test(sk.why || '') ? 'it is busy or waiting for you, so it was left as it is' : String(sk.why || 'Hivemind left it as it is') }) }
       return send(res, o.ok ? 200 : 502, o.ok ? { ok: true } : { error: o.err })
     }
     if (req.method === 'POST' && pth === '/api/git') {
