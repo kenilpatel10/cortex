@@ -581,13 +581,22 @@ const SETUP = {
     phone: async () => { const p = phoneState(); return { ok: !!p.on, idle: !p.on, text: p.on ? `On. ${p.phones.length} phone${p.phones.length === 1 ? '' : 's'} paired` : 'Off. Turn it on under Preferences, Phone.' } },
   },
   // the programs Cortex uses on this computer
-  tools: async () => Promise.all([['node', 'Node.js', ['--version'], 'Runs Cortex itself'], ['git', 'Git', ['--version'], 'Reads your branches and commits'], ['claude', 'Claude Code', ['--version'], 'Answers questions and does the work in terminals'], ['hive', 'Hivemind', ['--version'], 'Opens and follows Claude terminals']].map(async ([cmd, name, a, what]) => { const o = await sh(cmd, a, undefined, 6000); return { name, what, ok: !!o.ok, text: o.ok ? (/\d+\.\d+/.test(String(o.out)) ? String(o.out).trim().split('\n')[0].replace(/^git version /, '').replace(/ \(.*$/, '').slice(0, 40) : 'Installed') : 'Not found on this computer' } }).concat([
+  tools: async () => { const capOff = process.env.CORTEX_CAPS !== undefined ? new Set(process.env.CORTEX_CAPS.split(',').map((s) => s.trim())) : null; return Promise.all([['node', 'Node.js', ['--version'], 'Runs Cortex itself'], ['git', 'Git', ['--version'], 'Reads your branches and commits'], ['claude', 'Claude Code', ['--version'], 'Answers questions and does the work in terminals'], ['hive', 'Hivemind', ['--version'], 'Opens and follows Claude terminals']].map(async ([cmd, name, a, what]) => { const o = capOff && cmd !== 'node' && !capOff.has(cmd) ? { ok: false } : await sh(cmd, a, undefined, 6000); return { name, what, ok: !!o.ok, text: o.ok ? (/\d+\.\d+/.test(String(o.out)) ? String(o.out).trim().split('\n')[0].replace(/^git version /, '').replace(/ \(.*$/, '').slice(0, 40) : 'Installed') : 'Not found on this computer' } }).concat([
     (async () => { const d = path.join(os.homedir(), '.cortex', 'models'), ok = existsSync(path.join(d, 'onnx-community', 'moonshine-base-ONNX', 'onnx', 'encoder_model_quantized.onnx')) || existsSync(path.join(d, 'Xenova', 'whisper-base', 'onnx', 'encoder_model_quantized.onnx')); return { name: 'Voice models', what: 'Turn what you say into text on this computer', ok, optional: true, text: ok ? 'Installed' : 'Not downloaded', fix: ok ? '' : 'In the Cortex folder run: node scripts/get-voice-models.mjs' } })(),
     (async () => { const o = await sh('tailscale', ['version'], undefined, 6000); return { name: 'Tailscale', what: 'Lets your phone reach Cortex away from your desk', ok: !!o.ok, optional: true, text: o.ok ? String(o.out).trim().split('\n')[0].slice(0, 40) : 'Not installed', fix: o.ok ? '' : 'Only needed for the phone. Install it from tailscale.com/download' } })(),
     (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
-    (async () => { const o = await sh('git', ['-C', path.join(HERE, '..'), 'log', '-1', '--format=%h %cs'], undefined, 6000), v = (() => { try { return JSON.parse(readFileSync(path.join(HERE, '..', 'cortex', 'package.json'), 'utf8')).version } catch { return '' } })(); return { name: 'Cortex', what: 'This copy. Update it with ./update.sh in the Cortex folder', ok: true, optional: true, text: ('v' + v + (o.ok ? ' · ' + String(o.out).trim() : '')).slice(0, 40) } })()])),
+    (async () => { const o = await sh('git', ['-C', path.join(HERE, '..'), 'log', '-1', '--format=%h %cs'], undefined, 6000), v = (() => { try { return JSON.parse(readFileSync(path.join(HERE, '..', 'cortex', 'package.json'), 'utf8')).version } catch { return '' } })(); return { name: 'Cortex', what: 'This copy. Update it with ./update.sh in the Cortex folder', ok: true, optional: true, text: ('v' + v + (o.ok ? ' · ' + String(o.out).trim() : '')).slice(0, 40) } })()])) },
 }
 for (const d of connDefs()) SETUP.check[d.id] ??= () => connCheck(d.id) // a connection file brings its own check
+// What runs on this computer, so the app can adapt: on a machine without Hivemind, Terminals and Works are hidden instead of shown empty. Cached, because the app asks on every start.
+let capsAt = 0, capsV = null
+async function caps() {
+  if (process.env.CORTEX_CAPS !== undefined) { const on = new Set(process.env.CORTEX_CAPS.split(',').map((s) => s.trim())); return { node: true, git: on.has('git'), claude: on.has('claude'), hive: on.has('hive'), deskdive: on.has('deskdive') } } // pin what the app may use, for a test or a locked-down machine
+  if (capsV && Date.now() - capsAt < 60000) return capsV
+  const has = (cmd) => sh(cmd, ['--version'], undefined, 5000).then((o) => !!o.ok).catch(() => false)
+  const [git, claude, hive] = await Promise.all([has('git'), has('claude'), has('hive')])
+  capsV = { node: true, git, claude, hive, deskdive: driveState().desk === 'ok' }; capsAt = Date.now(); return capsV
+}
 http.createServer(async (req, res) => {
   const host = req.headers.host || ''
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return send(res, 403, { error: 'bad host' })
@@ -602,6 +611,7 @@ http.createServer(async (req, res) => {
       const j = JSON.parse(body || '{}'); if (j.restart === true) { setTimeout(() => process.exit(0), 400); return send(res, 200, { ok: true, restarting: true }) } // the desktop app starts the bridge again within seconds
       const r = setupSave(j); if (r.ok) { cache.at = 0; connForget(); kekaForget() } return send(res, 200, { ...(await setupState(SETUP, false)), ...r })
     }
+    if (req.method === 'GET' && pth === '/api/caps') return send(res, 200, await caps()) // which programs are on this computer, so the app shows only what works here
     if (req.method === 'GET' && (pth === '/' || pth === '/index.html')) return send(res, 200, await readFile(path.join(HERE, 'lead-hub.html'), 'utf8'), 'text/html')
     const ASSET = { '/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/icon-192.png': ['app/icon-192.png', 'image/png'], '/app/icon-512.png': ['app/icon-512.png', 'image/png'] }
     if (req.method === 'GET' && ASSET[pth]) { res.writeHead(200, { 'content-type': ASSET[pth][1], 'cache-control': 'no-cache' }); return res.end(await readFile(path.join(HERE, ASSET[pth][0]))) }

@@ -137,7 +137,7 @@ const EXAMPLES = ['the save button stays grey after editing a note', 'add a copy
 const emptyHtml = () => `<div class="wkempty"><h3>Send any piece of work through here</h3><ol><li><b>Describe it</b><span>A bug, an improvement, a question, tests, docs or any other job. The words choose the playbook, and you can change it.</span></li><li><b>Choose its projects</b><span>One or several, such as frontend and backend. Each is changed on its own branch or only read, as you set it.</span></li><li><b>Start, then review</b><span>One Claude terminal works it step by step, by the common principles and each project's own rules. A step counts only when its evidence was accepted, and nothing is pushed before you say so.</span></li></ol><p>Try one of these</p><div class="wkex">${EXAMPLES.map((e) => `<button class="wkb" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div></div>`
 
 register({
-  id: 'works', name: 'Works', icon: 'list', particleShape: 'board', minGPU: 0, supportsMobile: true, roles: ['admin', 'lead'],
+  id: 'works', name: 'Works', icon: 'list', particleShape: 'board', minGPU: 0, supportsMobile: true, needs: ['hive'], roles: ['admin', 'lead'],
   mount({ root }) {
     const el = h('div', 'wkv'); root.appendChild(el)
     el.innerHTML = `<div class="wktop"><h2>Works</h2><p></p><span class="wksp"></span><button class="wkb" data-a="pack">${li('list', 16)}Library</button></div>`

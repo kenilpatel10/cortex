@@ -33,7 +33,7 @@ const hash = (s: string) => { let x = 0; for (let i = 0; i < s.length; i++) x = 
 const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? Math.round(s) + 's' : s < 5400 ? Math.round(s / 60) + 'm' : s < 172800 ? Math.round(s / 3600) + 'h' : Math.round(s / 86400) + 'd' }
 
 register({
-  id: 'terminals', name: 'Terminals', icon: 'term', particleShape: 'board', minGPU: 0, supportsMobile: false, roles: ['admin', 'lead', 'member', 'viewer'],
+  id: 'terminals', name: 'Terminals', icon: 'term', particleShape: 'board', minGPU: 0, supportsMobile: false, needs: ['hive'], roles: ['admin', 'lead', 'member', 'viewer'],
   mount({ root }) {
     const el = h('div', 'cc'); root.appendChild(el)
     const tip = h('div', 'cctip glass'); tip.hidden = true; root.appendChild(tip)

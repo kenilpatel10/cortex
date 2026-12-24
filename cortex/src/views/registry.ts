@@ -11,6 +11,8 @@ export interface ViewDef {
   minGPU: 0 | 1 | 2
   supportsMobile: boolean
   roles: Role[]
+  /** Programs this screen needs on the computer. When one is missing the screen is hidden from the dock (e.g. Terminals needs Hivemind). */
+  needs?: ('hive' | 'claude')[]
   /** The view draws its own 3D scene (not the shared particle system). The particle canvas is hidden and paused. */
   own3d?: boolean
   /** Safety-net view (for example when WebGL is missing). Never shown in the dock. */

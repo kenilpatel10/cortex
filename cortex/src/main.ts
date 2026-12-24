@@ -5,6 +5,7 @@ import type { OrgSnapshot } from './core/models'
 import { ParticleEngine } from './particles/engine'
 import { fresh, onFresh, startLiveSync, syncNow } from './core/livesync'
 import { getView, views, type ViewInstance } from './views/registry'
+import { hasCap, loadCaps, onCaps } from './core/caps'
 import './views/brain'
 import './views/lean'
 import { mountPrefs } from './ui/prefs'
@@ -86,6 +87,7 @@ async function intro() {
 const replay = () => { introDone = false; void show('brain') }
 addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement) && !e.metaKey && !e.ctrlKey) replay() })
 async function show(id: string) {
+  const want = getView(id); if (want?.needs && !want.needs.every(hasCap)) id = 'brain' // its program is not on this computer
   const asked = getView(id), def = (asked && !(asked.fallback && engine) ? asked : engine ? getView('brain') : getView('classic'))!
   const useGL = engine && (def.particleShape || def.own3d), prev = curId; curId = def.id
   const leanUI = store.get('settings').home === 'lean'; document.documentElement.dataset.ui = leanUI ? 'lean' : '3d'
@@ -109,6 +111,12 @@ function paintDock(id: string) { dock.querySelectorAll<HTMLElement>('button[data
 tabs.forEach((v, i) => {
   const b = h('button', 'tab', `${icon(v.icon)}<span>${v.name}</span><em hidden></em>`); b.dataset.v = v.id
   b.title = `${v.name} · ${i + 1}${GO_KEY[v.id] ? ' · G then ' + GO_KEY[v.id] : ''}`; b.setAttribute('aria-label', v.name); b.onclick = () => void show(v.id); dock.appendChild(b)
+})
+// A screen whose program is missing on this computer (Terminals, Works without Hivemind) is taken out of the dock, and leaving it on lands you back on Brain.
+const gated = (v: { needs?: ('hive' | 'claude')[] }) => !!(v.needs && !v.needs.every(hasCap))
+onCaps(() => {
+  tabs.forEach((v) => { const b = dock.querySelector<HTMLElement>(`button[data-v="${v.id}"]`); if (b) b.hidden = gated(v) })
+  const cur = getView(curId); if (cur && gated(cur)) void show('brain')
 })
 // Shortcuts: one quiet icon at the top right.
 const helpTop = h('button', 'helptop', icon('help')); helpTop.title = 'Keyboard shortcuts (?)'; helpTop.setAttribute('aria-label', 'Keyboard shortcuts'); helpTop.onclick = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true })); app.appendChild(helpTop)
@@ -161,6 +169,7 @@ sync.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[
 onFresh(paintSync)
 store.on('sync', paintSync); store.on('org', paintSync); paintSync()
 ;(async () => {
+  void loadCaps() // adapt the dock to what is installed here; it corrects a moment after launch if the last answer has changed
   await sync_(); await show(store.get('view'))
   startLiveSync({ refresh: (f) => sync_(f), azureAge: () => { const a = store.get('org')?.azureAt; return a ? Date.now() - a : 0 } })
   const feed = (e: import('./core/models').ActivityEvent) => store.set('activity', [e, ...store.get('activity')].slice(0, 30))
