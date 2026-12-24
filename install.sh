@@ -33,5 +33,32 @@ DESK
 say ""
 say "Done. Start Cortex from the app menu, or with: $HERE/start.sh"
 say "Setup opens by itself the first time."
-for t in claude hive; do need "$t" || say "Not found: $t. Cortex opens without it, but Claude terminals need it. See README.md."; done
+
+# Hivemind runs the Claude terminals behind the Terminals and Works screens. Cortex works without it (those two screens just stay hidden),
+# so this is offered, never forced: say no and everything else — pull requests, reviews, tickets, the team, your day — still works.
+HIVE_INSTALL='bash <(curl -fsSL https://hivemind.griiken.com/install.sh)'
+if ! need hive && [ ! -x "$HOME/.local/bin/hive" ]; then
+  if [ -t 0 ] && need curl; then
+    say ""
+    say "Hivemind is not installed. It runs the Claude terminals behind the Terminals and Works screens."
+    printf 'Install it now? This downloads and runs the official installer from hivemind.griiken.com. [y/N] '
+    read -r ans || ans=""
+    case "$ans" in
+      [Yy]*)
+        say "Installing Hivemind…"; tmp="$(mktemp)"
+        if curl -fsSL https://hivemind.griiken.com/install.sh -o "$tmp" && bash "$tmp"; then
+          say "Hivemind installed. If 'hive' is not found yet, open a new terminal (it is added to your PATH on login)."
+        else
+          say "The Hivemind installer did not finish. Cortex still works without it. To try later: $HIVE_INSTALL"
+        fi
+        rm -f "$tmp"
+        ;;
+      *) say "Skipped. Cortex opens without it; the Terminals and Works screens stay hidden. To add it later: $HIVE_INSTALL" ;;
+    esac
+  else
+    say ""
+    say "Hivemind is not installed (only the Terminals and Works screens need it). To add it: $HIVE_INSTALL"
+  fi
+fi
+need claude || say "Claude Code is not installed. Cortex opens without it, but answering with AI and running work need it (install: https://claude.com/claude-code)."
 [ -f "$HOME/.cortex/models/onnx-community/moonshine-base-ONNX/onnx/encoder_model_quantized.onnx" ] || say "Voice is optional. To turn speech into text: node $HERE/scripts/get-voice-models.mjs"

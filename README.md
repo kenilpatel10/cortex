@@ -16,6 +16,11 @@ You need Node.js 22 or newer, Git, and Google Chrome.
 Then open **Cortex** from the app menu (or run `./start.sh`). Setup opens by itself the first time: your name,
 the connections you use, your project folders. Nothing is typed into a file.
 
+If **Hivemind** is not already installed, `install.sh` offers to install it for you (one official installer, with a
+yes/no prompt). Hivemind runs the Claude terminals behind the **Terminals** and **Works** screens. Say no and Cortex
+still runs as a full management console — those two screens are simply hidden, and everything else works. So setting up
+a new machine stays one command: `./install.sh`.
+
 Later, to get the newest version: `./update.sh`
 
 ## What each part needs
@@ -28,7 +33,7 @@ Later, to get the newest version: `./update.sh`
 | Agent OS | Address; you sign in once in a window Cortex opens | Setup, Connections |
 | Keka (leave) | Subdomain, client ID, client secret, API key | Setup, Connections |
 | GitHub | Repository names, a personal access token (read only) | Setup, Connections |
-| Claude terminals and Works | Claude Code signed in (`claude`), Hivemind (`hive`) | Setup, This computer shows if they are found |
+| Claude terminals and Works | Claude Code signed in (`claude`), Hivemind (`hive`) — `install.sh` offers to install Hivemind; without it these two screens are hidden | Setup, This computer shows if they are found |
 | Teams messages | The helper in Chrome: `chrome://extensions`, Developer mode, Load unpacked, choose `cortex/teams-helper` | Hub, Teams shows the steps |
 | Voice | `node scripts/get-voice-models.mjs` (about 140 MB, runs on your computer only) | Setup, This computer |
 | Screen control | The "Ubuntu on Xorg" login (pick it on the login screen) | Setup, This computer |
