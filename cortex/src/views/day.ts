@@ -5,48 +5,41 @@ import { itemsOf, owedPRs } from '../core/intel'
 import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
 import { register } from './registry'
-import { cadenceSend, WORKDAY } from '../core/dayapi'
+import { cadenceSend, fmt, HDR, putDay, readDay, uid, WORKDAY, ymd } from '../core/dayapi'
+import type { Day, Item, Status } from '../core/dayapi'
 
 /**
  * My Day: say what today is about, plan it as time blocks with a category and an effort, change it any time as the day moves,
  * get suggestions from your real review/work queue, then close the day. "Submit to Cadence" creates and updates the real Cadence tasks
  * (category, effort, status, notes) through the local bridge, and Cadence changes come back into the plan. Categories are Cadence's own and you can type a new one.
  */
-type Status = 'planned' | 'doing' | 'done' | 'dropped'
-interface Item { id: string; title: string; cat: string; h: number; status: Status; note?: string; ref?: string; cid?: string; carry?: string; dirty?: boolean; err?: string; unplanned?: boolean; act?: number; remindAt?: number; reminded?: boolean }
-interface Day { date: string; goal: string; items: Item[]; closed: boolean; summary?: string; syncedAt?: number; moved?: string[] }
 interface Cad { locked?: boolean; configured: boolean; ok?: boolean; user?: string | null; categories?: { id: string; name: string }[]; error?: string; hint?: string }
 interface CTask { unplanned?: boolean; id: string; title: string; notes?: string | null; status: string; est?: number | null; actual?: number | null; categoryId?: string | null }
 
 const DEFAULT_CATS = ['Development', 'Code review', 'Bug fixing', 'Meeting', 'Planning', 'Support', 'Learning', 'Admin']
-const EFFORT = [0.25, 0.5, 1, 1.5, 2, 3, 4]
-const S2C: Record<Status, string> = { planned: 'TODO', doing: 'IN_PROGRESS', done: 'DONE', dropped: 'TODO' }
 const C2S = (s: string): Status => (s === 'DONE' ? 'done' : s === 'IN_PROGRESS' ? 'doing' : 'planned')
-const HDR = { 'content-type': 'application/json', 'x-lead-hub': '1' }
-const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const uid = () => Math.random().toString(36).slice(2, 9)
-const POST = (date: string, body: unknown) => fetch('/api/day?date=' + date, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(body) })
-const fmt = (n: number) => (Math.round(n * 100) / 100).toString().replace(/\.0+$/, '') + 'h'
 
 register({
   id: 'day', name: 'My Day', icon: 'activity', particleShape: 'board', minGPU: 0, supportsMobile: true, roles: ['admin', 'lead', 'member', 'viewer'],
   mount({ root }) {
     const el = h('div', 'dy'); root.appendChild(el)
-    let date = ymd(new Date()), day: Day = { date, goal: '', items: [], closed: false }, saveT = 0, toast = '', cad: Cad = { configured: false }, busy = false, lockAsk = false, overAsk = false, fresh = '', said = '', thinking = false, listening = false, undo: { goal: string; items: Item[] } | null = null, rec: Dictation | null = null, cadT = 0, pulled: CTask[] = []
+    let date = ymd(new Date()), day: Day = { date, goal: '', items: [], closed: false }, saveT = 0, toast = '', cad: Cad = { configured: false }, busy = false, lockAsk = false, overAsk = false, fresh = '', said = '', thinking = false, listening = false, undo: { goal: string; items: Item[] } | null = null, rec: Dictation | null = null, gone = false, readOk = true
     const org = () => store.get('org'), me = () => org()?.members.find((m) => m.id === org()?.me || m.name === org()?.me)
     const capacity = () => WORKDAY
-    const capacityOld = () => { const o = org(), m = me(); const c = o?.capacity.find((x) => x.memberId === m?.id); return c?.hoursPerDay ?? 7 }
 
     const cats = () => [...new Set([...(cad.categories?.map((c) => c.name) ?? DEFAULT_CATS), ...day.items.map((i) => i.cat).filter(Boolean)])]
     const touch = (i: Item) => { i.dirty = true; i.err = undefined }
 
     /** Cadence -> plan: tasks created or changed in Cadence come in; local edits not yet submitted are never overwritten. */
     const pull = async () => {
-      if (!cad.ok) return
+      if (!cad.ok || !readOk) return
+      const asked = date
       try {
-        const r = (await (await fetch('/api/cadence/day?date=' + date)).json()) as { ok: boolean; tasks?: CTask[]; error?: string; plan?: { submittedAt?: string | null; goal?: string | null } | null }
+        const r = (await (await fetch('/api/cadence/day?date=' + asked)).json()) as { ok: boolean; tasks?: CTask[]; error?: string; plan?: { submittedAt?: string | null; goal?: string | null } | null }
+        // the day on screen changed while Cadence answered: these tasks belong to another date and must never be merged into this one
+        if (gone || asked !== date || !readOk) return
         if (!r.ok || !r.tasks) { if (r.error) cad.error = r.error; return }
-        pulled = r.tasks; cad.locked = !!r.plan?.submittedAt; if (!day.goal && r.plan?.goal) { day.goal = r.plan.goal; save() } const byId = new Map(day.items.filter((i) => i.cid).map((i) => [i.cid!, i])), name = (id?: string | null) => cad.categories?.find((c) => c.id === id)?.name
+        cad.locked = !!r.plan?.submittedAt; if (!day.goal && r.plan?.goal) { day.goal = r.plan.goal; save() } const byId = new Map(day.items.filter((i) => i.cid).map((i) => [i.cid!, i])), name = (id?: string | null) => cad.categories?.find((c) => c.id === id)?.name
         let changed = false
         for (const t of r.tasks) {
           const i = byId.get(t.id)
@@ -63,7 +56,8 @@ register({
     const loadCad = async () => { try { cad = (await (await fetch('/api/cadence/status')).json()) as Cad } catch { cad = { configured: false, hint: 'The bridge is not running.' } } await pull(); draw() }
     /** Plan -> Cadence: creates new tasks, updates changed ones, removes dropped ones, and sets the day goal. */
     const submit = async (lock = false) => {
-      if (busy) return; if (!cad.ok) { say(cad.error || cad.hint || 'Cadence is not connected yet.'); return }
+      if (busy) return; if (!readOk || day.date !== date) { say('This day could not be read yet, so nothing is sent to Cadence.'); return }
+      if (!cad.ok) { say(cad.error || cad.hint || 'Cadence is not connected yet.'); return }
       if (totals().planned > capacity() + 0.01 && !overAsk) { overAsk = true; draw(); return }
       overAsk = false; busy = true; say('Sending to Cadence…'); draw()
       try {
@@ -78,9 +72,17 @@ register({
       } catch { busy = false; say('Could not reach the bridge.'); draw() }
     }
 
-    const load = async () => { try { day = await (await fetch('/api/day?date=' + date)).json() } catch { day = { date, goal: '', items: [], closed: false } } day.items ??= []; draw(); void pull() }
-    const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => void POST(date, day), 350) }
-    const say = (m: string) => { toast = m; const t = el.querySelector('.dytoast'); if (t) { t.textContent = m; setTimeout(() => { if (t.textContent === m) t.textContent = '' }, 3000) } }
+    /** Read the day on screen. A slow answer for a date you have already left is dropped, and a day that could not be read is never saved over. */
+    const load = async () => {
+      const asked = date, d = await readDay(asked); if (gone || asked !== date) return
+      readOk = !!d; day = d ? { ...d, date: asked } : { date: asked, goal: '', items: [], closed: false }; draw()
+      if (!d) { say('This day could not be read. Nothing is saved until it can be: check that Cortex is running.'); window.setTimeout(() => { if (!gone && !readOk && asked === date) void load() }, 5000) } else { if (toast.startsWith('This day could not be read')) say(''); void pull() }
+    }
+    const write = (d: string, v: Day) => void putDay(d, v).then((ok) => { if (!ok && !gone) say('Could not save your day on this computer. Check that Cortex is running.') })
+    const save = () => { if (!readOk || day.date !== date) return; clearTimeout(saveT); const d = date; saveT = window.setTimeout(() => { saveT = 0; if (d === date && day.date === d) write(d, day) }, 350) }
+    /** Write a waiting save now, under the date it belongs to. Called before the date changes and when the screen is left, so an edit is never lost or kept under another day. */
+    const flush = () => { if (!saveT) return; clearTimeout(saveT); saveT = 0; if (readOk && day.date === date) write(date, day) }
+    const say = (m: string) => { toast = m; const t = el.querySelector('.dytoast'); if (t) { t.textContent = m; setTimeout(() => { if (t.textContent === m && (readOk || !m.startsWith('This day could not be read'))) t.textContent = '' }, 3000) } }
 
     /** Suggestions come from your own queue: reviews you owe, blocked or in-progress work, PRs of yours that need action. */
     /** My Day's own words -> the closest category Cadence really has. */
@@ -179,9 +181,10 @@ register({
     const closeDay = async () => {
       if (cad.ok) await submit(); if (cad.ok && day.items.some((i) => i.err)) { say('Fix the red lines first, or Reopen later.'); return }
       const open = day.items.filter((i) => i.status === 'planned' || i.status === 'doing'), nd = new Date(date + 'T12:00'); nd.setDate(nd.getDate() + 1); const next = ymd(nd)
-      let tom: Day = { date: next, goal: '', items: [], closed: false }; try { tom = await (await fetch('/api/day?date=' + next)).json() } catch { /* new day */ } tom.items ??= []
+      const tom = await readDay(next); if (!tom) { say('Tomorrow could not be read, so the day was not closed. Try again.'); return }
       const ex = new Set(tom.items.map((i) => i.ref ?? i.title)); open.forEach((i) => { if (!ex.has(i.ref ?? i.title)) tom.items.push({ ...i, id: uid(), cid: undefined, carry: i.cid, dirty: true, err: undefined, status: 'planned' }) })
-      await POST(next, tom); day.moved = [...(day.moved ?? []), ...open.map((i) => i.cid).filter((x): x is string => !!x)]; day.items = day.items.filter((i) => !open.includes(i)); day.closed = true; save(); draw()
+      if (!(await putDay(next, tom))) { say('Tomorrow could not be saved, so the day was not closed. Try again.'); return }
+      day.moved = [...(day.moved ?? []), ...open.map((i) => i.cid).filter((x): x is string => !!x)]; day.items = day.items.filter((i) => !open.includes(i)); day.closed = true; save(); draw()
       say(`Day closed. ${open.length} unfinished item(s) moved to tomorrow.`)
     }
     const find = (id?: string) => day.items.find((i) => i.id === id)
@@ -210,9 +213,9 @@ register({
       if (d.reopen !== undefined) { day.closed = false; save(); draw(); return }
       if (d.copy !== undefined) { const txt = cadenceText(); navigator.clipboard?.writeText(txt).then(() => say('Copied. Paste it into Cadence.')).catch(() => { el.querySelector<HTMLElement>('.dycad')?.removeAttribute('hidden'); say('Select the text above and copy it.') }); return }
       if (d.cadence !== undefined) { const u = (org()?.sources?.find((s) => s.id === 'cadence') as { url?: string } | undefined)?.url; if (u) window.open(u, '_blank', 'noopener'); else dispatchEvent(new CustomEvent('cortex:setup', { detail: 'conn' })); return }
-      if (d.prevday !== undefined || d.nextday !== undefined || d.today !== undefined) { const x = new Date(date + 'T12:00'); if (d.today === undefined) x.setDate(x.getDate() + (d.nextday !== undefined ? 1 : -1)); date = d.today !== undefined ? ymd(new Date()) : ymd(x); void load() }
+      if (d.prevday !== undefined || d.nextday !== undefined || d.today !== undefined) { if (busy) { say('Wait until Cadence has answered, then change the day.'); return } const x = new Date(date + 'T12:00'); if (d.today === undefined) x.setDate(x.getDate() + (d.nextday !== undefined ? 1 : -1)); flush(); date = d.today !== undefined ? ymd(new Date()) : ymd(x); void load() }
     })
     const onDay = (e: Event) => { if ((e as CustomEvent).detail?.date === date) void load() }; addEventListener('cortex:day', onDay); const cadPoll = window.setInterval(() => { if (!document.hidden) void pull() }, 60000); void load(); void loadCad(); const off = store.on('org', () => { if (!el.contains(document.activeElement) || !(document.activeElement as HTMLElement).matches('input,select,textarea')) draw() })
-    return { unmount() { rec?.cancel(); clearTimeout(saveT); clearInterval(cadPoll); removeEventListener('cortex:day', onDay); if (typeof off === 'function') off(); el.remove() } }
+    return { unmount() { flush(); gone = true; rec?.cancel(); clearInterval(cadPoll); removeEventListener('cortex:day', onDay); if (typeof off === 'function') off(); el.remove() } }
   },
 })

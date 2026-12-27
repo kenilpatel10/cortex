@@ -71,7 +71,7 @@ register({
       applyAlerts(o)
       return true
     }
-    if (!make(org)) return { unmount() { offTray(); tray.remove(); snd.remove(); hint.remove(); labels.remove(); tip.remove() } }
+    if (!make(org)) return { unmount() { offSnd(); offTray(); tray.remove(); snd.remove(); hint.remove(); labels.remove(); tip.remove() } }
     const off = store.on('org', (o) => { if (o && scene) applyAlerts(o); if (!o || !scene || scene.busy || key(o) === built) return; built = key(o); scene.dispose(); canvas.remove(); make(o) }) // real data replaced the sample: rebuild the room
     return { unmount() { off(); offSnd(); offTray(); tray.remove(); snd.remove(); setPresenter(null); scene?.dispose(); canvas.remove(); hint.remove(); labels.remove(); tip.remove() } }
   },

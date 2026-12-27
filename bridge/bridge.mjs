@@ -15,7 +15,7 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import { driveDo, driveListen, driveState } from './drive.mjs'
-import { deskPeek } from './desk.mjs'
+import { deskPeek, deskWhy } from './desk.mjs'
 import { aosCreate, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
@@ -254,7 +254,7 @@ async function aosCopy() {
   } catch (e) { return { ok: false, error: String(e.message || e), url: AOS_URL } } finally { try { db.close() } catch {} }
 }
 async function conn() {
-  const [aosUp, cadUp, tfs] = await Promise.all([probeUp(AOS_URL), probeUp(CAD_URL), (async () => { const a = await aos(); return a.tfsBase || '' })()])
+  const [aosUp, cadUp, tfs] = await Promise.all([probeUp(AOS_URL), probeUp(CAD_URL), (async () => { const a = await aos(); return a.tfsBase || TFS_BASE_DEFAULT })()])
   let cadDocker = false; try { cadDocker = (await sh('docker', ['ps', '--format', '{{.Names}}'], undefined, 2500)).out.includes('cadence') } catch {}
   return { name: profile().name, aos: { appUp: aosUp, url: AOS_URL, dir: AOS_DIR }, cadence: { up: cadUp, url: CAD_URL, docker: cadDocker }, tfs: { base: tfs } }
 }
@@ -454,7 +454,7 @@ const LIVEV = new Map()
 const clients = new Set()
 const emit = (ev, data) => { for (const r of clients) { try { r.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`) } catch {} } }
 // change detection: terminals every 2s, the Lead Review Hub database every 4s (only while a page is listening)
-let lastLocal = '', lastAz = '', lastMt = ''
+let lastLocal = '', lastAz = '', lastMt = '', lastHubAsk = 0
 setInterval(async () => {
   if (!clients.size) return
   try { const sn = await cached(); const h = JSON.stringify((sn.sessions || []).map((x) => [x.tile, x.state, x.name]).sort()); if (h !== lastLocal) { if (lastLocal) emit('local', { at: Date.now() }); lastLocal = h } } catch {}
@@ -462,7 +462,7 @@ setInterval(async () => {
 setInterval(async () => {
   if (!clients.size) return
   try {
-    if (!(await hubCfg()).remote) { const mt = (await Promise.all([LRH_DB, LRH_DB + '-wal'].map((f) => stat(f).then((x) => x.mtimeMs + ':' + x.size).catch(() => '')))).join('|'); if (mt === lastMt) return; lastMt = mt }
+    if ((await hubCfg()).remote) { if (Date.now() - lastHubAsk < 20000) return; lastHubAsk = Date.now() } else { const mt = (await Promise.all([LRH_DB, LRH_DB + '-wal'].map((f) => stat(f).then((x) => x.mtimeMs + ':' + x.size).catch(() => '')))).join('|'); if (mt === lastMt) return; lastMt = mt }
     azCache.at = 0; const a = await azure(); if (!a?.ok) return
     const h = a.syncedAt + '|' + a.prs.length + '|' + a.prs.map((p) => p.id + ':' + p.reviewers.map((r) => r.vote).join('')).join(',')
     if (h !== lastAz) { if (lastAz) emit('azure', { syncedAt: a.syncedAt, at: Date.now() }); lastAz = h }
@@ -470,7 +470,7 @@ setInterval(async () => {
 }, 4000).unref()
 
 // ---- notifications: what changed that you would want to know about. Runs on its own timer (not only while a page is open), remembers its baseline on disk. ----
-const NOTE_FILE = path.join(os.homedir(), '.cortex', 'notify.json')
+const NOTE_FILE = path.join(CDIR, 'notify.json')
 let NS = null
 async function noteLoad() { if (NS) return NS; try { NS = JSON.parse(await readFile(NOTE_FILE, 'utf8')) } catch { NS = { prs: null, rv: null, events: [] } } NS.events ||= []; return NS }
 const noteSave = async () => { try { await mkdir(path.dirname(NOTE_FILE), { recursive: true }); await writeFile(NOTE_FILE, JSON.stringify(NS)) } catch {} }
@@ -542,6 +542,7 @@ function usage() {
 const gv = (t, k) => { const m = new RegExp(`'${k}': <(?:\\['|\\["|'|")((?:\\\\.|[^\\\\])*?)(?:'\\]|"\\]|'|")>`).exec(t); return m ? m[1].replace(/\\(['"\\])/g, '$1') : '' }
 const gn = (t, k) => Number(new RegExp(`'${k}': <int64 (-?\\d+)>`).exec(t)?.[1] || 0) / 1e6
 async function players(full) {
+  if (process.platform !== 'linux') return []
   const l = await sh('gdbus', ['call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus', '--method', 'org.freedesktop.DBus.ListNames']); if (!l.ok) return []
   const ids = [...new Set(l.out.match(/org\.mpris\.MediaPlayer2\.[\w.-]+/g) || [])].slice(0, 6)
   return (await Promise.all(ids.map(async (id) => { const r = await sh('gdbus', ['call', '--session', '--dest', id, '--object-path', '/org/mpris/MediaPlayer2', '--method', 'org.freedesktop.DBus.Properties.GetAll', 'org.mpris.MediaPlayer2.Player'], undefined, 3000); return r.ok ? { id, app: id.split('.')[3], state: gv(r.out, 'PlaybackStatus'), title: gv(r.out, 'xesam:title'), artist: gv(r.out, 'xesam:artist').replace(/['"], ['"]/g, ', '), next: /'CanGoNext': <true>/.test(r.out), prev: /'CanGoPrevious': <true>/.test(r.out), pos: gn(r.out, 'Position'), len: gn(r.out, 'mpris:length'), art: gv(r.out, 'mpris:artUrl').startsWith('file:///') ? gv(r.out, 'mpris:artUrl').split('/').pop() : '', ...(full ? { file: gv(r.out, 'mpris:artUrl').startsWith('file:///') ? decodeURIComponent(gv(r.out, 'mpris:artUrl').slice(7)) : '' } : {}) } : null }))).filter((p) => p && p.title && p.state !== 'Stopped')
@@ -583,14 +584,14 @@ const SETUP = {
     aos: async () => { if (!AOS_URL) return { ok: false, idle: true, text: '' }; const up = await probeUp(AOS_URL); return { ok: up, text: up ? 'Reachable at ' + AOS_URL : 'Agent OS does not answer at ' + AOS_URL } },
     keka: async () => { const r = await selfGet('/api/keka'); return { ok: !!r?.ok, text: r?.ok ? (r.snapshot ? 'Using the leave list read from your Keka page' : 'Signed in') : r?.error || 'Keka did not answer.', idle: r?.configured === false } },
     teams: async () => { const on = !!helperOn(); return { ok: on, text: on ? 'The helper in Chrome is connected' : 'The helper in Chrome is not connected. Open Teams in Chrome.', idle: !on } },
-    deskdive: async () => { const d = driveState().desk; return { ok: d === 'ok', text: d === 'ok' ? 'Ready' : d === 'xorg' ? 'Needs the “Ubuntu on Xorg” login' : 'DeskDive is not installed beside Cortex' } },
+    deskdive: async () => { const d = driveState().desk; return { ok: d === 'ok', text: d === 'ok' ? 'Ready' : d === 'perm' ? 'macOS has not allowed Screen Recording and Accessibility for Cortex yet. ' + deskWhy() : d === 'xorg' ? 'Needs the “Ubuntu on Xorg” login' : 'DeskDive is not installed beside Cortex' } },
     phone: async () => { const p = phoneState(); return { ok: !!p.on, idle: !p.on, text: p.on ? `On. ${p.phones.length} phone${p.phones.length === 1 ? '' : 's'} paired` : 'Off. Turn it on under Preferences, Phone.' } },
   },
   // the programs Cortex uses on this computer
   tools: async () => { const capOff = process.env.CORTEX_CAPS !== undefined ? new Set(process.env.CORTEX_CAPS.split(',').map((s) => s.trim())) : null; return Promise.all([['node', 'Node.js', ['--version'], 'Runs Cortex itself'], ['git', 'Git', ['--version'], 'Reads your branches and commits'], ['claude', 'Claude Code', ['--version'], 'Answers questions and does the work in terminals'], ['hive', 'Hivemind', ['--version'], 'Opens and follows Claude terminals']].map(async ([cmd, name, a, what]) => { const o = capOff && cmd !== 'node' && !capOff.has(cmd) ? { ok: false } : await sh(cmd, a, undefined, 6000); return { name, what, ok: !!o.ok, text: o.ok ? (/\d+\.\d+/.test(String(o.out)) ? String(o.out).trim().split('\n')[0].replace(/^git version /, '').replace(/ \(.*$/, '').slice(0, 40) : 'Installed') : 'Not found on this computer' } }).concat([
     (async () => { const d = path.join(os.homedir(), '.cortex', 'models'), ok = existsSync(path.join(d, 'onnx-community', 'moonshine-base-ONNX', 'onnx', 'encoder_model_quantized.onnx')) || existsSync(path.join(d, 'Xenova', 'whisper-base', 'onnx', 'encoder_model_quantized.onnx')); return { name: 'Voice models', what: 'Turn what you say into text on this computer', ok, optional: true, text: ok ? 'Installed' : 'Not downloaded', fix: ok ? '' : 'In the Cortex folder run: node scripts/get-voice-models.mjs' } })(),
     (async () => { const o = await sh('tailscale', ['version'], undefined, 6000); return { name: 'Tailscale', what: 'Lets your phone reach Cortex away from your desk', ok: !!o.ok, optional: true, text: o.ok ? String(o.out).trim().split('\n')[0].slice(0, 40) : 'Not installed', fix: o.ok ? '' : 'Only needed for the phone. Install it from tailscale.com/download' } })(),
-    (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
+    (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'perm' ? 'Not allowed by macOS yet' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'perm' ? 'System Settings, Privacy & Security: switch Cortex on under Screen & System Audio Recording and under Accessibility, then reopen Cortex' : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
     (async () => { const o = await sh('git', ['-C', path.join(HERE, '..'), 'log', '-1', '--format=%h %cs'], undefined, 6000), v = (() => { try { return JSON.parse(readFileSync(path.join(HERE, '..', 'cortex', 'package.json'), 'utf8')).version } catch { return '' } })(); return { name: 'Cortex', what: 'This copy. Update it with ./update.sh in the Cortex folder', ok: true, optional: true, text: ('v' + v + (o.ok ? ' · ' + String(o.out).trim() : '')).slice(0, 40) } })()])) },
 }
 for (const d of connDefs()) SETUP.check[d.id] ??= () => connCheck(d.id) // a connection file brings its own check
@@ -620,7 +621,7 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && pth === '/api/caps') return send(res, 200, await caps()) // which programs are on this computer, so the app shows only what works here
     if (req.method === 'GET' && (pth === '/' || pth === '/index.html')) return send(res, 200, await readFile(path.join(HERE, 'lead-hub.html'), 'utf8'), 'text/html')
     const ASSET = { '/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/manifest.webmanifest': ['app/manifest.webmanifest', 'application/manifest+json'], '/app/icon-192.png': ['app/icon-192.png', 'image/png'], '/app/icon-512.png': ['app/icon-512.png', 'image/png'] }
-    if (req.method === 'GET' && ASSET[pth]) { res.writeHead(200, { 'content-type': ASSET[pth][1], 'cache-control': 'no-cache' }); return res.end(await readFile(path.join(HERE, ASSET[pth][0]))) }
+    if (req.method === 'GET' && ASSET[pth]) { const b = await readFile(path.join(HERE, ASSET[pth][0])); res.writeHead(200, { 'content-type': ASSET[pth][1], 'cache-control': 'no-cache' }); return res.end(b) }
     if (req.method === 'GET' && /^\/api\/azure\/pr\/\d{1,9}$/.test(pth)) return send(res, 200, await prDetail(pth.split('/').pop()))
   if (req.method === 'GET' && pth === '/api/azure') { const a = await azure(); return send(res, 200, { ...a, hub: await hubStatus() }) }
     if (req.method === 'GET' && pth === '/api/local') return send(res, 200, await cached())
@@ -661,9 +662,9 @@ http.createServer(async (req, res) => {
     if (pth.startsWith('/api/tfs/')) { await tfsRoute(req, res, pth, send); if (res.headersSent) return } // TFS reads: tfs.mjs
     if (req.method === 'GET' && pth === '/api/git/recent') {
       // Who has touched this area of the code lately (git history of the repos checked out here): commit subjects and file paths that match the keywords, last 120 days.
-      const q = new URL(req.url, 'http://x').searchParams, HOME = process.env.HOME || ''
+      const q = new URL(req.url, 'http://x').searchParams, known = new Set((await cached()).repos.map((r) => r.path))
       const kws = String(q.get('kw') || '').split(',').map((k) => k.trim()).filter((k) => /^[A-Za-z0-9][A-Za-z0-9 _-]{2,24}$/.test(k)).slice(0, 4)
-      const repos = String(q.get('repos') || '').split('|').filter((r) => r.startsWith(HOME + '/') && !r.includes('..')).slice(0, 4)
+      const repos = String(q.get('repos') || '').split('|').filter((r) => known.has(r)).slice(0, 4)
       if (!kws.length || !repos.length) return send(res, 200, { ok: true, authors: [] })
       const git = (cwd, args) => new Promise((resolve) => execFile('git', ['-C', cwd, ...args], { timeout: 12000, maxBuffer: 2e6 }, (e, out) => resolve(e ? '' : String(out))))
       const tally = new Map()
@@ -682,11 +683,10 @@ http.createServer(async (req, res) => {
       const q = String(j.question || '').trim().slice(0, 2000); if (!q) return send(res, 400, { ok: false, error: 'empty question' })
       const ctx = String(j.context || '').slice(0, 24000)
       const SYS = 'You are Cortex, a terse assistant for an engineering lead' + (profile().org ? ' at ' + profile().org.replace(/[^\w .&-]/g, '') : '') + (profile().name ? ' named ' + profile().name.replace(/[^\w .-]/g, '') : '') + '. Answer ONLY from the LIVE TEAM DATA in the user message — pull requests, people, Cadence day plans, work items, terminals, source health. Use the real names and PR numbers from that data. Keep it to a few sentences or a short bullet list. If the data does not contain the answer, say so plainly; never invent data. Do not use any tools. Do not ask questions back. Follow the ACTIONS and TEAMS MESSAGES rules given with the data: you can prepare messages, and the app sends them after the lead presses Send.'
-      const noTools = ['Bash', 'Edit', 'Write', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'NotebookEdit', 'TodoWrite', 'SlashCommand', 'KillShell', 'BashOutput']
       const SAY = 'You turn a lead\'s quick instruction into the exact chat message to send to a colleague. Reply with the message text only: no quotes, no preamble, no explanation. Do not use any tools.'
-      const args = ['-p', ...(j.fast === true ? ['--model', 'haiku', '--no-session-persistence'] : []), '--output-format', 'text', '--append-system-prompt', j.fast === true ? SAY : SYS, '--disallowedTools', ...noTools]
+      const args = ['-p', ...(j.fast === true ? ['--model', 'haiku', '--no-session-persistence'] : []), '--output-format', 'text', '--append-system-prompt', j.fast === true ? SAY : SYS, '--tools', '', '--strict-mcp-config']
       const prompt = j.fast === true ? q : `=== LIVE TEAM DATA ===\n${ctx}\n\n=== QUESTION ===\n${q}`
-      const bins = [process.env.CORTEX_CLAUDE, 'claude', path.join(os.homedir(), '.nvm', 'versions', 'node', 'v24.22.3', 'bin', 'claude')].filter(Boolean)
+      const bins = [process.env.CORTEX_CLAUDE, 'claude', path.join(os.homedir(), '.local', 'bin', 'claude'), path.join(os.homedir(), '.claude', 'local', 'claude')].filter(Boolean)
       let r = { ok: false, err: 'claude CLI not found' }
       // pressing Stop in Ask closes the request: stop the AI process too, instead of letting it run on unseen
       let child = null, gone = false; res.on('close', () => { if (!res.writableEnded) { gone = true; child?.kill() } })
@@ -696,7 +696,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && (pth.startsWith('/api/model/') || pth.startsWith('/api/ort/'))) {
       // the local speech model and its runtime: fixed file names only
-      const m = /^\/api\/model\/(Xenova\/whisper-base|onnx-community\/moonshine-base-ONNX)\/((?:config|generation_config|preprocessor_config|tokenizer|tokenizer_config)\.json|onnx\/(?:encoder_model|decoder_model_merged)_quantized\.onnx)$/.exec(pth), w = /^\/api\/ort\/(?:v\d+\/)?(ort-wasm[\w.-]+\.(?:wasm|mjs))$/.exec(pth)
+      const m = /^\/api\/model\/(Xenova\/whisper-base|Xenova\/whisper-small|onnx-community\/moonshine-base-ONNX)\/((?:config|generation_config|preprocessor_config|tokenizer|tokenizer_config)\.json|onnx\/(?:encoder_model|decoder_model_merged)_quantized\.onnx)$/.exec(pth), w = /^\/api\/ort\/(?:v\d+\/)?(ort-wasm[\w.-]+\.(?:wasm|mjs))$/.exec(pth)
       const f = m ? path.join(os.homedir(), '.cortex', 'models', m[1], m[2]) : w ? path.join(HERE, '..', 'cortex', 'node_modules', 'onnxruntime-web', 'dist', w[1]) : ''
       try { const b = await readFile(f); res.writeHead(200, { 'content-type': f.endsWith('.json') ? 'application/json' : f.endsWith('.mjs') ? 'text/javascript' : f.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream', 'content-length': b.length, 'cache-control': 'no-cache', 'cross-origin-embedder-policy': 'credentialless', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin' }); return res.end(b) } catch { res.writeHead(404); return res.end() }
     }
@@ -740,7 +740,7 @@ http.createServer(async (req, res) => {
       let body = ''; for await (const c of req) { body += c; if (body.length > 1000) break }
       const q = String(JSON.parse(body || '{}').repo || '').toLowerCase(), rs = (await cached()).repos, nm = (r) => String(r.name || path.basename(r.path)).toLowerCase(), r = rs.find((x) => nm(x) === q) || rs.find((x) => nm(x).includes(q))
       if (!q || !r) return send(res, 400, { error: 'unknown folder' })
-      spawn('xdg-open', [r.path], { detached: true, stdio: 'ignore' }).unref(); return send(res, 200, { ok: true, name: r.name || path.basename(r.path) })
+      spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [r.path], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return send(res, 200, { ok: true, name: r.name || path.basename(r.path) })
     }
     if (pth === '/api/teams/helper') { // only the Chrome helper uses this: a web page cannot add this header
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
@@ -961,7 +961,7 @@ http.createServer(async (req, res) => {
       const log = j.mode === 'log', known = (Array.isArray(j.known) ? j.known : []).slice(0, 50).map((k) => ({ ref: String(k.ref).slice(0, 30), title: String(k.title).slice(0, 90) })), cats = (Array.isArray(j.categories) ? j.categories : []).map(String).slice(0, 250), cur = (Array.isArray(j.items) ? j.items : []).slice(0, 60)
       const schema = { type: 'object', additionalProperties: false, required: ['goal', 'items'], properties: { goal: { type: 'string' }, items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['title', 'cat', 'h', 'status'], properties: { id: { type: 'string' }, title: { type: 'string' }, cat: { type: 'string' }, h: { type: 'number' }, status: { enum: ['planned', 'doing', 'done'] }, note: { type: 'string' }, unplanned: { type: 'boolean' } } } } } }
       const prompt = `You set up a software team lead's work day from what they said. It is ${j.now || 'today'}.\nRules:\n- MODE: ${log ? 'QUICK LOG. The person just told you about work that already happened or a small change to the day. Return ONLY the lines that are new or changed (NOT the untouched existing lines). Anything they describe as finished is status done. If it is about a line already on the plan (same ticket number in its title/ref/note, or clearly the same work), return THAT line with its id, status done, its same title, unplanned false, and h = the ACTUAL hours they spent (even if different from the estimate on the plan). Match by ticket number first (e.g. TFS-50595 or 50595), then by meaning. If it does not match any plan line it is unplanned work: unplanned true.' : 'FULL DAY. Return the FULL day plan as items (not a diff).'}\n- Known tickets and PRs for this person (use the id in the title when they refer to one, even loosely, e.g. "the collapse bug" -> TFS-50595): ${JSON.stringify(known)}\n- Each item is one task or block with a short clear title (keep ticket numbers like TFS-50595 and PR names exactly as said).\n- cat: pick the best match from this list when it fits, else a short new category name: ${JSON.stringify(cats)}.\n- h: hours as a multiple of 0.25 (15 min = 0.25). Use the time they state; if none, estimate sensibly (stand-up 0.25, a review 0.5-1, focused dev 2-3). Never invent more than they implied.\n- status: "done" if they say it is already finished, "doing" if they are on it now, else "planned".\n- goal: one plain sentence saying what the day is about.\n- Existing plan lines are given with ids. If the person is changing the day (move, drop, rename, change time), keep an existing item's id on the matching line, drop lines they removed, add new ones. If their text describes a fresh day, ignore the existing lines.\n- note: only if they gave a detail worth logging. Use their words; plain language; no emojis.\nExisting plan: ${JSON.stringify(cur.map((i) => ({ id: i.id, title: i.title, ref: i.ref, note: i.note, cat: i.cat, h: i.h, status: i.status })))}\nWhat they said:\n"""${text}"""`
-      const o = await shIn('claude', ['-p', '--model', 'haiku', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)], prompt, 90000)
+      const o = await shIn(process.env.CORTEX_CLAUDE || 'claude', ['-p', '--model', 'haiku', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)], prompt, 90000)
       let out = null
       try { const r = JSON.parse(o.out); out = r.structured_output || (typeof r.result === 'string' ? JSON.parse(r.result.replace(/^```json\s*|```$/g, '')) : null) } catch { /* fall through */ }
       if (out && Array.isArray(out.items)) {
@@ -1075,7 +1075,7 @@ http.createServer(async (req, res) => {
       const cleanup = () => { clearInterval(ping); try { p.kill() } catch {} setTimeout(() => { try { p.kill('SIGKILL') } catch {} }, 1500); streams.delete(p) }
       let buf = '', err = ''
       p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l.trim()) res.write('data: ' + l + '\n\n') } })
-      p.stderr.on('data', (d) => { err += d })
+      p.stderr.on('data', (d) => { err += d }); p.on('error', (e) => { err += e.message; cleanup(); try { res.end() } catch {} })
       p.on('close', () => { clearInterval(ping); streams.delete(p); try { res.write('event: end\ndata: ' + JSON.stringify({ error: err.trim().slice(0, 200) }) + '\n\n'); res.end() } catch {} })
       req.on('close', cleanup); res.on('close', cleanup); res.on('error', cleanup)
       return
@@ -1127,5 +1127,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, o)
     }
     send(res, 404, { error: 'not found' })
-  } catch (e) { send(res, 500, { error: String(e.message || e) }) }
+  } catch (e) { if (!res.headersSent) send(res, 500, { error: String(e.message || e) }); else try { res.end() } catch {} }
 }).listen(PORT, '127.0.0.1', () => console.log(`Lead Hub bridge: http://127.0.0.1:${PORT}  (read-only; writes: focus a terminal, open Claude in a known repo)`))
+// Cortex stops the bridge with a signal: leave the normal way, so what it started (the sign over your apps, DeskDive, the Teams listener) is stopped too
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(0))

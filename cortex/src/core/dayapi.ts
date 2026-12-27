@@ -1,5 +1,6 @@
 import type { OrgSnapshot } from './models'
 import { runJob } from './jobs'
+import { HDR, postJson } from './http'
 
 /** The day plan shared by My Day and the quick Log box: load, save, parse plain language, merge, and send to Cadence. */
 export type Status = 'planned' | 'doing' | 'done' | 'dropped'
@@ -8,16 +9,21 @@ export interface Day { date: string; goal: string; items: Item[]; closed: boolea
 export interface Parsed { id?: string; title: string; cat: string; h: number; status: 'planned' | 'doing' | 'done'; note?: string; unplanned?: boolean }
 
 export const WORKDAY = 8
-export const HDR = { 'content-type': 'application/json', 'x-lead-hub': '1' }
+export { HDR }
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 export const uid = () => Math.random().toString(36).slice(2, 9)
 export const fmt = (n: number) => (Math.round(n * 100) / 100).toString().replace(/\.0+$/, '') + 'h'
 export const plannedHours = (d: Day) => d.items.filter((i) => i.status !== 'dropped').reduce((s, i) => s + i.h, 0)
 
-export async function getDay(date: string): Promise<Day> {
-  try { const d = (await (await fetch('/api/day?date=' + date)).json()) as Day; d.items ??= []; return d } catch { return { date, goal: '', items: [], closed: false } }
+/** The day as it is kept on this computer. Null when it could not be read: that is not an empty day, and nothing may be saved over it. */
+export async function readDay(date: string): Promise<Day | null> {
+  try { const r = await fetch('/api/day?date=' + date, { cache: 'no-store' }); if (!r.ok) return null; const d = (await r.json()) as Day; d.items ??= []; return d } catch { return null }
 }
-export const saveDay = (d: Day) => fetch('/api/day?date=' + d.date, { method: 'POST', headers: HDR, body: JSON.stringify(d) })
+/** For screens that only show the day: an unreadable day shows as empty. Anything that saves afterwards must use readDay. */
+export async function getDay(date: string): Promise<Day> { return (await readDay(date)) ?? { date, goal: '', items: [], closed: false } }
+/** Keep a day under a date. True only when the bridge said it was written; never throws. */
+export async function putDay(date: string, d: Day): Promise<boolean> { try { return (await postJson('/api/day?date=' + date, d)).ok } catch { return false } }
+export const saveDay = (d: Day): Promise<boolean> => putDay(d.date, d)
 
 /** Real tickets and PRs for the person, so "the collapse bug" can be matched to TFS-50595. */
 export function knownWork(o: OrgSnapshot | null, meName?: string): { ref: string; title: string }[] {

@@ -50,7 +50,9 @@ export function teamsSend(list: Out[]): void {
     line = line.then(async () => { // the helper does one chat at a time
       for (const r of ready) {
         if (!r.text.trim()) { r.state = 'failed'; r.why = 'The message was empty'; continue }
-        r.state = 'sending'; draw(); const jr = await runJob({ kind: 'message', to: { id: r.id!, name: r.name, direct: true }, text: r.text.trim(), said: 'Button: message to ' + r.name }, { drop: true }), x = jr.job ? jr : await sendChat(r.id!, r.text.trim()); // as a job; straight to Teams only when the bridge cannot make one r.state = x.ok ? 'sent' : 'failed'; r.why = x.ok ? undefined : x.why; if (x.ok) remember(r); r.done?.(r.state, r.text); draw()
+        r.state = 'sending'; draw(); const jr = await runJob({ kind: 'message', to: { id: r.id!, name: r.name, direct: true }, text: r.text.trim(), said: 'Button: message to ' + r.name }, { drop: true }), x = jr.job ? jr : await sendChat(r.id!, r.text.trim())
+        // as a job; straight to Teams only when the bridge cannot make one
+        r.state = x.ok ? 'sent' : 'failed'; r.why = x.ok ? undefined : x.why; if (x.ok) remember(r); r.done?.(r.state, r.text); draw()
       }
       await finish()
     }).catch(() => { phase = 'end'; note = 'Something went wrong. Check the chat in Teams before you try again.'; draw() })

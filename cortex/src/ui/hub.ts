@@ -15,6 +15,7 @@ import { esc, h } from './dom'
 import { patch } from './patch'
 import { li } from './lucide'
 import { ping } from './sound'
+import { HDR } from '../core/http'
 
 /**
  * The notch's live side: a water glass, what is playing, and a running timer, next to Brief, Chat and the bell.
@@ -22,7 +23,6 @@ import { ping } from './sound'
  */
 interface Player { id: string; app: string; state: string; title: string; artist: string; next: boolean; prev: boolean; pos?: number; len?: number; art?: string }
 type Tab = 'now' | 'claude' | 'ideas' | 'teams' | 'screen'
-const HDR = { 'content-type': 'application/json', 'x-lead-hub': '1' }
 const TKEY = 'cortex.timer'
 interface T { id: string; end: number; total: number; label: string }
 export const timer = (): T | null => { try { const t = JSON.parse(localStorage.getItem(TKEY) || 'null') as T | null; return t && t.end > Date.now() ? t : null } catch { return null } }
@@ -93,7 +93,11 @@ export function mountHub(app: HTMLElement): void {
     const keep = panel.querySelector<HTMLInputElement>('.hyt input')?.value ?? '', open = panel.querySelector('details')?.open, foc = document.activeElement as HTMLElement | null
     if (foc && panel.contains(foc) && foc.matches('input:not([type=range]):not([type=checkbox]),textarea,select')) return // never redraw under your typing
     const html = `<header><nav class="hubt" role="tablist">${([['now', 'Now'], ['claude', 'Claude'], ['ideas', 'Ideas'], ['teams', 'Teams'], ['screen', 'DeskDive']] as [Tab, string][]).map(([k, n]) => `<button role="tab" data-tab2="${k}" aria-selected="${tab === k}">${n}${k === 'teams' && teamsCount() ? `<em class="tmn">${teamsCount()}</em>` : ''}</button>`).join('')}</nav><button data-x aria-label="Close">${li('x', 15)}</button></header><div class="hubb">${{ now, claude, ideas: ideasHtml, teams: teamsHtml, screen: screenHtml }[tab]()}</div>`
-    const key = html.replace(/value="\d+" data-seek|--p:[\d.]+%"><div>|data-(?:pos|rem|left)>[^<]*/g, ''); if (key === shown && panel.childElementCount) return; shown = key; if (tab === 'screen' && panel.dataset.tab === tab) patch(panel, html); else panel.innerHTML = html; panel.dataset.tab = tab
+    const key = html.replace(/value="\d+" data-seek|--p:[\d.]+%"><div>|data-(?:pos|rem|left)>[^<]*/g, ''); if (key === shown && panel.childElementCount) return; shown = key
+    // a full redraw of the tab you are on puts every list back at its top: where each one was scrolled to is kept and put back
+    const same = panel.dataset.tab === tab, scrolled = same ? [panel, ...panel.querySelectorAll<HTMLElement>('*')].filter((e) => e.scrollTop > 0 && e.className).map((e) => [e.className, e.scrollTop] as const) : []
+    if (tab === 'screen' && same) patch(panel, html); else panel.innerHTML = html; panel.dataset.tab = tab
+    for (const [c, y] of scrolled) { const e = panel.className === c ? panel : [...panel.querySelectorAll<HTMLElement>('*')].find((x) => x.className === c); if (e && e.scrollTop !== y) e.scrollTop = y }
     paintLiquid(); run(); const i = panel.querySelector<HTMLInputElement>('.hyt input'); if (i) i.value = keep; const d = panel.querySelector('details'); if (d && open) d.open = true
   }
   paint = () => {

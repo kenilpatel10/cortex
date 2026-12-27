@@ -1,9 +1,10 @@
 import type { PullRequest } from './models'
+import { postJson } from './http'
 
 /** Every outward action goes through here. Bridge writes carry the required header; nothing runs without an explicit confirm in the UI. */
 async function post(path: string, body: unknown): Promise<{ ok: boolean; tile?: string; error?: string }> {
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(body) })
+    const r = await postJson(path, body)
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; tile?: string; error?: string }
     return r.ok ? { ok: true, tile: j.tile } : { ok: false, error: j.error ?? `bridge ${r.status}` }
   } catch { return { ok: false, error: 'Bridge not reachable' } }
@@ -15,7 +16,7 @@ export const openUrl = (u: string) => { window.open(u, '_blank', 'noopener') }
 /** Real AI answer (read-only): the bridge runs the local Claude CLI over the snapshot we pass. */
 export async function askAI(question: string, context: string, signal?: AbortSignal, fast = false): Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }> {
   try {
-    const r = await fetch('/api/ask', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify({ question, context, ...(fast ? { fast } : {}) }), signal })
+    const r = await postJson('/api/ask', { question, context, ...(fast ? { fast } : {}) }, { signal })
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; text?: string; error?: string }
     return r.ok && j.ok ? { ok: true, text: j.text } : { ok: false, error: j.error ?? `bridge ${r.status}` }
   } catch { return signal?.aborted ? { ok: false, stopped: true } : { ok: false, error: 'Bridge not reachable' } }

@@ -1,13 +1,12 @@
 import { phone, pullPhone, type Phone } from '../core/phone'
-import { h } from './dom'
+import { esc, h } from './dom'
 import { li } from './lucide'
 
 /** Pair a phone: one click makes a code and shows it in the middle of the screen, with the address to open on the phone.
  *  It watches for the phone and says so when it connects. Opened from Preferences, or by `/prefs phone`. */
 export function mountPair(app: HTMLElement): void {
   const box = h('section', 'pairov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Pair your phone'); app.append(box)
-  let ph: Phone | null = null, had = 0, t = 0, done = '', err = ''
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+  let ph: Phone | null = null, had = 0, madeAt = 0, t = 0, done = '', err = ''
   const left = () => { const s = Math.max(0, Math.round(((ph?.until ?? 0) - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
   const draw = () => {
     const url = ph?.away || ph?.urls[0] || '', live = !!ph?.code
@@ -24,13 +23,15 @@ export function mountPair(app: HTMLElement): void {
   const tick = async () => {
     if (box.hidden || done) return; const n = box.querySelector('[data-left]'); if (n) n.textContent = left()
     const p = await pullPhone(); if (!p || box.hidden) return
-    if (p.phones.length > had) { done = p.phones[p.phones.length - 1]?.name ?? 'Your phone'; draw(); setTimeout(stop, 2600); return }
+    // the bridge keeps the last three phones, so a count cannot show the fourth: a code used up before its time, with a phone newer than the code, is a pairing too
+    const used = !!ph?.code && !p.code && Date.now() < (ph.until ?? 0), last = p.phones[p.phones.length - 1]
+    if (p.phones.length > had || (used && !!last && (last.seen ?? 0) >= madeAt)) { done = p.phones[p.phones.length - 1]?.name ?? 'Your phone'; draw(); setTimeout(stop, 2600); return }
     const was = !!ph?.code; ph = { ...p, code: p.code }; if (was !== !!p.code) draw()
   }
   const make = async () => {
     err = ''; let p = await pullPhone(); if (!p) { err = 'The Cortex bridge did not answer.'; return draw() }
     if (!p.on) p = await phone({ on: true }); if (!p?.on) { err = p?.error || 'The phone link could not be switched on.'; return draw() }
-    had = p.phones.length; ph = await phone({ code: true }); draw()
+    had = p.phones.length; madeAt = Date.now() - 1000; ph = await phone({ code: true }); if (!ph) err = 'The Cortex bridge did not answer.'; draw()
   }
   const open = () => { if (!box.hidden) return; box.hidden = false; ph = null; done = ''; draw(); void make(); clearInterval(t); t = window.setInterval(() => void tick(), 1000) }
   box.addEventListener('click', (e) => {

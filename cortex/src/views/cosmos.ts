@@ -1,6 +1,6 @@
 import { li } from '../ui/lucide'
 import { esc } from '../ui/dom'
-import { blockedPRs, headline, needsOwner, needsYou, staleReviews, type Row } from '../core/intel'
+import { blockedPRs, headline, needsOwner, needsYou } from '../core/intel'
 import { metrics } from '../core/metrics'
 import { notes, reminders } from '../core/memory'
 import type { OrgSnapshot } from '../core/models'
@@ -12,7 +12,7 @@ import type { OrgSnapshot } from '../core/models'
 const SICON = ['eye', 'alert', 'pr', 'items', 'user', 'term', 'link', 'edit']
 const grp = (t: string) => `<h4 class="sgrp">${t}</h4>`
 export function cosmosHtml(o: OrgSnapshot): string {
-  const m = metrics(o), need = needsYou(o), blocked = blockedPRs(o), stale = staleReviews(o), owner = needsOwner(o)
+  const m = metrics(o), need = needsYou(o), blocked = blockedPRs(o), owner = needsOwner(o)
   const hr = new Date().getHours(), first = (o.me ?? '').split(' ')[0] || 'there', term = o.terminals, waiting = term.filter((t) => t.state === 'waiting').length, working = term.filter((t) => t.state === 'working').length
   const repos = new Map<string, number>(); o.prs.forEach((p) => repos.set(p.repo, (repos.get(p.repo) ?? 0) + 1))
   const people = o.members.map((x) => ({ x, n: o.prs.filter((p) => p.authorId === x.id).length })).filter((q) => q.n)
@@ -28,17 +28,17 @@ export function cosmosHtml(o: OrgSnapshot): string {
     sat(6, repos.size, 'Repos', 'with open PRs', '', 'ask:open 5+ days', [...repos].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r, n]) => `${r.replace('motadata-itsm-', '')} · ${n} PRs`)),
     sat(7, mem.length + rem.length, 'Notes and reminders', 'Cortex remembers', '', 'ask:what do you remember', mem.slice(-2).map((x) => x.t.slice(0, 44)).concat(rem.slice(0, 1).map((r) => r.t.slice(0, 40)))),
   ]
-  const rows: (Row & { tone2: string })[] = [...need.slice(0, 3).map((r) => ({ ...r, tone2: 'warn' })), ...blocked.slice(0, 2).map((r) => ({ ...r, tone2: 'bad' })), ...stale.slice(0, 2).map((r) => ({ ...r, tone2: 'warn' })), ...owner.slice(0, 1).map((r) => ({ ...r, tone2: 'n' }))].slice(0, 7)
-  const top = rows[0]
-  const anchors = anchorsFor(o)
   const left = grp('Needs you') + sats.slice(0, 2).join('') + grp('Pipeline') + sats.slice(2, 4).join(''), right = grp('People') + sats.slice(4, 6).join('') + grp('Context') + sats.slice(6).join('')
-  void anchors
   return `<div class="home3d"><section class="hero"><div class="date">Cortex · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} · ${live ? 'live from Azure DevOps' : 'sample data'}</div><h2 class="hello">Good ${hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : 'evening'}, ${esc(first)}</h2><p class="verdict">${esc(headline(o))}</p></section>
     <svg class="links" id="links" aria-hidden="true"></svg><div class="col l">${left}</div><div class="col r">${right}</div></div>`
 }
 
 /** Which people each card points at in the brain: the ones its number is really about. */
-export function anchorsFor(o: OrgSnapshot): string[][] {
+const anchorMemo = new WeakMap<OrgSnapshot, string[][]>()
+/** Asked on every frame while the lines are drawn, so the answer is kept for as long as the same snapshot is on screen. */
+export function anchorsFor(o: OrgSnapshot): string[][] { let a = anchorMemo.get(o); if (!a) { a = anchorsOf(o); anchorMemo.set(o, a) } return a }
+function anchorsOf(o: OrgSnapshot): string[][] {
+  const topRepo = [...o.prs.reduce((m, p) => m.set(p.repo, (m.get(p.repo) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])[0]?.[0]
   const me = o.members.find((m) => m.name === o.me)?.id, uniq = (a: (string | undefined)[]) => [...new Set(a.filter(Boolean) as string[])].slice(0, 4)
   const byCount = (ids: string[]) => { const c = new Map<string, number>(); ids.forEach((i) => c.set(i, (c.get(i) ?? 0) + 1)); return [...c].sort((a, b) => b[1] - a[1]).map((x) => x[0]) }
   return [
@@ -48,7 +48,7 @@ export function anchorsFor(o: OrgSnapshot): string[][] {
     uniq(o.items.map((i) => i.assigneeId).concat(o.members.filter((m) => m.role === 'lead').map((m) => m.id))),
     uniq(o.teams.map((t) => t.leadId)),
     uniq([me, ...o.terminals.map((t) => t.memberId)]),
-    uniq(byCount(o.prs.filter((p) => p.repo === [...o.prs.reduce((m, p) => m.set(p.repo, (m.get(p.repo) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])[0]?.[0]).map((p) => p.authorId))),
+    uniq(byCount(o.prs.filter((p) => p.repo === topRepo).map((p) => p.authorId))),
     uniq([me]),
   ]
 }

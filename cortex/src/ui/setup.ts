@@ -1,6 +1,7 @@
-import { h } from './dom'
+import { esc as escText, h } from './dom'
 import { li } from './lucide'
 import { setModules } from '../core/triage'
+import { postJson } from '../core/http'
 
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
@@ -9,8 +10,10 @@ interface Conn { icon?: string; id: string; name: string; what: string; note: st
 interface Area { who: string; area: string; words: string }
 interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
 
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-const call = async (b?: unknown, check = false): Promise<State | null> => { try { const r = await fetch('/api/setup' + (check ? '?check=1' : ''), b ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) } : { cache: 'no-store' }); return r.ok ? ((await r.json()) as State) : null } catch { return null } }
+const esc = (s: unknown) => escText(String(s ?? ''))
+/** Where a home folder is on this kind of computer, for the examples in the path boxes. */
+const HOME_EG = /Win/.test(navigator.platform) ? 'C:\\Users\\you' : /Mac/.test(navigator.platform) ? '/Users/you' : '/home/you', SEP = HOME_EG.startsWith('/') ? '/' : '\\'
+const call = async (b?: unknown, check = false): Promise<State | null> => { try { const r = await (b ? postJson('/api/setup' + (check ? '?check=1' : ''), b) : fetch('/api/setup' + (check ? '?check=1' : ''), { cache: 'no-store' })); return r.ok ? ((await r.json()) as State) : null } catch { return null } }
 const ICON: Record<string, string> = { azure: 'pr', tfs: 'items', cadence: 'calendar', aos: 'board', keka: 'users', teams: 'message', deskdive: 'eye', phone: 'link' }
 /** "asset, ci:0.7" to the words the suggestions use. */
 const toModules = (l: Area[]) => l.map((a) => ({ owner: a.who, name: a.area || a.who, kw: a.words.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(.*?):\s*(0?\.\d+|1)$/.exec(x); return m ? { w: m[1]!.trim().toLowerCase(), wt: Number(m[2]) } : { w: x.toLowerCase(), wt: 1 } }) }))
@@ -83,12 +86,12 @@ export function mountSetup(app: HTMLElement): void {
       return `${lead}<div class="scl">${st.conns.map(connHtml).join('')}</div><div class="sa"><button class="act" data-check ${checking ? 'disabled' : ''}>${li('refresh', 14)} ${checking ? 'Checking…' : 'Check all again'}</button></div>` }
     if (tab === 'repos') return `<h3>Projects</h3><p class="slead">The folders of the code you work on. Cortex reads their branches and commits, and opens Claude terminals in them. Nothing in them is changed by adding them here.</p>
       <div class="srl">${st.repos.length ? st.repos.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('folder', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp bad">Folder not found</em>'}<button class="sx" data-rm="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button></div>`).join('') : '<p class="sempty">No folder added yet.</p>'}</div>
-      <label class="sf"><span>Add a folder</span><div class="srow"><input data-newrepo autocomplete="off" spellcheck="false" placeholder="/home/you/projects/app"><button class="act pri" data-addrepo>${li('plus', 14)} Add</button></div><small>The full path, starting with /</small></label>
+      <label class="sf"><span>Add a folder</span><div class="srow"><input data-newrepo autocomplete="off" spellcheck="false" placeholder="${HOME_EG}${SEP}projects${SEP}app"><button class="act pri" data-addrepo>${li('plus', 14)} Add</button></div><small>The full path, starting with /</small></label>
       <label class="sf"><span>What Cortex should know about your projects</span><div class="srow"><input data-notes autocomplete="off" maxlength="600" placeholder="For example: web is the Vue app, api is the Java backend" value="${esc(st.notes)}"><button class="act" data-savenotes>Save</button></div><small>Used when you ask for work in plain words, to pick the right project</small></label>
       ${st.folders ? `<h4 class="sh4">Where Cortex looks and works</h4><p class="slead">When you name a project that is not in the list above, Cortex looks for a folder of that name here. Every branch it works on gets its own folder in the work folder, so your own copies stay as they are.</p>
       <div class="srl">${st.folders.roots.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('search', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp">Not on this computer</em>'}${st!.folders!.fixed ? '' : `<button class="sx" data-rmroot="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button>`}</div>`).join('')}</div>
-      ${st.folders.fixed ? '<p class="snote">These are set by an environment variable (CORTEX_ROOTS, CORTEX_WORK) on this computer, so they cannot be changed here.</p>' : `<label class="sf"><span>Add a folder to look in</span><div class="srow"><input data-newroot autocomplete="off" spellcheck="false" placeholder="/home/you/projects"><button class="act" data-addroot>${li('plus', 14)} Add</button></div><small>The folder that holds your project folders</small></label>
-      <label class="sf"><span>Work folder</span><div class="srow"><input data-work autocomplete="off" spellcheck="false" placeholder="/home/you/cortex-work" value="${esc(st.folders.work)}"><button class="act" data-savework>Save</button></div><small>Cortex makes it when it is first needed</small></label>`}` : ''}${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+      ${st.folders.fixed ? '<p class="snote">These are set by an environment variable (CORTEX_ROOTS, CORTEX_WORK) on this computer, so they cannot be changed here.</p>' : `<label class="sf"><span>Add a folder to look in</span><div class="srow"><input data-newroot autocomplete="off" spellcheck="false" placeholder="${HOME_EG}${SEP}projects"><button class="act" data-addroot>${li('plus', 14)} Add</button></div><small>The folder that holds your project folders</small></label>
+      <label class="sf"><span>Work folder</span><div class="srow"><input data-work autocomplete="off" spellcheck="false" placeholder="${HOME_EG}${SEP}cortex-work" value="${esc(st.folders.work)}"><button class="act" data-savework>Save</button></div><small>Cortex makes it when it is first needed</small></label>`}` : ''}${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
     if (tab === 'areas') return `<h3>Team areas</h3><p class="slead">Who owns which part of the product. When a new ticket comes in, Cortex suggests the owner whose words appear in it, and shows that as the reason. Leave it empty and suggestions use code history and past tickets only. A word that should count less gets a number after it, like widget:0.6.</p>
       <div class="sal">${areas.length ? `<div class="sar head"><span>Person</span><span>Area</span><span>Words in a ticket, with commas</span><span></span></div>` : '<p class="sempty">No area added yet.</p>'}${areas.map((a, i) => `<div class="sar" data-i="${i}"><input data-a="who" aria-label="Person" placeholder="Name" value="${esc(a.who)}"><input data-a="area" aria-label="Area" placeholder="Reports" value="${esc(a.area)}"><input data-a="words" aria-label="Words" placeholder="report, dashboard, widget" value="${esc(a.words)}"><button class="sx" data-rma="${i}" aria-label="Remove this row">${li('x', 14)}</button></div>`).join('')}</div>
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
@@ -99,8 +102,12 @@ export function mountSetup(app: HTMLElement): void {
       ${limits.length ? `<p class="snote">${li('alert', 14)} Without them on this computer: ${esc(limits.join('; '))}. Everything else — pull requests and reviews, tickets, the team, your day — works as usual.</p>` : ''}
       <div class="srl">${st.tools ? st.tools.map((t) => `<div class="sr${t.ok || t.optional ? '' : ' bad'}"><i>${li(t.ok ? 'check-circle' : t.optional ? 'circle' : 'alert', 16)}</i><span class="st"><b>${esc(t.name)}${t.optional && !t.ok ? ' <u class="sopt">optional</u>' : ''}</b><small>${esc(t.fix || t.what)}</small></span><em class="sp ${t.ok ? 'ok' : t.optional ? '' : 'bad'}">${esc(t.text)}</em></div>`).join('') : '<p class="sempty">Checking…</p>'}</div>`
   }
+  // What you typed and did not save yet, by the place of its box. Setup is drawn again on its own (a check that came back, a browser sign-in that moved on),
+  // and without this every such moment would empty the box you are typing in.
+  const typed = new Map<string, string>()
+  const selOf = (t: HTMLElement): string => { const d = t.dataset, c = t.closest<HTMLElement>('[data-c]')?.dataset.c; return d.f && c ? `[data-c="${c}"] [data-f="${d.f}"]` : d.p ? `[data-p="${d.p}"]` : d.newrepo !== undefined ? '[data-newrepo]' : d.newroot !== undefined ? '[data-newroot]' : d.work !== undefined ? '[data-work]' : d.notes !== undefined ? '[data-notes]' : '' }
   const draw = () => {
-    const keepFocus = (document.activeElement as HTMLElement | null)?.dataset
+    const act = document.activeElement as HTMLInputElement | null, at = act && box.contains(act) && act.tagName === 'INPUT' ? selOf(act) : '', caret = at ? [act!.selectionStart, act!.selectionEnd] as const : null
     const i = stepAt(), last = i === WIZ.length - 1
     const nav = wizard()
       ? WIZ.map((id, n) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="wstep${n < i ? ' wdone' : ''}${tab === id ? ' won' : ''}"><b>${n < i ? li('check', 13) : n + 1}</b><span>${WIZ_META[id]}</span></button>`).join('')
@@ -115,7 +122,8 @@ export function mountSetup(app: HTMLElement): void {
       <nav role="tablist" aria-label="Setup sections">${nav}</nav>
       <div class="setb" role="tabpanel">${body()}</div>
       <footer>${foot}</footer></div>`
-    if (keepFocus?.f || keepFocus?.p) (box.querySelector<HTMLElement>(keepFocus.f ? `[data-f="${keepFocus.f}"]` : `[data-p="${keepFocus.p}"]`))?.focus()
+    for (const [sel, v] of typed) { const i = box.querySelector<HTMLInputElement>(sel); if (i) i.value = v }
+    if (at) { const i = box.querySelector<HTMLInputElement>(at); if (i) { i.focus(); try { if (caret) i.setSelectionRange(caret[0], caret[1]) } catch { /* this kind of box has no caret to set */ } } }
   }
   const take = (s: State | null, keepChecks = true) => {
     if (!s) { down = !st; return false }
@@ -133,29 +141,31 @@ export function mountSetup(app: HTMLElement): void {
     const r = await conn(JSON.stringify({ id }))
     if (!r?.ok || !r.url) { capId = ''; capMsg = ''; bad = r?.why || 'Cortex could not start the browser connect.'; return draw() }
     window.open(r.url, '_blank', 'noopener')
-    capMsg = `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`; draw()
+    const desk = !!(window as unknown as { cortexDesktop?: unknown }).cortexDesktop, here = `Sign in to ${r.host} in the window that opened — Cortex connects it by itself.` // the desktop app opens its own sign-in window: no helper in Chrome needed
+    capMsg = desk ? here : `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`; draw()
     for (let n = 0; n < 60; n++) {
       await new Promise((f) => setTimeout(f, 2000)); if (capId !== id) return // the user closed Setup or started another
       const s = await conn('?id=' + encodeURIComponent(id)); if (!s) continue
       if (s.done) { capId = ''; capMsg = ''; note = `${st?.conns.find((c) => c.id === id)?.name ?? 'It'} is connected`; take(await call()); draw(); return void check() }
       if (s.error) { capId = ''; capMsg = ''; bad = s.error; return draw() }
-      capMsg = s.helper === false && n > 1 ? 'Waiting for the Cortex helper in Chrome. Install it (Preferences, or the Teams step) and sign in to the service.' : `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`
+      capMsg = desk ? here : s.helper === false && n > 1 ? 'Waiting for the Cortex helper in Chrome. Install it (Preferences, or the Teams step) and sign in to the service.' : `Opened ${r.host}. Sign in there and leave the tab open — Cortex connects it by itself.`
       if (capId === id) draw()
     }
-    capId = ''; capMsg = ''; bad = 'No sign-in came through. Check that the Cortex helper is installed in Chrome and that you signed in.'; draw()
+    capId = ''; capMsg = ''; bad = desk ? 'No sign-in came through. Press the button again and sign in in the window that opens.' : 'No sign-in came through. Check that the Cortex helper is installed in Chrome and that you signed in.'; draw()
   }
   const save = async (b: unknown, key: string, done = 'Saved'): Promise<boolean> => {
     busy = key; bad = ''; note = ''; draw(); const s = await call(b); busy = ''
     if (!s) { bad = 'Cortex could not save that. Its helper program did not answer.'; draw(); return false }
     if (s.ok === false) { bad = s.why ?? 'That could not be saved.'; draw(); return false }
     if (s.restart) restart = true
-    take(s); note = done; draw(); return true
+    take(s); note = done; typed.clear(); draw(); return true
   }
   const show = async (to?: string) => { box.hidden = false; if (to) tab = to; bad = ''; note = ''; sure = ''; draw(); if (take(await call())) { if (!st!.done) tab = to ?? 'you'; draw(); void check() } else draw() }
-  const hide = () => { box.hidden = true; capId = ''; capMsg = '' } // a pending browser connect stops when Setup is closed
+  // a pending browser connect stops when Setup is closed
+  const hide = () => { box.hidden = true; capId = ''; capMsg = ''; typed.clear() }
 
   box.addEventListener('input', (e) => {
-    const t = e.target as HTMLInputElement, row = t.closest<HTMLElement>('.sar')
+    const t = e.target as HTMLInputElement, row = t.closest<HTMLElement>('.sar'), sel = selOf(t); if (sel) typed.set(sel, t.value)
     if (row && t.dataset.a) { const a = areas[Number(row.dataset.i)]; if (a) { a[t.dataset.a as keyof Area] = t.value; if (!dirtyAreas) { dirtyAreas = true; box.querySelector<HTMLButtonElement>('[data-savea]')?.removeAttribute('disabled') } } }
   })
   box.addEventListener('keydown', (e) => {

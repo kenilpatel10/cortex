@@ -10,6 +10,7 @@ import { openUrl } from '../core/actions'
 import { chats, readMessage } from '../core/teams'
 import { myItems } from '../core/triage'
 import type { OrgSnapshot, PullRequest } from '../core/models'
+import { postJson } from '../core/http'
 
 /**
  * Ask commands: type "/" for a menu. Every command answers from your own data, instantly. /plan and /log go to My Day (they use the AI to read your sentence), and /log also sends the entry to Cadence.
@@ -97,7 +98,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'chrome': { if (!a) return { kind: 'text', text: 'Say what to open, for example `/chrome github.com` or `/chrome vue 3 suspense`.' }; const site = /^(https?:\/\/\S+|[\w-]+(\.[\w-]+)+(\/\S*)?|localhost(:\d+)?(\/\S*)?)$/i.test(a), u = site ? (/^https?:/i.test(a) ? a : (/^localhost/i.test(a) ? 'http://' : 'https://') + a) : 'https://www.google.com/search?q=' + encodeURIComponent(a); return { run: () => openUrl(u), text: site ? `Opening ${a}.` : `Searching the web for “${a}”.` } }
     case 'youtube': return a ? { run: () => openUrl('https://www.youtube.com/results?search_query=' + encodeURIComponent(a)), text: `Searching YouTube for “${a}”.` } : { kind: 'text', text: 'Say what to look for, for example `/youtube lofi`.' }
     case 'play': return { wait: media(/^next|skip/.test(low) ? 'Next' : /^(back|prev)/.test(low) ? 'Previous' : 'PlayPause', /^(pause|stop)/.test(low) ? 'pause' : /^(play|resume)/.test(low) ? 'play' : undefined).then((t): Answer => ({ kind: 'text', text: t })), text: 'One moment…' }
-    case 'folder': return a ? { wait: fetch('/api/folder', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify({ repo: a }) }).then((r) => r.json()).then((r: { ok?: boolean; name?: string }): Answer => ({ kind: 'text', text: r.ok ? `Opened the ${r.name} folder.` : `I don't know a project called “${a}”. Type \`/status\` to see the names.` })).catch((): Answer => ({ kind: 'text', text: 'The bridge is not reachable.' })), text: 'Opening…' } : { kind: 'text', text: 'Say which project, for example `/folder frontend`.' }
+    case 'folder': return a ? { wait: postJson('/api/folder', { repo: a }).then((r) => r.json()).then((r: { ok?: boolean; name?: string }): Answer => ({ kind: 'text', text: r.ok ? `Opened the ${r.name} folder.` : `I don't know a project called “${a}”. Type \`/status\` to see the names.` })).catch((): Answer => ({ kind: 'text', text: 'The bridge is not reachable.' })), text: 'Opening…' } : { kind: 'text', text: 'Say which project, for example `/folder frontend`.' }
     case 'test': return a ? { kind: 'text', text: 'This opens a new Claude terminal that runs the tests and reports what fails. It is told not to change files.', acts: [{ type: 'test', text: a }] } : { kind: 'text', text: 'Say which project, for example `/test frontend`.' }
     case 'status': return { text: 'Checking…', wait: fetch('/api/status').then((r) => r.json()).then((s: { disk: { free: number; total: number }; mem: { free: number; total: number }; load: number; cores: number; up: number; repos: string[] }): Answer => {
       const g = (n: number) => (n / 1e9).toFixed(0) + ' GB', bad = (o.sources ?? []).filter((x) => x.state !== 'ok')

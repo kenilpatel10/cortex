@@ -1,9 +1,10 @@
 import { addNote, addReminder, onMemory, reminders } from './memory'
 import { onAlert } from './notify'
 import { onWater, setWater, water } from './water'
+import { postJson } from './http'
 /** The computer's side of the phone link: keeps water equal on both, and files what you captured on the phone. Only talks to the bridge, and only while the link is on. */
 export interface Phone { /** How many phones get notifications while their app is closed. */ push?: number; on: boolean; work?: boolean; /** What was asked on the phone and here, newest last. */ talk?: { at: number; by: string; you: string; say: string }[]; /** May a phone start and steer a task on this computer's screen. */ desk?: boolean; /** The secure address that works away from home, when Tailscale is set up. */ away?: string; error?: string; urls: string[]; code: string | null; until?: number; phones: { name: string; seen: number }[]; water: { n: number; date: string; goal: number; last: number } | null; seq: number; inbox: { id: string; kind: 'note' | 'idea' | 'remind' | 'log' | 'plan'; t: string; at?: number }[] }
-const call = async (b?: unknown): Promise<Phone | null> => { try { const r = await fetch('/api/phone', b ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) } : { cache: 'no-store' }); return r.ok ? ((await r.json()) as Phone) : null } catch { return null } }
+const call = async (b?: unknown): Promise<Phone | null> => { try { const r = await (b ? postJson('/api/phone', b) : fetch('/api/phone', { cache: 'no-store' })); return r.ok ? ((await r.json()) as Phone) : null } catch { return null } }
 let seq = -1, on = false, work = false, mine = ''
 const key = () => { const w = water(); return `${w.date}|${w.n}|${w.goal}` }
 const push = async () => { if (!on || key() === mine) return; mine = key(); const w = water(), p = await call({ water: { n: w.n, date: w.date, goal: w.goal, last: w.last } }); if (p) seq = p.seq }

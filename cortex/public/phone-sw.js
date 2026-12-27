@@ -20,3 +20,12 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close(); const d = e.notification.data || {}, a = e.action && (d.acts || []).find((x) => String(x.a) === e.action)
   e.waitUntil(a ? press(d, a) : open(d.tab || 'brain'))
 })
+// The page itself (never anything under /p/, and never this phone's key) is kept after each successful load, so Cortex still opens when your computer cannot be reached:
+// what you write then waits on the phone and is sent when the computer answers again. The network is always asked first; the copy is only for when it fails.
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== self.location.origin || u.pathname.startsWith('/p/') || u.pathname === '/_k') return
+  e.respondWith(fetch(e.request).then((r) => {
+    if (r.ok && r.type === 'basic') { const copy = r.clone(); e.waitUntil(caches.open('cx-shell').then(async (c) => { await c.delete(u.pathname); await c.put(u.pathname, copy); const k = await c.keys(); for (const old of k.slice(0, Math.max(0, k.length - 30))) await c.delete(old) })) }
+    return r
+  }, () => caches.open('cx-shell').then((c) => c.match(u.pathname)).then((r) => r || Response.error())))
+})

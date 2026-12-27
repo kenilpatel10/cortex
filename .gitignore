@@ -5,6 +5,7 @@ dist/
 .env*
 
 # this computer only
+.DS_Store
 .scratch/
 .gitnexus/
 bridge/repos.json

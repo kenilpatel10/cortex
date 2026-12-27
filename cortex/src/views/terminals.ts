@@ -4,6 +4,9 @@ import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
 import { patch } from '../ui/patch'
 import { register } from './registry'
+import { reserveKeys } from '../ui/keys'
+import { postJson } from '../core/http'
+import { termWriter } from '../core/termwrite'
 import type { Terminal as XTerm } from '@xterm/xterm'
 
 /**
@@ -25,7 +28,7 @@ interface Pick { id: string; name: string }
 /** What the New terminal form offers: read from the bridge, so only what is really on this computer. */
 interface Opts { agents: string[]; folders: { name: string; path: string }[]; modes: Pick[]; models: Pick[]; tools: Pick[] }
 interface N { id: string; kind: 'frame' | 'tile'; x: number; y: number; vx: number; vy: number; r: number; fx?: number; fy?: number }
-const POST = (path: string, body: unknown) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(body) }).then(async (r) => ({ ok: r.ok, j: (await r.json().catch(() => ({}))) as { error?: string } }))
+const POST = (path: string, body: unknown) => postJson(path, body).then(async (r) => ({ ok: r.ok, j: (await r.json().catch(() => ({}))) as { error?: string } }), () => ({ ok: false, j: { error: 'Cortex could not reach its helper program.' } as { error?: string } }))
 const bucket = (s: string) => (s === 'waiting' || s === 'failed' || s === 'blocked' ? 'attention' : s === 'working' ? 'working' : s === 'done' ? 'done' : 'idle')
 const COL: Record<string, string> = { attention: '#ffb454', working: '#6aa9ff', fresh: '#3ddc97', done: '#b08cff', idle: '#7b8fa5' }
 const LABEL: Record<string, string> = { attention: 'needs you', working: 'working', fresh: 'just finished', done: 'done earlier', idle: 'idle' }
@@ -49,6 +52,8 @@ register({
     const lean = store.get('settings').home === 'lean'
     let term: XTerm | null = null, lastShot = '', note = '', closeAsk = false
     let making = false, opts: Opts | null = null, panel: '' | 'rename' | 'more' = ''
+    // gone: this screen was left, and an answer still on its way must not draw or open a stream. loadErr: Hivemind's list could not be read (not the same as an empty list)
+    let gone = false, loadErr = false, sending = false
 
     const info = (t: GTile) => store.get('org')?.terminals.find((x) => x.id === t.tile)
     const colorOf = (t: GTile) => colorBy === 'agent' ? PAL[hash(t.agent ?? t.kind) % PAL.length]! : colorBy === 'folder' ? PAL[hash(t.frame) % PAL.length]! : COL[kindOf(t)]!
@@ -57,7 +62,9 @@ register({
 
     const load = async () => {
       try {
-        const g = (await (await fetch('/api/hive/graph')).json()) as { frames: GFrame[]; tiles: GTile[] }
+        const res = await fetch('/api/hive/graph'), g = (res.ok ? await res.json() : null) as { frames: GFrame[]; tiles: GTile[] } | null; if (gone) return
+        if (!g) { loadErr = true; if (mode === 'full' && !tiles.length) { if (!el.querySelector('.tb')) drawBench(); else drawSide() } return }
+        loadErr = false
         frames = g.frames ?? []; tiles = (g.tiles ?? []).filter((t) => t.kind !== 'tool').map((t) => ({ ...t, name: t.name || t.tile, state: t.state || 'idle' }))
         for (const t of tiles) { const prev = lastState.get(t.tile), i = info(t); if (prev === 'working' && bucket(t.state) !== 'working') finishedAt.set(t.tile, Date.now()); else if (prev === undefined && t.state === 'done' && i?.since) { const ms = i.since < 1e11 ? i.since * 1000 : i.since; if (Date.now() - ms < FRESH_MS) finishedAt.set(t.tile, ms) } lastState.set(t.tile, t.state) }
         const old = new Map(nodes.map((n) => [n.id, n])), next: N[] = []
@@ -68,7 +75,7 @@ register({
         if (!picked && !making && tiles.length) { picked = true; const first = [...tiles].sort((a, b) => RANK[kindOf(a)]! - RANK[kindOf(b)]!)[0]!; if (RANK[kindOf(first)]! <= 2) { open(first.tile); return } }
         if (mode === 'map') { if (changed || !svg) { drawMap(); kick(changed ? 0.6 : 0.1) } else restyle() } else { if (!el.querySelector('.tb')) drawBench(); else { drawSide(); drawHead() } if (making) return; if (sel && !tiles.some((t) => t.tile === sel) && el.querySelector('#ccterm')) { sel = ''; drawMain() } else if (sel && tiles.some((t) => t.tile === sel) && !el.querySelector('#ccterm')) drawMain() }
         if (Date.now() - saidAt > 6000) { saidAt = Date.now(); void fetch('/api/local').then((x) => x.json()).then((j: { sessions?: { tile: string; line?: string; since?: number }[] }) => { for (const x of j.sessions ?? []) said.set(x.tile, { line: x.line, since: x.since }); if (mode === 'full') drawSide() }).catch(() => { /* names and states still show */ }) }
-      } catch (e) { console.error("cc load", e) }
+      } catch (e) { console.error("cc load", e); if (gone) return; loadErr = true; if (mode === 'full' && !tiles.length) { if (!el.querySelector('.tb')) drawBench(); else drawSide() } }
     }
     /** State changes (idle -> working) repaint colours without rebuilding or re-laying out the map. */
     const restyle = () => {
@@ -145,7 +152,7 @@ register({
       const gs = shownTiles()
       patch(side, gs.map((g) => { const shut = folded.has(g.id) && !query, hot = g.ts.filter((t) => RANK[kindOf(t)]! <= 1).length
         return `<section class="tbg"><button class="tbgh" data-fold="${esc(g.id)}" aria-expanded="${!shut}"><i class="car"></i><b>${esc(short(frameName(g.id)))}</b>${hot ? `<em class="hot">${hot} active</em>` : ''}<span>${g.ts.length}</span></button>${shut ? '' : g.ts.map((t) => { const k = kindOf(t), s = said.get(t.tile), at = sinceOf(t), line = (s?.line ?? '').trim()
-          return `<button class="tbr ${k}${t.tile === sel ? ' on' : ''}" data-open="${esc(t.tile)}" style="--c:${COL[k]}" role="option" aria-selected="${t.tile === sel}"><i class="d"></i><span><b>${esc(t.name)}</b><small>${esc(line || `${LABEL[k]} · ${t.agent ?? t.kind}`)}</small></span>${at ? `<em>${ago(at)}</em>` : ''}</button>` }).join('')}</section>` }).join('') || `<p class="tbnone">${tiles.length ? 'No session matches. Clear the search or the filter.' : 'No sessions are open in Hivemind.'}</p>`)
+          return `<button class="tbr ${k}${t.tile === sel ? ' on' : ''}" data-open="${esc(t.tile)}" style="--c:${COL[k]}" role="option" aria-selected="${t.tile === sel}"><i class="d"></i><span><b>${esc(t.name)}</b><small>${esc(line || `${LABEL[k]} · ${t.agent ?? t.kind}`)}</small></span>${at ? `<em>${ago(at)}</em>` : ''}</button>` }).join('')}</section>` }).join('') || `<p class="tbnone">${tiles.length ? 'No session matches. Clear the search or the filter.' : loadErr ? 'Cortex could not read the sessions from Hivemind. It tries again by itself.' : 'No sessions are open in Hivemind.'}</p>`)
     }
     const drawBench = () => {
       svg = null; el.innerHTML = `<div class="tb"><aside class="tbs"><div class="tbh"><span class="cct">Terminals</span><span class="sp"></span><button class="cct2 tbnew" data-new title="Start a new terminal (n)">+ New</button>${lean ? '' : '<button class="cct2" data-map title="Picture of folders and sessions">Map</button>'}</div><input class="ccq" placeholder="Search sessions or folders" aria-label="Search sessions" value="${esc(query)}"><div class="tbf"></div><div class="tbl" role="listbox" aria-label="Sessions"></div><p class="tbk"><kbd>↑</kbd><kbd>↓</kbd> move between sessions <kbd>n</kbd> new</p></aside><section class="tbm"></section></div>`
@@ -210,7 +217,7 @@ register({
     }
     const mountTerm = async () => {
       const host = el.querySelector<HTMLElement>('#ccterm'); if (!host) return
-      const { Terminal } = await import('@xterm/xterm'); if (mode !== 'full' || !el.contains(host)) return
+      const { Terminal } = await import('@xterm/xterm'); if (gone || mode !== 'full' || !el.contains(host)) return
       term?.dispose(); lastShot = ''
       term = new Terminal({ cols: 120, rows: 30, fontSize: 13, fontFamily: 'ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, monospace', scrollback: 4000, cursorBlink: true, disableStdin: false, allowProposedApi: true, theme: { background: '#0b0f17', foreground: '#d6e2f3', cursor: '#0b0f17' } })
       term.open(host); startLive()
@@ -234,7 +241,7 @@ register({
       es.onerror = () => { if (!liveOk) fallback() }
       // only what you type or paste goes to the session: the answers a terminal gives by itself to questions in the output (its type, cursor place, colours, focus) are not yours and are dropped
       const AUTO = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\d+(?:;\d+)*t|\x1b\[[IO]|\x1b\][\d;]+[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
-      t.onData((d) => { if (liveOk && !AUTO.test(d)) void fetch('/api/term/write', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify({ tile: id, data: d }) }) })
+      const write = termWriter(id); t.onData((d) => { if (liveOk && !AUTO.test(d)) write(d) })
     }
     /** Draw the terminal at its real size (e.g. 208 columns) and scale the whole thing to fit the panel, so no part is ever cut off. */
     const fitTerm = () => {
@@ -316,7 +323,10 @@ register({
     const onSubmit = async (e: Event) => { e.preventDefault(); const f = e.target as HTMLFormElement
       if (f.classList.contains('tbn')) { await startNew(f); return }
       if (f.dataset.form === 'rename') { const name = String(new FormData(f).get('name') ?? '').trim(); if (!name) return; const r = await POST('/api/term', { op: 'rename', tile: sel, name }); if (r.ok) { panel = 'rename'; void drawPanel('rename'); await load(); say('Renamed.') } else say('Failed: ' + (r.j.error ?? '')); return }
-      const inp = f.querySelector<HTMLInputElement>('input:not([type])'); if (!inp?.value.trim()) return; const r = await POST('/api/send', { tile: sel, text: inp.value.trim(), interrupt: f.querySelector<HTMLInputElement>('[data-int]')?.checked }); if (r.ok) { inp.value = ''; say('Sent.') } else say('Could not send: ' + (r.j.error ?? 'bridge error')) }
+      // one at a time: a second Enter while the first is on its way would send the same text twice
+      const inp = f.querySelector<HTMLInputElement>('input:not([type])'), text = inp?.value.trim(); if (!inp || !text || sending) return; sending = true
+      const r = await POST('/api/send', { tile: sel, text, interrupt: f.querySelector<HTMLInputElement>('[data-int]')?.checked }); sending = false
+      if (r.ok) { if (inp.value.trim() === text) inp.value = ''; say('Sent.') } else say('Could not send: ' + (r.j.error ?? 'bridge error')) }
     const onInput = (e: Event) => { const t = e.target as HTMLInputElement; if (t.classList.contains('ccq')) { query = t.value.toLowerCase(); if (mode === 'full') return drawSide(); const pos = t.selectionStart; drawMap(); const q = el.querySelector<HTMLInputElement>('.ccq'); q?.focus(); q?.setSelectionRange(pos, pos) } }
     const onChange = (e: Event) => { const n = (e.target as HTMLSelectElement).name; if (n === 'folder' || n === 'agent') onPick(); else if (n === 'resume') onResume() }
     const tipFor = (n: N) => { if (n.kind === 'frame') { const f = frames.find((x) => x.id === n.id), k = tiles.filter((t) => t.frame === n.id); return `<b>${esc(f?.name ?? '')}</b><span>${k.length} sessions · click to show only this folder</span>` } const t = tiles.find((x) => x.tile === n.id); if (!t) return ''; const i = info(t); return `<b>${esc(t.name)}</b><span>${esc(t.state)} · ${esc(frameName(t.frame))} · ${esc(t.agent ?? t.kind)}${i?.since ? ' · up ' + ago(i.since < 1e11 ? i.since * 1000 : i.since) : ''}</span><em>Click to open its terminal</em>` }
@@ -343,7 +353,8 @@ register({
     }
     el.addEventListener('click', onClick); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput); el.addEventListener('change', onChange); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); el.addEventListener('pointerdown', onDown); el.addEventListener('wheel', onWheel, { passive: false }); addEventListener('keydown', onKey, true)
     const ro = new ResizeObserver(() => { if (mode === 'full') fitTerm() }); ro.observe(el)
+    const freeKeys = reserveKeys(['n', 'j', 'k'])
     drawBench(); void load(); timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 3000)
-    return { unmount() { clearInterval(timer); stopLive(); cancelAnimationFrame(raf); term?.dispose(); tip.remove(); removeEventListener('resize', onResize); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); ro.disconnect(); clearInterval(chatTimer); el.remove() } }
+    return { unmount() { gone = true; clearInterval(timer); stopLive(); cancelAnimationFrame(raf); term?.dispose(); tip.remove(); removeEventListener('resize', onResize); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); freeKeys(); ro.disconnect(); clearInterval(chatTimer); el.remove() } }
   },
 })

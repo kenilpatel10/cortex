@@ -197,8 +197,9 @@ register({
     const paint = () => { seg.innerHTML = `<button role="tab" data-pm="cast" aria-selected="${mode === 'cast'}">Cast</button><button role="tab" data-pm="roster" aria-selected="${mode === 'roster'}">Details</button><button role="tab" data-pm="graph" aria-selected="${mode === 'graph'}">Graph</button>` }
     const run = () => { cur?.unmount(); holder.innerHTML = ''; holder.className = 'pwrap ' + mode; cur = mode === 'cast' ? mountCast(holder) : mode === 'roster' ? mountRoster(holder) : mountGraph(holder); paint() }
     seg.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pm]'); if (!b || b.dataset.pm === mode) return; mode = b.dataset.pm as typeof mode; localStorage.setItem(KEY, mode); run() })
-    const onKey = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'v' && !e.metaKey && !e.ctrlKey && !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) { mode = mode === 'cast' ? 'roster' : mode === 'roster' ? 'graph' : 'cast'; localStorage.setItem(KEY, mode); run() } }
-    addEventListener('keydown', onKey); run()
-    return { unmount() { removeEventListener('keydown', onKey); cur?.unmount(); holder.remove(); seg.remove() } }
+    const onKey = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'v' && !e.metaKey && !e.ctrlKey && !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) { mode = mode === 'cast' ? 'roster' : mode === 'roster' ? 'graph' : 'cast'; localStorage.setItem(KEY, mode); e.stopImmediatePropagation(); run() } }
+    // in the capture phase, and nothing after it: on this screen V changes the picture, it does not also open the microphone
+    addEventListener('keydown', onKey, true); run()
+    return { unmount() { removeEventListener('keydown', onKey, true); cur?.unmount(); holder.remove(); seg.remove() } }
   },
 })

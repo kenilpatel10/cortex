@@ -103,7 +103,7 @@ export const findTeam = (o: OrgSnapshot, q: string) => { const s = q.toLowerCase
 /** An action the AI suggested. Nothing happens until the lead presses Approve; plan, note and remind stay in this app; log also sends the entry to Cadence, as the Log box always does; test opens a Claude terminal that runs a project's tests. */
 export interface Proposal { type: 'plan' | 'log' | 'note' | 'remind' | 'test'; text: string; state?: 'working' | 'done' | 'failed' | 'dismissed' | 'undone'; ref?: string }
 export type Answer =
-  | { kind: 'text'; text: string; pending?: boolean; src?: string; acts?: Proposal[] }
+  | { kind: 'text'; text: string; pending?: boolean; src?: string; acts?: Proposal[]; /** The rules did not recognise the question: only the AI can answer it. */ unknown?: boolean }
   | { kind: 'sections'; text: string; sections: Section[]; src?: string }
   | { kind: 'status'; text: string; target: { kind: Kind; id: string }; pairs: [string, string][] }
   | { kind: 'go'; text: string; view: string }
@@ -175,7 +175,7 @@ export function answer(o: OrgSnapshot, input: string, events: ActivityEvent[] = 
   const wsReq = /\b(workspace|laptop)\b/.test(low)
   const m = findMember(o, stripped || low); if (m) return wsReq ? { kind: 'workspace', text: `Opening ${m.name}'s laptop.`, id: m.id } : { kind: 'status', text: `${m.name}: ${o.teams.find((t) => t.id === m.teamId)?.name ?? ''}`, target: { kind: 'member', id: m.id }, pairs: entityBrief(o, 'member', m.id) }
   const t = findTeam(o, stripped || low); if (t) return { kind: 'status', text: `${t.name} team`, target: { kind: 'team', id: t.id }, pairs: entityBrief(o, 'team', t.id) }
-  return { kind: 'text', text: 'I answer from your Azure, terminal and team data using simple rules, and I did not recognise that. Try: “brief me”, “who is blocked”, “status of Adarsh”, “status of 50997”, “ask Dev for status on 442”, “review 442”, or “show the office”.' }
+  return { kind: 'text', unknown: true, text: 'I answer from your Azure, terminal and team data using simple rules, and I did not recognise that. Try: “brief me”, “who is blocked”, “status of Adarsh”, “status of 50997”, “ask Dev for status on 442”, “review 442”, or “show the office”.' }
 }
 
 // ---- Brain: what each dot and arc means ----

@@ -2,6 +2,7 @@ import { store } from './store'
 import { myItems } from './triage'
 import { pushLocal } from './notify'
 import { openUrl } from './actions'
+import { postJson } from './http'
 
 /** Teams in Cortex: the chat list from the last snapshot, kept fresh by Teams' own desktop notifications. Read only. */
 interface Raw { id: string; at: number; title: string; text: string; cid?: string; tag?: boolean }
@@ -22,11 +23,13 @@ const URGENT = /\b(urgent(ly)?|asap|immediate(ly)?|right away|blocker|blocked|st
 const ASKS = /\b(please|pls|plz|kindly|need you|can you|could you|waiting (for|on) you|approve|approval|confirm|your (input|view|review))\b/i
 const CUSTOMER = /\b(bank|client|customer|outage)\b/i
 /** Why a message matters, in plain words. Three points or more counts as important. */
+/** A name inside a pattern, with its signs taken literally ("C++", "(QA)"). */
+export const rxEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function weigh(chat: { name: string; direct: boolean; star: boolean }, text: string, tag = false): { score: number; why: string[]; tagged: boolean } {
   if (/^You:/.test(text)) return { score: 0, why: [], tagged: false }
   const o = store.get('org'), me = (o?.me ?? '').split(' ')[0] ?? '', why: string[] = []; let s = 0; const add = (n: number, w: string) => { s += n; why.push(w) }
   if (chat.star) add(3, 'Starred chat')
-  const named = me.length > 2 && new RegExp(`\\b${me}\\b`, 'i').test(text) && !chat.direct, tagged = tag || named || (!chat.direct && /\bmentioned you\b/i.test(chat.name + ' ' + text))
+  const named = me.length > 2 && new RegExp(`\\b${rxEsc(me)}\\b`, 'i').test(text) && !chat.direct, tagged = tag || named || (!chat.direct && /\bmentioned you\b/i.test(chat.name + ' ' + text))
   if (tagged) add(4, tag ? 'Tagged you' : 'Mentions you'); else if (/\b(everyone|@all|@team)\b/i.test(text)) add(1, 'To everyone')
   if (chat.direct) { add(3, 'Sent to you'); if (/\?/.test(text)) add(1, 'A question') } else if (/\?/.test(text) && s) add(1, 'A question')
   if (URGENT.test(text)) add(2, 'Sounds urgent'); if (ASKS.test(text)) add(2, 'Needs something')
@@ -35,7 +38,7 @@ export function weigh(chat: { name: string; direct: boolean; star: boolean }, te
   return { score: s, why, tagged }
 }
 /** Words that earned the highlight, for marking in the text. */
-export const HOT = () => { const me = (store.get('org')?.me ?? '').split(' ')[0] || '\u0000'; return new RegExp(`\\b(${me}|everyone|${URGENT.source.slice(3, -3)}|please|pls|approve|approval|confirm)\\b`, 'gi') }
+export const HOT = () => { const me = rxEsc((store.get('org')?.me ?? '').split(' ')[0] || '\u0000'); return new RegExp(`\\b(${me}|everyone|${URGENT.source.slice(3, -3)}|please|pls|approve|approval|confirm)\\b`, 'gi') }
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 /** A notice's title is a person, a chat, or "person in chat" in some form: find the chat it belongs to. */
 const match = (title: string) => { const t = norm(title), cs = st?.chats ?? []; return cs.find((c) => norm(c.name) === t) ?? cs.filter((c) => c.id.endsWith('@thread.v2') && norm(c.name).length > 4 && t.includes(norm(c.name))).sort((a, b) => b.name.length - a.name.length)[0] }
@@ -57,7 +60,7 @@ export const seenChat = (id: string) => setP({ seen: Object.fromEntries(Object.e
 export const autoSend = () => localStorage.getItem('cortex.teams.auto') !== '0'
 export const setAutoSend = (on: boolean) => { try { localStorage.setItem('cortex.teams.auto', on ? '1' : '0') } catch { /* private mode */ } }
 export const seenAll = () => setP({ seen: { ...prefs().seen, ...Object.fromEntries(chats().map((c) => [c.id, Date.now()])) } })
-const post = (b: unknown) => fetch('/api/teams', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json() as Promise<{ ok: boolean; why?: string }>).catch(() => ({ ok: false, why: 'bridge' }))
+const post = (b: unknown) => postJson('/api/teams', b).then((r) => r.json() as Promise<{ ok: boolean; why?: string }>).catch(() => ({ ok: false, why: 'bridge' }))
 /** Go to a chat in the Teams tab that is already open; only when there is none (or no helper), open a new one. */
 export async function openChat(id: string): Promise<void> { const c = chats().find((x) => x.id === id); if (c) seenChat(id); const k = c ?? chats()[0]; if (st?.helper && k && !k.id.startsWith('n:') && (await post({ do: 'open', id: k.id })).ok) return; openUrl(c?.url ?? 'https://teams.cloud.microsoft/') }
 const WHY: Record<string, string> = { nohelper: 'The Chrome helper is not connected.', notab: 'Teams is not open in Chrome.', reload: 'Reload your Teams tab once, then try again.', notlisted: 'That chat is not in the visible Teams list.', wrongchat: 'Teams did not open the right chat, so nothing was sent.', nobox: 'I could not find the message box.', draft: 'You have an unfinished message in that chat. Nothing was sent.', typing: 'Teams did not accept the text. Nothing was sent.', nobutton: 'The send button did not appear. Nothing was sent.', notsent: 'Teams did not take the click. Nothing was sent, and I cleared the box.', unsure: 'I could not confirm it was sent. Check the chat in Teams before trying again.', unknownchat: 'I do not know that chat.', bridge: 'The bridge is not reachable.' }
@@ -90,7 +93,7 @@ export function readMessage(rest: string): { to: Chat[]; text: string; exact: bo
 
 export async function pullTeams(b?: unknown): Promise<void> {
   try {
-    const r = await fetch('/api/teams', b ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) } : { cache: 'no-store' }); if (!r.ok) return
+    const r = await (b ? postJson('/api/teams', b) : fetch('/api/teams', { cache: 'no-store' })); if (!r.ok) return
     const first = !st; st = (await r.json()) as State; const p = prefs(), top = Math.max(0, ...st.live.map((m) => m.at))
     if (!first || p.told) for (const m of st.live.filter((x) => x.at > Math.max(p.told, Date.now() - 6e5)).reverse()) { // important ones speak up in the notch; the rest wait quietly in the list
       const c = st.chats.find((z) => z.id === m.cid) ?? match(m.title), ch = chats().find((x) => x.id === (c?.id ?? 'n:' + norm(m.title))); if (!ch || ch.mute) continue; const w = weigh(ch, m.text, m.tag); if (w.score < 3) continue

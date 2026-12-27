@@ -25,11 +25,12 @@ import './views/connected' // last, so the number keys of the screens before it 
 import { MockAdapter } from './adapters/mock'
 import { LiveAdapter } from './adapters/live'
 import { snapshot, type Adapter } from './adapters/types'
-import { h, icon } from './ui/dom'
+import { esc, h, icon } from './ui/dom'
 import { mountDrawer } from './ui/drawer'
 import { mountConnections } from './ui/connections'
 import gsap from 'gsap'
-import { initWorkspace } from './workspace'
+import { initWorkspace, isOpen as wsOpen, resumeTo } from './workspace'
+import { onEvent } from './core/events'
 import { hotPeople } from './core/intel'
 import { mountAssistant } from './ui/assistant'
 import { mountQuickLog } from './ui/quicklog'
@@ -69,7 +70,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 async function intro() {
   const o = store.get('org'); if (!engine || !o) return
   introDone = true; document.body.classList.add('intro')
-  const cap = h('div', 'introcap', `<small>${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</small><b>Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, ${(o.me ?? '').split(' ')[0] || 'there'}</b>`); app.append(cap)
+  const cap = h('div', 'introcap', `<small>${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</small><b>Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, ${esc((o.me ?? '').split(' ')[0] || 'there')}</b>`); app.append(cap)
   engine.neurons.setReveal(0)
   void engine.morphTo('galaxy', { duration: 0.01, swirl: false })
   let done = false
@@ -85,8 +86,11 @@ async function intro() {
   setTimeout(() => { addEventListener('pointerdown', finish); addEventListener('keydown', finish) }, 400)
 }
 const replay = () => { introDone = false; void show('brain') }
-addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement) && !e.metaKey && !e.ctrlKey) replay() })
+addEventListener('keydown', (e) => { const t = e.target as HTMLElement; if ((e.key === 'i' || e.key === 'I') && !t.matches?.('input,textarea,select') && !t.isContentEditable && !e.metaKey && !e.ctrlKey && !e.altKey) replay() })
+let showTk = 0
 async function show(id: string) {
+  // a newer call wins: an older one still waiting (the dive out, the intro) must not mount its screen on top afterwards
+  const tk = ++showTk
   const want = getView(id); if (want?.needs && !want.needs.every(hasCap)) id = 'brain' // its program is not on this computer
   const asked = getView(id), def = (asked && !(asked.fallback && engine) ? asked : engine ? getView('brain') : getView('classic'))!
   const useGL = engine && (def.particleShape || def.own3d), prev = curId; curId = def.id
@@ -94,13 +98,13 @@ async function show(id: string) {
   const lean = def.id === 'brain' && leanUI, wasLean = leanOn; leanOn = lean
   const eff = lean ? getView('lean')! : useGL ? def : getView('classic')!
   const calm = !!engine && engine.anim === 'full'
-  if (calm && !wasLean && !leanUI && prev === 'brain' && def.own3d && !document.body.classList.contains('intro')) { void engine!.scaleTo(3.2, 0.6); canvas.style.opacity = '0'; await sleep(520) } // dive out of the brain
-  inst?.unmount()
+  if (calm && !wasLean && !leanUI && prev === 'brain' && def.own3d && !document.body.classList.contains('intro')) { void engine!.scaleTo(3.2, 0.6); canvas.style.opacity = '0'; await sleep(520); if (tk !== showTk) return } // dive out of the brain
+  inst?.unmount(); inst = null
   const shown = lean ? 'brain' : eff.id
   store.set('view', shown); store.set('settings', { ...store.get('settings'), view: shown })
   const particles = !leanUI && !!(useGL && def.particleShape)
   canvas.style.opacity = particles ? '1' : '0'; canvas.style.pointerEvents = particles ? '' : 'none'; engine?.setPaused(!particles)
-  if (particles) { const first = !introDone && def.id === 'brain' && calm && !new URLSearchParams(location.search).has('nointro'); if (first) await intro(); else { if (calm && prev && prev !== def.id) { engine!.scaleTo(0.45, 0); void engine!.scaleTo(1, 0.9) } void engine!.morphTo(def.particleShape!) } } else engine?.scaleTo(1, 0)
+  if (particles) { const first = !introDone && def.id === 'brain' && calm && !new URLSearchParams(location.search).has('nointro'); if (first) { await intro(); if (tk !== showTk) return } else if (wsOpen()) resumeTo(def.particleShape!); else { if (calm && prev && prev !== def.id) { engine!.scaleTo(0.45, 0); void engine!.scaleTo(1, 0.9) } void engine!.morphTo(def.particleShape!) } } else if (!wsOpen()) engine?.scaleTo(1, 0)
   inst = eff.mount({ root: overlay, stage, engine: engine! })
   paintDock(shown)
 }
@@ -163,18 +167,22 @@ const paintSync = () => {
   if (o?.source !== 'bridge') { patch(sync, `<i class="${s.state}"></i>${o ? 'sample data' : '…'} · ${s.state}`); sync.title = s.error ?? ''; sync.dataset.a = 'conn'; return }
   const age = o.azureAt ? Date.now() - o.azureAt : Infinity, cls = fresh.running ? 'syncing' : age > 60 * 60000 || !fresh.hubUp && age > 15 * 60000 ? 'error' : age > 10 * 60000 ? 'warn' : 'ok'
   patch(sync, `<i class="${s.state === 'error' ? 'error' : cls}"></i><button class="synctxt" data-a="conn" title="Connections">Azure ${fresh.running ? 'syncing' + (fresh.phase ? ': ' + fresh.phase.toLowerCase().slice(0, 28) : '…') : isFinite(age) ? ageTxt(age) : 'never'}</button><span class="sep">·</span><span title="${fresh.stream === 'live' ? 'Terminals and changes are pushed the moment they happen' : 'Live stream unavailable: checking every minute'}">${fresh.stream === 'live' ? 'terminals live' : 'polling'}</span><button class="syncbtn" data-sync title="${fresh.hubUp ? 'Ask Lead Review Hub to sync Azure now' : 'Lead Review Hub is not running on :4317'}" ${fresh.running ? 'disabled' : ''}>↻</button>`)
-  sync.title = cls === 'ok' ? '' : fresh.hubUp ? 'Azure data is getting old. Lead Review Hub syncs on its own timer; ↻ asks it to sync now.' : 'Lead Review Hub is not running, so Azure data cannot refresh. Start it: cd ~/Develop/lead-review-hub && node server/index.js'
+  sync.title = cls === 'ok' ? '' : fresh.hubUp ? 'Azure data is getting old. Lead Review Hub syncs on its own timer; ↻ asks it to sync now.' : 'Lead Review Hub is not running, so Azure data cannot refresh. Start Lead Review Hub again on the computer that runs it.'
 }
 sync.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-sync]')) { void syncNow().then((r) => { if (!r.ok) { sync.title = r.why ?? ''; paintSync() } }) } })
 onFresh(paintSync)
 store.on('sync', paintSync); store.on('org', paintSync); paintSync()
 ;(async () => {
-  void loadCaps() // adapt the dock to what is installed here; it corrects a moment after launch if the last answer has changed
+  // adapt the dock to what is installed here; it corrects a moment after launch if the last answer has changed,
+  // and again when Setup changed something or the bridge came back (a tool may have been installed meanwhile)
+  void loadCaps(); addEventListener('cortex:setup-changed', () => void loadCaps()); onEvent('hello', () => void loadCaps())
   await sync_(); await show(store.get('view'))
   startLiveSync({ refresh: (f) => sync_(f), azureAge: () => { const a = store.get('org')?.azureAt; return a ? Date.now() - a : 0 } })
   const feed = (e: import('./core/models').ActivityEvent) => store.set('activity', [e, ...store.get('activity')].slice(0, 30))
-  let off = (adapter === live ? live : mock).subscribe(feed)
-  setInterval(async () => { const was = adapter; await sync_(); if (was !== adapter) { off(); off = adapter.subscribe(feed) } }, store.get('settings').refreshSec * 1000)
+  // the feed follows the adapter, whoever changed it (the timer here, or a sync asked by the live stream): sample events must stop once real data is in
+  let off = adapter.subscribe(feed), fedBy = adapter
+  store.on('sync', () => { if (fedBy !== adapter) { off(); fedBy = adapter; off = adapter.subscribe(feed) } })
+  setInterval(() => void sync_(), store.get('settings').refreshSec * 1000)
 })()
 void adapter
 

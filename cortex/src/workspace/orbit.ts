@@ -1,7 +1,7 @@
 import { esc } from '../ui/dom'
 import { entityBrief, itemsOf, owedPRs, presenceFact } from '../core/intel'
 import { li } from '../ui/lucide'
-import { presenceText, presenceWhy } from '../core/metrics'
+import { presenceText } from '../core/metrics'
 import type { Member, OrgSnapshot, PullRequest } from '../core/models'
 
 /**

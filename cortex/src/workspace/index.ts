@@ -2,10 +2,9 @@ import { patch } from '../ui/patch'
 import { teamsSend } from '../ui/quicksend'
 import gsap from 'gsap'
 import { store } from '../core/store'
-import { esc, h, icon } from '../ui/dom'
+import { esc, h } from '../ui/dom'
 import { openEntity, type EntityKind } from '../ui/drawer'
 import { onHistory, record } from '../core/proposals'
-import { type TabId } from './tabs'
 import { pageHtml, setPane } from './page'
 import { mountCadCard } from '../ui/cadcard'
 import { wireOrbit, state as orbitState } from './orbit'
@@ -22,9 +21,11 @@ let engine: ParticleEngine | null = null, root: HTMLElement, win: HTMLElement | 
 let presenter: Presenter | null = null
 export function setPresenter(p: Presenter | null) { presenter = p }
 let tk = 0, state: 'closed' | 'opening' | 'open' | 'closing' = 'closed'
-let memberId = '', tab: TabId = 'profile', resumeShape: ShapeName = 'brain', resumeRot = { x: 0.12, y: 0.75 }
+let memberId = '', resumeShape: ShapeName = 'brain', resumeRot = { x: 0.12, y: 0.75 }
 
 export const isOpen = () => state !== 'closed'
+/** The screen behind the laptop changed while it is open: closing must go back to the shape of that screen, not of the one it was opened on. */
+export function resumeTo(s: ShapeName) { resumeShape = s }
 export function initWorkspace(parent: HTMLElement, e: ParticleEngine | null) {
   engine = e; root = parent
   addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state !== 'closed' && !document.querySelector('.drawer.open') && !document.querySelector('.swpop:not([hidden])')) { ev.stopPropagation(); void closeWorkspace() } }, true)
@@ -49,7 +50,7 @@ function build() {
     else if (t.dataset.sw !== undefined) { swOpen = !swOpen; swQ = ''; paint() }
     else if (t.dataset.nav) { const ids = order(); const i = ids.indexOf(memberId); const nx = ids[(i + +t.dataset.nav! + ids.length) % ids.length]; if (nx) void switchTo(nx) }
     else if (t.dataset.jump) { win?.querySelector(`#pg-${t.dataset.jump}`)?.scrollIntoView({ behavior: level() === 'off' ? 'auto' : 'smooth', block: 'start' }) }
-    else if (t.dataset.tab) { tab = t.dataset.tab as TabId; paint() }
+    else if (t.dataset.tab) paint()
     else if (t.dataset.p) { swOpen = false; void switchTo(t.dataset.p) }
     else if (t.dataset.e) { const [k, ...r] = t.dataset.e.split(':'); openEntity(k as EntityKind, r.join(':')) }
   })
@@ -130,7 +131,7 @@ async function boot(token: number) {
 export async function openWorkspace(id: string) {
   const o = store.get('org'); if (!o || !o.members.some((m) => m.id === id)) return
   if (state === 'open' || state === 'opening') return void switchTo(id)
-  const token = ++tk; state = 'opening'; memberId = id; tab = 'profile'; orbitState.sel = null
+  const token = ++tk; state = 'opening'; memberId = id; orbitState.sel = null
   resumeShape = engine?.shape ?? 'brain'; if (engine) resumeRot = { x: engine.rot.x, y: engine.rot.y }
   store.set('selection', { kind: 'member', id }); document.body.classList.add('ws-pre')
   if (presenter) { build(); await presenter.openLid(id) }
@@ -176,7 +177,7 @@ export async function switchTo(id: string) {
     const r = presenter ? presenter.screenRect() : engine?.screenRect(); await new Promise<void>((res) => { gsap.to(win!, { ...(r ? boxFor(r) : FULL()), duration: d(0.45), ease: 'power3.inOut', onComplete: () => res() }) })
     win.remove(); win = null
   }
-  memberId = id; tab = 'profile'; orbitState.sel = null; store.set('selection', { kind: 'member', id })
+  memberId = id; orbitState.sel = null; store.set('selection', { kind: 'member', id })
   if (presenter) { await presenter.switchLid(id); if (token !== tk) return; build() }
   else if (engine) {
     await engine.morphTo('laptopClosed', { duration: 0.45, stagger: 0, raw: true, ease: 'power2.in', swirl: false }); if (token !== tk) return

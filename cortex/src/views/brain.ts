@@ -10,7 +10,7 @@ import { REGIONS } from '../particles/shapes'
 import { openEntity, type EntityKind } from '../ui/drawer'
 import { anchorsFor } from './cosmos'
 import { cosmosHtml, drawLinks, wireCosmos } from './cosmos'
-import { headline, hotPeople, needsYou, reviewLinks, owedPRs } from '../core/intel'
+import { headline, hotPeople, reviewLinks, owedPRs } from '../core/intel'
 
 const regionOf = (org: OrgSnapshot, teamId: string) => Math.max(0, org.teams.findIndex((t) => t.id === teamId)) % REGIONS
 
@@ -18,7 +18,7 @@ const regionOf = (org: OrgSnapshot, teamId: string) => Math.max(0, org.teams.fin
  * Brain home: team lobes, member neurons, live synapses, hover label, click-to-zoom.
  * Graph and Cockpit reuse the HUD only (their own scenes land in Phases 6-7).
  */
-function hudView(id: string, name: string, icon: string, shape: ShapeName, title: string, interactive: boolean) {
+function hudView(id: string, name: string, icon: string, shape: ShapeName, _title: string, interactive: boolean) {
   register({
     id, name, icon, particleShape: shape, minGPU: 0, supportsMobile: true, roles: ['admin', 'lead', 'member', 'viewer'],
     mount({ root, engine }: ViewCtx) {
@@ -67,7 +67,6 @@ function hudView(id: string, name: string, icon: string, shape: ShapeName, title
       }
       const teamMembers = (o: OrgSnapshot, r: number) => o.members.filter((m) => regionOf(o, m.teamId) === r)
       const teamOwed = (o: OrgSnapshot, r: number) => teamMembers(o, r).reduce((n, m) => n + owedPRs(o, m).length, 0)
-      const teamHelp = (o: OrgSnapshot, r: number) => { const ids = new Set(teamMembers(o, r).map((m) => m.id)), x = hotPeople(o, 99).find((q) => ids.has(q.id)); return x ? `${x.name.split(' ')[0]} (${x.reason})` : '' }
       const draw = () => {
         const o = org(); if (!o) return
         const m = metrics(o)
@@ -96,18 +95,17 @@ function hudView(id: string, name: string, icon: string, shape: ShapeName, title
         tip.style.setProperty('--ac', t?.accent ?? '#6aa9ff'); tip.innerHTML = `<b><i></i>${esc(m.name)}</b><dl><dt>Team</dt><dd>${esc(t?.name ?? '')}</dd><dt>Activity</dt><dd>${presenceText(o, m.presence)}</dd><dt>Open PRs</dt><dd>${o.prs.filter((p) => p.authorId === id).length}</dd></dl><p class="note">Click to open</p>`
         tip.hidden = false; tip.style.transform = `translate(${Math.min(x + 18, innerWidth - 230)}px,${Math.min(y + 14, innerHeight - 150)}px)`
       }
-      let hoverN = ''
       const setHover = (r: number, x = 0, y = 0) => { if (r !== hover) { hover = r; engine.hoverRegion(r); engine.canvas.style.cursor = r >= 0 ? 'pointer' : 'grab' } showTip(r, x, y) }
       let down = { x: 0, y: 0 }
       const onMove = (e: PointerEvent) => {
-        if (focused >= 0 || e.buttons) { if (e.buttons) { setHover(-1); hoverN = '' } return }
+        if (focused >= 0 || e.buttons) { if (e.buttons) setHover(-1); return }
         const n = hitNeuron(e.clientX, e.clientY)
-        if (n) { hoverN = n; setHover(-1); showMember(n, e.clientX, e.clientY); engine.canvas.style.cursor = 'pointer'; return }
-        hoverN = ''; setHover(engine.pickRegion(e.clientX, e.clientY), e.clientX, e.clientY)
+        if (n) { setHover(-1); showMember(n, e.clientX, e.clientY); engine.canvas.style.cursor = 'pointer'; return }
+        setHover(engine.pickRegion(e.clientX, e.clientY), e.clientX, e.clientY)
       }
       const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY } }
       const onUp = (e: PointerEvent) => { if (focused >= 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return; const n = hitNeuron(e.clientX, e.clientY); if (n) { const o = org(), mm = o?.members.find((q) => q.id === n); if (mm && o) { const r = regionOf(o, mm.teamId); tip.hidden = true; enter(r); openMember(n) } return } const r = engine.pickRegion(e.clientX, e.clientY); if (r >= 0) enter(r) }
-      const onLeave = () => { hoverN = ''; setHover(-1); tip.hidden = true }
+      const onLeave = () => { setHover(-1); tip.hidden = true }
 
       // --- focus mode: team zoomed, members as labelled neurons ---
       const enter = (r: number) => {

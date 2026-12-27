@@ -1,9 +1,11 @@
 import { patch } from './patch'
 import { store } from '../core/store'
-import { answer, briefSections, briefText, findMember, headline, owedPRs, SUGGESTIONS, type Answer, type Proposal, type Row, type Section } from '../core/intel'
+import { answer, briefSections, briefText, findMember, headline, owedPRs, type Answer, type Proposal, type Row, type Section } from '../core/intel'
 import { COMMANDS, matching, messageCard, runCommand, type Result } from './commands'
 import { avatar } from './avatar'
-import { autoSend, chats as teamsChats, messageIntent, setAutoSend, openChat, sendChat, teams } from '../core/teams'
+import { autoSend, chats as teamsChats, openChat, rxEsc, sendChat, teams } from '../core/teams'
+import { hasCap } from '../core/caps'
+import { keyTaken } from './keys'
 import { openUrl, askAI, copy, spawnAgent } from '../core/actions'
 import type { OrgSnapshot } from '../core/models'
 import { record } from '../core/proposals'
@@ -19,8 +21,8 @@ import { fillJobs, holdJobs, jobSlot } from './jobs'
 import { route } from '../core/route'
 import { following, makeJob, onJobs } from '../core/jobs'
 import { autoSwitch, countActs, countLine } from './countdown'
-import { boardAnswer, readBoardAsk } from '../core/boardask'
-import { jobDo, jobs, planJob, soundsLikeWork } from '../core/jobs'
+import { boardAnswer } from '../core/boardask'
+import { jobDo, jobs, planJob } from '../core/jobs'
 import { myItems } from '../core/triage'
 import { fh, loadTeam, sum, today, type Team } from '../core/cadteam'
 import { openEntity, type EntityKind } from './drawer'
@@ -47,7 +49,7 @@ function saveChat() {
     writeChats([{ id: chatId, at: Date.now(), title: (log.find((m) => m.me)?.me ?? 'Chat').replace(/\s+/g, ' ').slice(0, 90), log: JSON.parse(body) as Line[] }, ...all.filter((c) => c.id !== chatId)])
   }, 500)
 }
-const newChat = () => { stopAsk(); log = []; chatId = ''; seen = 0; hist = false; sureClear = false }
+const newChat = () => { leaveChat(); log = []; chatId = ''; seen = 0; hist = false; sureClear = false }
 const whenText = (t: number) => { const d = new Date(t), days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return days <= 0 ? 'Today ' + hm : days === 1 ? 'Yesterday ' + hm : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) }
 function histHtml(): string {
   const fromPhone = phoneTalk.length ? `<h3>Asked on your phone <em>${phoneTalk.length}</em></h3><ul>${phoneTalk.slice(0, 30).map((t) => `<li><button class="chrow" data-chip="${esc(t.you)}" title="Ask this here"><b>${esc(t.you)}</b><small>${whenText(t.at)}${t.say ? ' · ' + esc(t.say.slice(0, 140)) : ''}</small></button></li>`).join('')}</ul>` : ''
@@ -58,7 +60,7 @@ let busy: { ctl: AbortController; t0: number; timer: number; about: string[] } |
 /** What this particular question is about, from the question itself: the people, PRs and tickets it names. Shown on the working card, so the card reflects the prompt instead of a canned list. */
 function subjectsOf(o: OrgSnapshot, q: string): string[] {
   const low = q.toLowerCase(), out: string[] = []
-  for (const m of o.members) { const first = m.name.split(' ')[0]!.toLowerCase(); if (low.includes(m.name.toLowerCase()) || (first.length >= 3 && new RegExp(`\\b${first}\\b`).test(low))) out.push(m.name) }
+  for (const m of o.members) { const first = m.name.split(' ')[0]!.toLowerCase(); if (low.includes(m.name.toLowerCase()) || (first.length >= 3 && new RegExp(`\\b${rxEsc(first)}\\b`).test(low))) out.push(m.name) }
   for (const id of new Set([...q.matchAll(/#?\b(\d{3,7})\b/g)].map((x) => x[1]!))) { if (o.prs.some((p) => p.id === id)) out.push('PR #' + id); else if (o.items.some((i) => i.id === id)) out.push('Ticket ' + id) }
   return out.slice(0, 6)
 }
@@ -79,6 +81,8 @@ const STARTERS: { title: string; sub: string; q: string; icon: string }[] = [
 ]
 const SEND_IC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>', STOP_IC = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>'
 const stopAsk = () => { busy?.ctl.abort() }
+/** The chat on screen is about to be replaced. A message still being written or counting down loses its card, and with it its Cancel: so it is cancelled here and can never go out unseen. */
+const leaveChat = () => { stopAsk(); for (const x of log) if (x.a?.kind === 'tmsg' && (x.a.state === 'wait' || x.a.state === 'fixing')) x.a.state = undefined; if (log.some((x) => x.a?.kind === 'job')) holdJobs() }
 const untilTxt = (at: number) => { const m = Math.round((at - Date.now()) / 60000); return m < 1 ? 'any moment' : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)}h ${m % 60}m` }
 /** Reminders get their own highlighted block at the top of the brief: what it is about, and when. */
 const remHero = () => { const r = [...reminders()].sort((a, b) => a.at - b.at); return r.length ? `<section class="remhero"><h3>${li('bell', 15)} Reminders <em>${r.length}</em></h3><ul>${r.map((x) => `<li><span class="rt">${esc(x.t)}</span><span class="rw"><b>${untilTxt(x.at)}</b><small>${fmt(x.at)}</small></span><button class="act" data-unremind="${esc(x.id)}">Cancel</button></li>`).join('')}</ul></section>` : '' }
@@ -197,7 +201,7 @@ function focusBlock(o: OrgSnapshot, q: string, prior: string): string {
   const nm2 = (id?: string) => o.members.find((m) => m.id === id)?.name ?? '?', out: string[] = [], seen = new Set<string>()
   const scan = (t: string) => {
     const low = t.toLowerCase()
-    for (const m of o.members) { const first = m.name.split(' ')[0]!.toLowerCase(); if (!seen.has('m' + m.id) && (low.includes(m.name.toLowerCase()) || (first.length >= 3 && new RegExp(`\\b${first}\\b`).test(low)))) { seen.add('m' + m.id); const f = findMember(o, m.name); if (!f) continue
+    for (const m of o.members) { const first = m.name.split(' ')[0]!.toLowerCase(); if (!seen.has('m' + m.id) && (low.includes(m.name.toLowerCase()) || (first.length >= 3 && new RegExp(`\\b${rxEsc(first)}\\b`).test(low)))) { seen.add('m' + m.id); const f = findMember(o, m.name); if (!f) continue
       const mine = o.prs.filter((p) => p.authorId === f.id && p.status !== 'healthy'), owes = owedPRs(o, f), items = o.items.filter((i) => i.assigneeId === f.id && !/^(closed|done|removed|resolved)/i.test(i.state))
       out.push(`PERSON ${f.name}: ${f.presence}, load ~${f.loadH}h of ${f.capacityH}h.\n  Their open PRs: ${mine.map((p) => `#${p.id} "${p.title}" ${p.status} ${p.ageDays}d${p.conflicts ? ' ' + p.conflicts + ' conflicts' : ''}${p.blockReason ? ' (' + p.blockReason + ')' : ''}`).join('; ') || 'none'}\n  Reviews they owe: ${owes.map((p) => `#${p.id} "${p.title}" ${p.ageDays}d`).join('; ') || 'none'}\n  Work items: ${items.map((i) => `${i.id} "${i.title}" ${i.state}`).join('; ') || 'none'}`) } }
     for (const id of new Set([...t.matchAll(/#?\b(\d{3,7})\b/g)].map((x) => x[1]!))) {
@@ -262,8 +266,10 @@ async function prepare(m: Tmsg, said: string, mayAuto: boolean): Promise<boolean
 /** Hand the finished message to the bridge as a job: its card counts down, sends and reports like every other action. False when the Teams helper is not connected: then the text is copied for you instead. */
 async function asJob(m: Tmsg, said: string, o: { sure: boolean; spoken?: boolean; now?: boolean }): Promise<boolean> {
   if (!teams()?.helper || m.to.length !== 1 || !m.message) return false
+  if (!log.some((x) => x.a === m)) return true // its card is gone (a new chat was started): nothing is made, so nothing can send by itself
   const r = await makeJob({ kind: 'message', to: m.to[0], text: m.message, sure: o.sure, said, ctx: { auto: autoSend(), spoken: !!o.spoken } }); if (!r.job) return false
-  const e = log.find((x) => x.a === m); if (e) e.a = { kind: 'job', text: '', ids: [r.job.id] }
+  const e = log.find((x) => x.a === m); if (!e) { void jobDo({ do: 'hold', id: r.job.id }); return true } // the chat was replaced while the job was being made: it waits for you instead of counting down unseen
+  e.a = { kind: 'job', text: '', ids: [r.job.id] }
   if (o.now) void jobDo({ do: 'start', id: r.job.id }); paint(); return true
 }
 /** Shows the finished message for a few seconds, then sends it. Cancel, Esc, or a click into the text stops it. */
@@ -299,7 +305,6 @@ async function ask(text: string) {
     return paint()
   }
   if (rt.to === 'planday') text = STARTERS[2]!.q // "plan my day" is a request, not a task called "my day"
-  const isQ = /\?\s*$/.test(text)
   if (rt.to === 'day') { close(); window.dispatchEvent(new CustomEvent('cortex:log', { detail: { text: rt.text, run: true, mode: 'plan' } })); return }
   if (rt.to === 'log') { close(); window.dispatchEvent(new CustomEvent('cortex:log', { detail: { text: rt.text, run: true } })); return }
   let a: Answer, forced: string | null = null, local = false
@@ -325,14 +330,19 @@ async function ask(text: string) {
     return paint()
   }
   // Everything else is a question → answered by the real AI (Claude CLI via the bridge), read-only.
-  if (busy) return
-  const entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } } // kept by reference: commands you run meanwhile add messages after it
+  // What the fixed rules already worked out from your data. It is shown when there is no AI here, or when the AI cannot be reached.
+  const byRules = forced === null && !(a.kind === 'text' && a.unknown) ? a : null
+  if (byRules && !hasCap('claude')) { log.push({ me: text }, { a: byRules }); log = log.slice(-24); return paint() }
+  if (busy) { log.push({ me: text }, { a: { kind: 'text', text: 'I am still answering the question before this one. Press Stop, or ask again when it is done.' } }); log = log.slice(-24); return paint() }
+  // kept by reference: commands you run meanwhile add messages after it
+  const entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }
   log.push({ me: text }, entry); log = log.slice(-24)
   const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, text) }; paint()
   await loadCad2()
   const r = mine.ctl.signal.aborted ? { ok: false, stopped: true } as Awaited<ReturnType<typeof askAI>> : await askAI(text, aiContext(o, text), mine.ctl.signal)
   clearInterval(mine.timer); busy = null; const at0 = log.indexOf(entry); seen = at0 < 0 ? log.length : at0 // the answer slides in where the working card was
   if (r.stopped) { entry.a = { kind: 'text', text: 'Stopped. Nothing was changed.' }; return paint() }
+  if (!r.ok && byRules) { entry.a = byRules; return paint() }
   const at = o.azureAt ?? o.syncedAt, mins = Math.round((Date.now() - at) / 60000)
   const sp = r.ok && r.text ? splitActions(r.text) : null
   entry.a = { kind: 'text', acts: sp?.acts.length ? sp.acts : undefined, text: sp ? sp.text || (sp.msgs.length ? 'Here is the message. Nothing is sent until you press Send.' : 'Here is what I suggest:') : `I couldn't reach the AI (${r.error ?? 'unknown error'}). Is the Claude CLI signed in on this machine? Commands still work: type / to see them.`, src: r.ok && r.text ? `From your live data, synced ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${mins > 30 ? ` (${mins} min ago, may be out of date)` : ''}` : undefined }
@@ -362,9 +372,9 @@ export function mountAssistant(parent: HTMLElement) {
     if (d.chip) return ask(d.chip)
     if (d.newchat !== undefined) { newChat(); return paint() }
     if (d.hist !== undefined) { hist = !hist; sureClear = false; if (hist) void pullPhone().then((p) => { phoneTalk = (p?.talk ?? []).filter((t) => t.by === 'phone').reverse(); if (hist) paint() }); return paint() }
-    if (d.chat) { const c = readChats().find((x) => x.id === d.chat); if (c) { stopAsk(); chatId = c.id; log = tidy(c.log); seen = log.length; hist = false } return paint() }
-    if (d.delchat) { writeChats(readChats().filter((x) => x.id !== d.delchat)); if (d.delchat === chatId) { stopAsk(); log = []; chatId = ''; seen = 0 } return paint() }
-    if (d.clearchats !== undefined) { if (!sureClear) { sureClear = true; return paint() } try { localStorage.removeItem(CHATS) } catch { /* nothing kept */ } stopAsk(); log = []; chatId = ''; seen = 0; sureClear = false; return paint() }
+    if (d.chat) { const c = readChats().find((x) => x.id === d.chat); if (c) { leaveChat(); chatId = c.id; log = tidy(c.log); seen = log.length; hist = false } return paint() }
+    if (d.delchat) { writeChats(readChats().filter((x) => x.id !== d.delchat)); if (d.delchat === chatId) { leaveChat(); log = []; chatId = ''; seen = 0 } return paint() }
+    if (d.clearchats !== undefined) { if (!sureClear) { sureClear = true; return paint() } try { localStorage.removeItem(CHATS) } catch { /* nothing kept */ } leaveChat(); log = []; chatId = ''; seen = 0; sureClear = false; return paint() }
     if (d.slash !== undefined) { const i2 = panel.querySelector<HTMLInputElement>('.askform input')!; i2.value = '/'; i2.focus(); i2.dispatchEvent(new Event('input')); return }
     if (d.forget) { forgetNote(+d.forget); return paint() }
     if (d.unremind) { dropReminder(d.unremind); return paint() }
@@ -390,6 +400,7 @@ export function mountAssistant(parent: HTMLElement) {
     if (d.tsend) {
       const m = log[+d.tsend]?.a, ta = panel.querySelector<HTMLTextAreaElement>(`[data-tmsg="${d.tsend}"]`); if (m?.kind !== 'tmsg' || !ta || m.state === 'wait' || m.state === 'sending') return; m.message = ta.value.trim(); if (!m.message) { ta.focus(); return }
       if (!teams()?.helper) { const ok = await copy(m.message); m.note = ok ? 'Copied. Paste it in the chat and press Enter.' : 'Copy failed.'; paint(); return void openChat(m.to[0]!.id) }
+      m.state = 'sending'; paint() // set before the bridge answers, so a second press cannot make a second message
       if (!(await asJob(m, m.message, { sure: false, now: true }))) void deliver(m); return
     }
     if (d.review) return openEntity('pr', d.review, 'review')
@@ -428,8 +439,8 @@ export function mountAssistant(parent: HTMLElement) {
     const t = e.target as HTMLElement, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable
     if (e.key === 'Escape' && !panel.hidden && [holdMsgs(), holdJobs()].some(Boolean)) { e.stopPropagation(); return }
     if (e.key === 'Escape' && !panel.hidden && busy) { e.stopPropagation(); stopAsk(); return }
-    if (e.key === 'Escape' && !panel.hidden && !document.querySelector('.drawer.open')) { close(); return }
-    if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.ws')?.classList.contains('booted')) return
+    if (e.key === 'Escape' && !panel.hidden && menu.hidden && !document.querySelector('.drawer.open')) { close(); return }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey || keyTaken(e) || document.querySelector('.ws')?.classList.contains('booted')) return
     if (e.key === 'b' || e.key === 'B') { e.preventDefault(); panel.hidden || mode !== 'brief' ? open('brief') : close() }
     else if (e.key === '/' || e.key === 'j' || e.key === 'J') { e.preventDefault(); open('ask') }
   }, true)
@@ -441,7 +452,7 @@ export function mountAssistant(parent: HTMLElement) {
     if (!panel.hidden) paint()
   })
   onMemory(() => { if (!panel.hidden && mode === 'brief') paint() })
-  store.on('org', () => { if (!panel.hidden && mode === 'brief') paint() })
+  store.on('org', (_o, prev) => { if (!panel.hidden && (mode === 'brief' || !prev)) paint() })
   store.on('activity', () => { if (!panel.hidden && mode === 'brief') paint() })
   addEventListener('cortex:open-workspace', () => close())
   addEventListener('cortex:brief', () => open('brief'))

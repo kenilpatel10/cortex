@@ -1,4 +1,5 @@
 import '@xterm/xterm/css/xterm.css'
+import { termWriter } from '../core/termwrite'
 
 /** One session's real terminal inside any panel: Hivemind's own screen and output stream, live. Keys typed here go straight to the session.
  *  It asks for 120 columns, as the Terminals screen does for its own width, and is scaled to the width of `box` so no part is cut off. */
@@ -29,7 +30,7 @@ export function liveTerm(box: HTMLElement, tile: string, onState: (s: 'live' | '
     es.onerror = () => { if (!ok) { es?.close(); onState('failed') } }
     // only what you type or paste goes to the session: the answers a terminal gives by itself to questions in the output are not yours and are dropped
     const AUTO = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\d+(?:;\d+)*t|\x1b\[[IO]|\x1b\][\d;]+[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
-    t.onData((d) => { if (ok && !AUTO.test(d)) void fetch('/api/term/write', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify({ tile, data: d }) }) })
+    const write = termWriter(tile); t.onData((d) => { if (ok && !AUTO.test(d)) write(d) })
   }).catch(() => onState('failed'))
   return { stop() { gone = true; es?.close(); ro.disconnect(); dispose(); box.replaceChildren() } }
 }

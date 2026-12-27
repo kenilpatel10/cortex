@@ -1,6 +1,6 @@
 import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
-import { screenState } from '../core/screen'
+import { screenState, startScreen } from '../core/screen'
 import { mountEar, toggleLive } from './ear'
 import { desktop } from '../core/notify'
 import { ping } from '../ui/sound'
@@ -9,7 +9,7 @@ import { ClapDetector } from './clap'
 /** Talk to Cortex. The microphone is open only while you talk (or all the time if you turn on "clap twice"). Audio stays in memory and is dropped after it is turned into text. */
 let worker: Worker | null = null, seq = 0; const wait = new Map<number, (r: { text?: string; error?: string }) => void>()
 const call = (audio?: Float32Array) => new Promise<{ text?: string; error?: string }>((res) => {
-  if (!worker) { worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); worker.onmessage = (e) => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id) }; worker.onerror = (e) => { wait.forEach((f) => f({ error: e.message || 'The speech engine did not start.' })); wait.clear(); worker = null } }
+  if (!worker) { worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); worker.onmessage = (e) => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id) }; worker.onerror = (e) => { wait.forEach((f) => f({ error: e.message || 'The speech engine did not start.' })); wait.clear(); worker?.terminate(); worker = null } }
   const id = ++seq; wait.set(id, res); worker.postMessage({ id, audio }, audio ? [audio.buffer] : [])
   // an engine that never answers must not leave "Working out what you said" on the screen for ever: give up, and start a fresh engine next time
   if (audio) localStorage.setItem('cortex.talked', '1')
@@ -21,11 +21,14 @@ const TAP = 'class T extends AudioWorkletProcessor{constructor(){super();this.b=
 /** Open the microphone and get its sound in small blocks. Returns a function that closes it again. */
 export async function mic(rate: number | undefined, on: (b: Float32Array, sr: number) => void): Promise<() => void> {
   const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: !!rate, noiseSuppression: !!rate, autoGainControl: !!rate } })
-  const ctx = new AudioContext(rate ? { sampleRate: rate } : {}), url = URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })); await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url)
-  const n = new AudioWorkletNode(ctx, 'cx-tap'); n.port.onmessage = (e) => on(e.data as Float32Array, ctx.sampleRate); ctx.createMediaStreamSource(s).connect(n)
-  return () => { n.port.onmessage = null; s.getTracks().forEach((t) => t.stop()); void ctx.close() }
+  const ctx = new AudioContext(rate ? { sampleRate: rate } : {}), url = URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })), shut = () => { s.getTracks().forEach((t) => t.stop()); void ctx.close().catch(() => {}) }
+  try {
+    await ctx.audioWorklet.addModule(url); if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
+    const n = new AudioWorkletNode(ctx, 'cx-tap'); n.port.onmessage = (e) => on(e.data as Float32Array, ctx.sampleRate); ctx.createMediaStreamSource(s).connect(n)
+    return () => { n.port.onmessage = null; shut() }
+  } catch (e) { shut(); throw e } finally { URL.revokeObjectURL(url) }
 }
-export const why = (e: unknown) => { const n = (e as DOMException)?.name; return n === 'NotAllowedError' ? 'The microphone is blocked for Cortex.' : n === 'NotFoundError' ? 'No microphone was found.' : e instanceof DOMException ? 'The microphone could not be opened.' : 'The speech engine did not start.' }
+export const why = (e: unknown) => { const n = (e as DOMException)?.name; return n === 'NotAllowedError' ? (/Mac/.test(navigator.platform) ? 'The microphone is not allowed for Cortex. Open System Settings, Privacy & Security, Microphone, switch Cortex on, then open Cortex again.' : 'The microphone is blocked for Cortex.') : n === 'NotFoundError' ? 'No microphone was found.' : e instanceof DOMException ? 'The microphone could not be opened.' : 'The speech engine did not start.' }
 
 export interface Dictation { stop: () => void; cancel: () => void; done: Promise<{ text?: string; error?: string }> }
 /** Record until you stop talking (about 1.4 s of quiet), press stop, or 30 s pass; then turn it into text. */
@@ -34,14 +37,15 @@ export function dictate(onLevel?: (v: number) => void, onState?: (s: 'listening'
   const done = new Promise<{ text?: string; error?: string }>((res) => {
     const chunks: Float32Array[] = []; let off: (() => void) | null = null, over = false, spoke = 0, quiet = 0, t = 0, bg = 0.01
     finish = (keep) => {
-      if (over) { if (!keep) res({ text: '' }); return } over = true; // Cancel still closes it while the words are being worked out off?.(); if (!keep) return res({ text: '' }); if (spoke < 0.15) return res({ error: 'I did not hear anything.' })
+      // Cancel still closes it while the words are being worked out
+      if (over) { if (!keep) res({ text: '' }); return } over = true; off?.(); if (!keep) return res({ text: '' }); if (spoke < 0.15) return res({ error: 'I did not hear anything.' })
       const a = new Float32Array(chunks.reduce((n, c) => n + c.length, 0)); let i = 0; for (const c of chunks) { a.set(c, i); i += c.length } onState?.('thinking'); void call(a).then(res)
     }
     mic(16000, (b, sr) => {
       if (over) return; chunks.push(b); let s = 0; for (const v of b) s += v * v; const r = Math.sqrt(s / b.length), d = b.length / sr; t += d; onLevel?.(Math.min(1, r * 9))
       const talk = r > Math.max(0.012, bg * 2.6); if (talk) { spoke += d; quiet = 0 } else { quiet += d; bg += (r - bg) * 0.04 }
       if ((spoke > 0.25 && quiet > 1.4) || t > 30 || (!spoke && t > 8)) finish(true)
-    }).then((f) => { off = f; if (over) f(); else onState?.('listening') }, (e) => { over = true; res({ error: why(e) }) })
+    }).then((f) => { off = f; if (over) return f(); onState?.('listening'); setTimeout(() => { if (!over && !t) { over = true; f(); res({ error: 'The microphone gave no sound. Check which microphone is chosen in your sound settings.' }) } }, 4000) }, (e) => { over = true; res({ error: why(e) }) })
   })
   return { stop: () => finish(true), cancel: () => finish(false), done }
 }
@@ -90,9 +94,18 @@ export async function talk(): Promise<void> {
   const go = route(r.text); if ('none' in go) return end('I did not catch that', 'Try again, a little closer to the microphone.')
   el.remove(); if ('log' in go) dispatchEvent(new CustomEvent('cortex:log', { detail: { text: go.log, mode: go.mode } })); else { document.documentElement.dataset.spoken = '1'; dispatchEvent(new CustomEvent('cortex:ask', { detail: go.ask })) } // a misheard message must never go out by itself
 }
+/** One request for the screen, said after the shortcut. No listening before or after it, so the talk of the room is never taken for a request. Calling it again while it listens means "done". */
+let one: Dictation | null = null
+async function sayScreen(): Promise<void> {
+  if (one) return one.stop(); if (live || screenState()?.live) return; const note = (title: string, body: string) => desktop({ id: 'say' + Date.now(), at: Date.now(), type: 'screen', tone: 'warn', title, body })
+  void ping(0.7, 0); const d = one = dictate(), r = await d.done; one = null; void ping(0.4, 0)
+  const t = (r.text ?? '').replace(/^\s*(hey |ok |okay )?cortex[,.! ]+/i, '').replace(/[.!\s]+$/, '').trim()
+  if (r.error || !t || /^[[(].*[\])]$/.test(t) || /^(you|thank you|thanks for watching|bye|okay|ok|so|uh|um)$/i.test(t)) return note('I did not catch that', r.error || 'Press the shortcut and say it again, a little closer to the microphone.')
+  const w = await startScreen(t, 'voice'); if (w) note('That did not start', w)
+}
 export function mountVoice(): void {
   const bar = document.querySelector('.topact.isl [data-open=ask]')!, b = h('button', 'vbtn', li('mic', 17)); b.dataset.talk = ''; b.title = 'Talk to Cortex (V)'; b.setAttribute('aria-label', 'Talk to Cortex'); bar.after(b)
-  document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('[data-talk]')) void talk() }); addEventListener('cortex:talk', () => void talk()); addEventListener('cortex:talk-screen', () => { void ping(0.6, 0); void toggleLive().then((w) => { if (w) desktop({ id: 'scr' + Date.now(), at: Date.now(), type: 'screen', tone: 'warn', title: 'Live control did not start', body: w }) }) }); mountEar()
+  document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('[data-talk]')) void talk() }); addEventListener('cortex:talk', () => void talk()); addEventListener('cortex:say-screen', () => void sayScreen()); addEventListener('cortex:talk-screen', () => { void ping(0.6, 0); void toggleLive().then((w) => { if (w) desktop({ id: 'scr' + Date.now(), at: Date.now(), type: 'screen', tone: 'warn', title: 'Live control did not start', body: w }) }) }); mountEar()
   addEventListener('keydown', (e) => { const t = e.target as HTMLElement; if ((e.key === 'v' || e.key === 'V') && !e.metaKey && !e.ctrlKey && !e.altKey && !t.matches?.('input,textarea,select') && !t.isContentEditable && !document.querySelector('.ws.booted')) { e.preventDefault(); void talk() } })
   if (clapOn()) void setClap(true)
   // loading the speech engine takes about 15 seconds: for someone who talks to Cortex it is loaded shortly after the app opens, so the first sentence is not kept waiting

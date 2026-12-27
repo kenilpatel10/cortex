@@ -17,17 +17,26 @@ type Flt = 'open' | 'prog' | 'all' | 'bug' | 'urgent' | 'move'
 type Srt = 'new' | 'pri'
 const rel = (iso?: string) => { if (!iso) return ''; const m = Math.max(0, (Date.now() - Date.parse(iso)) / 6e4); return m < 60 ? Math.max(1, Math.round(m)) + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : m < 43200 ? Math.round(m / 1440) + 'd ago' : m < 525600 ? Math.round(m / 43200) + ' mo ago' : (m / 525600).toFixed(1) + ' y ago' }
 const full = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
-const init = (n: string) => n.split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase()
 register({
   id: 'triage', name: 'Triage', icon: 'inbox', particleShape: 'board', minGPU: 0, supportsMobile: true, roles: ['admin', 'lead'],
   mount({ root }) {
     const el = h('div', 'tg'); root.appendChild(el)
     let sprint = '', fixv = '', flt: Flt = 'open', srt: Srt = (localStorage.getItem('cortex.tg.sort') as Srt) || 'new', sel = '', gone = false, more = false
     const queued = new Set<string>(), me = () => store.get('org')?.me
+    // What a suggestion is worked out from: the people and their open pull requests. The org is published again on every sync and every terminal change,
+    // and only a change in these is a reason to ask git and TFS about every ticket again.
+    const basis = () => { const o = store.get('org'); return o ? o.members.map((m) => m.id).join(',') + '|' + o.prs.map((p) => `${p.id}:${p.authorId}:${p.status}:${p.title}`).join(',') : '' }
+    let based = basis(), pumping = false, again = false
+    /** One run at a time, two requests wide. A call while it runs asks for one more pass when it ends. */
     const pump = async () => {
-      const list = myItems().filter((x) => !queued.has(x.id)); for (const x of list) queued.add(x.id)
-      let i = 0; const worker = async () => { while (i < list.length && !gone) await suggest(list[i++]!).catch(() => undefined) }
-      await Promise.all([worker(), worker()])
+      if (pumping) { again = true; return } pumping = true
+      try {
+        do {
+          again = false; const list = myItems().filter((x) => !queued.has(x.id)); for (const x of list) queued.add(x.id)
+          let i = 0; const worker = async () => { while (i < list.length && !gone) await suggest(list[i++]!).catch(() => undefined) }
+          await Promise.all([worker(), worker()])
+        } while (again && !gone)
+      } finally { pumping = false }
     }
     const elsewhere = (x: TItem) => { const s = suggestionOf(x.id), t = s?.cands[0]; return !!t && t.memberId !== me() && s!.confidence === 'high' }
     const visible = (): TItem[] => {
@@ -98,7 +107,7 @@ register({
       else if ((e.key === 'o' || e.key === 'O') && sel && store.get('org')?.tfsBase) window.open(store.get('org')!.tfsBase! + sel, '_blank', 'noopener')
     }
     addEventListener('keydown', keys)
-    const off = onTriage(() => { if (!gone) draw() }), offS = store.on('org', () => { queued.clear(); void pump() })
+    const off = onTriage(() => { if (!gone) draw() }), offS = store.on('org', () => { const b = basis(); if (b !== based) { based = b; queued.clear() } void pump() })
     const offA = onAos(() => { if (!gone) draw() }); void loadAos(); const aosT = window.setInterval(() => void loadAos(), 60000)
     draw(); void loadMine().then(() => { draw(); if (sel) void loadDetail(sel); void pump() })
     return { unmount() { gone = true; removeEventListener('keydown', keys); off(); offS?.(); offA(); clearInterval(aosT); el.remove() } }

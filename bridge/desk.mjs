@@ -6,20 +6,30 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
 
-const HERE = path.dirname(new URL(import.meta.url).pathname), BIN = process.env.DESKDIVE_BIN || path.join(HERE, '..', 'deskdive-app', 'bin', 'deskdive')
+const HERE = path.dirname(fileURLToPath(import.meta.url)), MAC = process.platform === 'darwin' // macOS: DeskDive's own release build (deskdive-app/mac), with its pill and its Confirm card
+const BIN = process.env.DESKDIVE_BIN || path.join(HERE, '..', 'deskdive-app', MAC ? 'mac' : 'bin', 'deskdive')
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 /** Can it work in this login? `xorg` means: log out and pick Ubuntu on Xorg. */
-export const deskReady = () => (!existsSync(BIN) ? 'missing' : (process.env.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland' || !process.env.DISPLAY ? 'xorg' : 'ok')
+// macOS: Screen Recording and Accessibility must be allowed for the app that runs Cortex. DeskDive's own check says so; it is asked again at most every 20 seconds.
+let perm = { at: 0, ok: true } // `sure`: macOS itself answered. DeskDive's own check can say no while DeskDive is at work, so it only counts until then
+const permLook = () => { if (!MAC || Date.now() - perm.at < 20000 || !existsSync(BIN)) return; perm.at = Date.now(); execFile(BIN, ['doctor', '--json'], { timeout: 8000, cwd: os.tmpdir() }, (_e, out) => { try { const c = JSON.parse(out).checks, bad = (n) => c.some((x) => x.name === n && !x.ok); if (!perm.sure) perm.ok = !bad('Desktop') && !bad('Input injection'); perm.why = c.filter((x) => !x.ok).map((x) => `${x.name}: ${x.detail}`).join(' · ').slice(0, 400) } catch { /* keep what was known */ } })
+  // what macOS itself answers for a program started by Cortex, one word per permission: it names the switch that is still off
+  execFile('osascript', ['-l', 'JavaScript', '-e', 'ObjC.import("ApplicationServices");ObjC.import("CoreGraphics");for(const f of ["AXIsProcessTrusted","CGPreflightPostEventAccess","CGPreflightListenEventAccess","CGPreflightScreenCaptureAccess"])ObjC.bindFunction(f,["bool",[]]);JSON.stringify({ax:$.AXIsProcessTrusted(),post:$.CGPreflightPostEventAccess(),listen:$.CGPreflightListenEventAccess(),screen:$.CGPreflightScreenCaptureAccess()})'], { timeout: 8000 }, (_e, out) => { try { const j = JSON.parse(out); perm.off = [!j.screen && 'Screen & System Audio Recording', !(j.ax && j.post) && 'Accessibility', !j.listen && 'Input Monitoring'].filter(Boolean); perm.sure = true; perm.ok = j.screen && j.post; if (perm.ok) perm.why = '' } catch { /* unknown */ } }) }
+permLook() // asked once at the start, so the first answer is already the true one
+export const deskReady = () => { permLook(); return !existsSync(BIN) ? 'missing' : MAC ? (perm.ok ? 'ok' : 'perm') : (process.env.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland' || !process.env.DISPLAY ? 'xorg' : 'ok' }
 let p = null, seq = 0, wait = new Map(), gone = () => {}, view = null, last = '', n = 0, heard = 0, words = ''
 export const deskGone = (f) => { gone = f }
 /** True when Cortex shows its own sign, Stop, typing box and marks: then DeskDive's bar stays off. */
 let own = false; export const deskOwnBar = (on) => { own = !!on }
 /** The picture the plans are written in, and where it is on the screen, so Cortex can draw its marks in the right place. */
+/** macOS: what DeskDive's own check says is still missing, in its words. */
+export const deskWhy = () => (perm.off?.length ? 'Still off: ' + perm.off.join(', ') + '. ' : '') + (perm.why || '')
 export const deskView = () => (view ? { w: view.w, h: view.h, b: view.b } : null)
 function start() {
-  if (p) return; const env = { ...process.env, DESKDIVE_SESSION: 'x11', DESKDIVE_HANDOFF: '1' }; for (const k of Object.keys(env)) if (/_API_KEY$|TOKEN|SECRET|^ANTHROPIC|^OPENAI/i.test(k)) delete env[k]
+  if (p) return; const env = { ...process.env, ...(MAC ? {} : { DESKDIVE_SESSION: 'x11' }), DESKDIVE_HANDOFF: '1' }; for (const k of Object.keys(env)) if (/_API_KEY$|TOKEN|SECRET|^ANTHROPIC|^OPENAI/i.test(k)) delete env[k]
   heard = 0; words = ''; const c = p = spawn(BIN, own ? ['mcp', '--headless'] : ['mcp'], { stdio: ['pipe', 'pipe', 'ignore'], env, cwd: os.tmpdir() })
   readline.createInterface({ input: c.stdout }).on('line', (l) => { let j; try { j = JSON.parse(l) } catch { return } wait.get(j.id)?.(j); wait.delete(j.id) })
   const end = () => { if (p !== c) return; p = null; view = null; wait.forEach((f) => f({ error: { message: 'DeskDive stopped' } })); wait.clear(); gone() }
@@ -72,12 +82,15 @@ x,y=float(sys.argv[1]),float(sys.argv[2]); im=Image.open(io.BytesIO(base64.b64de
 ImageDraw.Draw(im).ellipse([x-20,y-20,x+20,y+20],outline=(255,79,163),width=4)
 l=int(max(0,min(im.width-760,x-380))); t=int(max(0,min(im.height-480,y-240))); f=io.BytesIO(); im.crop((l,t,min(im.width,l+760),min(im.height,t+480))).save(f,'JPEG',quality=85); print(base64.b64encode(f.getvalue()).decode())`
 /** The part of the screen around a spot, with a pink ring on it, for the safety check. */
+// macOS has no Pillow: the same picture is made with the system's own drawing, through osascript
+const RING_MAC = `ObjC.import('AppKit');function run(a){var x=parseFloat(a[0]),y=parseFloat(a[1]),d=$.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,s=$.NSString.alloc.initWithDataEncoding(d,4),r=$.NSBitmapImageRep.imageRepWithData($.NSData.alloc.initWithBase64EncodedStringOptions(s,1)),W=r.pixelsWide,H=r.pixelsHigh;x*=W;y*=H;var cw=Math.min(760,W),ch=Math.min(480,H),l=Math.max(0,Math.min(W-cw,x-380)),t=Math.max(0,Math.min(H-ch,y-240)),o=$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null,cw,ch,8,4,true,false,$.NSCalibratedRGBColorSpace,0,0);$.NSGraphicsContext.saveGraphicsState;$.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(o));r.drawInRect($.NSMakeRect(-l,-(H-t-ch),W,H));$.NSColor.colorWithSRGBRedGreenBlueAlpha(1,0.31,0.64,1).set;var p=$.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(x-l-20,ch-(y-t)-20,40,40));p.lineWidth=4;p.stroke;$.NSGraphicsContext.restoreGraphicsState;return ObjC.unwrap(o.representationUsingTypeProperties(3,$({NSImageCompressionFactor:0.85})).base64EncodedStringWithOptions(0))}`
 export async function deskCrop(x, y) {
   if (!view) return { ok: false, why: 'no picture yet' }; const v = view, f = await deskLook({ big: true }); if (!f.ok) return f
+  if (MAC) return new Promise((done) => { const c = execFile('osascript', ['-l', 'JavaScript', '-e', RING_MAC, String(x / v.w), String(y / v.h)], { maxBuffer: 2e7, timeout: 10000 }, (e, out) => done(e || !out.trim() ? { ok: false, why: 'no crop' } : { ok: true, img: out.trim(), jpeg: true })); c.stdin.on('error', () => {}); c.stdin.end(f.img) })
   return new Promise((done) => { const c = execFile('python3', ['-I', '-c', RING, String(x / v.w), String(y / v.h)], { maxBuffer: 2e7, timeout: 8000 }, (e, out) => done(e ? { ok: false, why: 'no crop' } : { ok: true, img: out.trim(), jpeg: true })); c.stdin.on('error', () => {}); c.stdin.end(f.img) })
 }
 const at = (x, y) => ({ point: { x: Math.max(0, Math.min(1, x / view.w)), y: Math.max(0, Math.min(1, y / view.h)) } })
-const KEY = { plus: '+', minus: '-', equal: '=', comma: ',', period: '.', dot: '.', slash: '/', control: 'ctrl', return: 'enter', esc: 'escape', page_up: 'pageup', page_down: 'pagedown' }
+const KEY = { ...(MAC ? { super: 'cmd', command: 'cmd', win: 'cmd', meta: 'cmd', option: 'alt' } : {}), plus: '+', minus: '-', equal: '=', comma: ',', period: '.', dot: '.', slash: '/', control: 'ctrl', return: 'enter', esc: 'escape', page_up: 'pageup', page_down: 'pagedown' }
 /** A new request from you: DeskDive refuses a fourth identical click, which is right inside one task but not when you ask four times. */
 let anew = false; export const deskAnew = () => { anew = true }
 /** Do one thing. The check before it, and any question to you, happen in drive.mjs (patches/cortex.patch stops DeskDive asking a second time). */
@@ -92,7 +105,8 @@ export async function deskAct(c) {
 const SCROLL = -1 // DeskDive counts up as positive
 /** Marks you can click through. They are left out of DeskDive's own pictures. */
 export function deskMarks(list) {
-  if (!p || !view || own) return; // with its own sign, Cortex draws the marks itself const kx = view.b.width / view.w, ky = view.b.height / view.h, shapes = []
+  if (!p || !view || own) return // with its own sign, Cortex draws the marks itself
+  const kx = view.b.width / view.w, ky = view.b.height / view.h, shapes = []
   for (const m of list) {
     const [a, b, c, d] = m.p, o = at(a, b).point; let lab = o
     if (m.kind === 'arrow') { shapes.push({ arrow: { from: o, to: at(c, d).point } }); lab = o } else if (m.kind === 'box') { shapes.push({ box: { bounds: { x: Math.round(view.b.x + a * kx), y: Math.round(view.b.y + b * ky), width: Math.round(c * kx), height: Math.round(d * ky) } } }); lab = at(a, b + d + 8).point } else { const R = Math.max(16, (m.kind === 'circle' ? c : 18) * kx); shapes.push({ circle: { center: o, radius_px: R } }); lab = at(a + R / kx + 8, b).point }
@@ -101,12 +115,25 @@ export function deskMarks(list) {
   return tool('overlay_annotate', { shapes: [] }, 4000).then(() => (shapes.length ? tool('overlay_annotate', { shapes }, 4000) : null))
 }
 /** Seconds since anyone used the mouse or keyboard (DeskDive's own moves count too). */
-export const deskIdle = () => new Promise((done) => execFile('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], { timeout: 2000 }, (e, o) => { const m = /uint64 (\d+)/.exec(o || ''); done(e || !m ? null : +m[1]) }))
+export const deskIdle = () => MAC ? new Promise((done) => execFile('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { timeout: 2000, maxBuffer: 4e6 }, (e, o) => { const m = /"HIDIdleTime" = (\d+)/.exec(o || ''); done(e || !m ? null : Math.round(+m[1] / 1e6)) })) : new Promise((done) => execFile('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], { timeout: 2000 }, (e, o) => { const m = /uint64 (\d+)/.exec(o || ''); done(e || !m ? null : +m[1]) }))
 
 const xprop = (...a) => new Promise((done) => execFile('xprop', a, { timeout: 2000 }, (e, o) => done(e ? '' : o)))
 const windows = async () => { const o = await xprop('-root', '_NET_CLIENT_LIST', '_NET_ACTIVE_WINDOW'); return { all: new Set((/LIST.*/.exec(o)?.[0] || '').match(/0x[0-9a-f]+/g)), front: /ACTIVE.*?(0x[0-9a-f]+)/.exec(o)?.[1] || '' } }
 /** Open an app by the name people call it, and wait for its window: a big one can need 20 seconds the first time. */
+// macOS: the apps in the Applications folders, opened with `open`, and waited for until one comes to the front
+const front = () => new Promise((done) => execFile('lsappinfo', ['front'], { timeout: 2000 }, (e, o) => done(e ? '' : o.trim())))
+async function launchMac(name) {
+  const dirs = ['/Applications', path.join(os.homedir(), 'Applications'), '/System/Applications', '/System/Applications/Utilities', '/Applications/Utilities'], apps = [], seen = new Set()
+  for (const d of dirs) { let l = []; try { l = readdirSync(d) } catch { continue } for (const f of l) { if (!f.endsWith('.app') || seen.has(f.toLowerCase())) continue; seen.add(f.toLowerCase()); apps.push({ p: path.join(d, f), n: f.slice(0, -4).toLowerCase() }) } }
+  const q = name.toLowerCase().replace(/^the\s+|\s+app$/g, '').trim(), W = (n) => n.split(/\s+/), rank = (a) => (a.n === q ? 0 : a.n.startsWith(q) ? 2 : W(a.n).includes(q) ? 3 : q.includes(' ') && W(q).every((w) => W(a.n).includes(w)) ? 3 : q.length > 3 && a.n.includes(q) ? 5 : 9)
+  const hit = apps.map((a) => [rank(a), a]).filter((x) => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1].n.length - b[1].n.length)[0]?.[1]; if (!hit) return { ok: false, why: `There is no app called ${name}` }
+  const was = await front(), open = await new Promise((done) => execFile('pgrep', ['-f', hit.p + '/Contents/MacOS/'], { timeout: 2000 }, (e) => done(!e)))
+  const ok = await new Promise((done) => execFile('open', ['-a', hit.p], { timeout: 10000 }, (e) => done(!e))); if (!ok) return { ok: false, why: `${name} could not be opened` }
+  for (const end = Date.now() + (open ? 3000 : 30000); Date.now() < end;) { await nap(250); const f = await front(); if (f && f !== was) break }
+  await nap(500); return { ok: true, name: hit.n }
+}
 export async function deskLaunch(name) {
+  if (MAC) return launchMac(name)
   const dirs = [path.join(os.homedir(), '.local/share'), ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'), '/usr/share', '/var/lib/snapd/desktop', '/var/lib/flatpak/exports/share'], seen = new Set(), apps = []
   for (const d of dirs) { let l = []; try { l = readdirSync(path.join(d, 'applications')) } catch { continue } for (const f of l) { if (!f.endsWith('.desktop') || seen.has(f)) continue; seen.add(f); let t = ''; try { t = readFileSync(path.join(d, 'applications', f), 'utf8').split(/^\[Desktop Action/m)[0] } catch { continue } const g = (k) => new RegExp(`^${k}=(.*)$`, 'm').exec(t)?.[1]?.trim() || ''; if (g('NoDisplay') === 'true' || g('Hidden') === 'true' || g('Type') !== 'Application') continue; apps.push({ id: f.slice(0, -8), n: g('Name').toLowerCase(), more: (g('GenericName') + ';' + g('Keywords')).toLowerCase().split(/[;,]/).map((x) => x.trim()) }) } }
   const q = name.toLowerCase().replace(/^the\s+|\s+app$/g, '').trim(), rank = (a) => (a.n === q ? 0 : a.id.toLowerCase() === q || a.id.toLowerCase().endsWith('.' + q) ? 1 : a.n.startsWith(q) ? 2 : a.n.split(/\s+/).includes(q) ? 3 : q.includes(' ') && q.split(/\s+/).every((w) => a.n.split(/\s+/).includes(w)) ? 3 : a.more.includes(q) ? 4 : q.length > 3 && a.n.includes(q) ? 5 : 9)

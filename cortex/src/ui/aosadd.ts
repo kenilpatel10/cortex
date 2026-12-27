@@ -1,4 +1,4 @@
-import { aosDo, aosIsLive, aosKnown, aosNewest, aosOf, aosSignIn, loadAos, onAos, stageText } from '../core/aos'
+import { aosIsLive, aosKnown, aosNewest, aosOf, aosSignIn, loadAos, onAos, stageText } from '../core/aos'
 import { detailOf, loadDetail } from '../core/triage'
 import { copy, openUrl } from '../core/actions'
 import { record } from '../core/proposals'

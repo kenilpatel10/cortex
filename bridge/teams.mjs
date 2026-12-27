@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
 
 const FILE = process.env.CORTEX_TEAMS_FILE || path.join(os.homedir(), '.cortex', 'teams.json')
@@ -26,7 +27,7 @@ function heard(line) {
   const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, ...m }; st.live = [x, ...st.live].slice(0, 80); save(); told(x)
 }
 // ---- The Chrome helper (cortex/teams-helper): the open Teams tab itself. It asks here for work, so nothing on the network can reach the tab. ----
-const MAN = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'cortex', 'teams-helper', 'manifest.json'), version = () => { try { return JSON.parse(readFileSync(process.env.CORTEX_HELPER_MANIFEST || MAN, 'utf8')).version } catch { return undefined } }
+const MAN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'teams-helper', 'manifest.json'), version = () => { try { return JSON.parse(readFileSync(process.env.CORTEX_HELPER_MANIFEST || MAN, 'utf8')).version } catch { return undefined } }
 const H = { seen: 0, n: 0, queue: [], wait: null, acks: new Map() }
 export const helperOn = () => Date.now() - H.seen < 45000
 const atOf = (w, i) => { const n = new Date(), t = /^(\d{1,2}):(\d{2})\s*([AP]M)?$/i.exec(w), d = /^(\d{1,2})\/(\d{1,2})/.exec(w), k = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.slice(0, 3).toLowerCase()); if (t) { let h = +t[1]; if (/pm/i.test(t[3] || '') && h < 12) h += 12; if (/am/i.test(t[3] || '') && h === 12) h = 0; n.setHours(h, +t[2], 0, 0) } else if (d) { n.setMonth(+d[1] - 1, +d[2]); n.setHours(18, 0, 0, 0); if (n > new Date()) n.setFullYear(n.getFullYear() - 1) } else if (k >= 0) { n.setDate(n.getDate() - ((n.getDay() - k + 7) % 7 || 7)); n.setHours(18, 0, 0, 0) } else { n.setDate(n.getDate() - 1); n.setHours(18, 0, 0, 0) } return n.getTime() - i }
@@ -52,7 +53,7 @@ export async function helperDo(type, { id, text }) {
   return new Promise((done) => { H.acks.set(n, done); setTimeout(() => { if (H.acks.delete(n)) done({ ok: false, why: type === 'send' ? 'unsure' : 'slow' }) }, type === 'send' ? 35000 : 5000); if (H.wait) H.wait(cmd); else H.queue.push({ cmd, born: Date.now() }) })
 }
 function start() {
-  if (proc || !st.on) return; err = ''
+  if (proc || !st.on || process.platform !== 'linux') return; err = ''
   proc = spawn('busctl', ['--user', 'monitor', '--json=short', "--match=type='method_call',interface='org.freedesktop.Notifications',member='Notify'"], { stdio: ['ignore', 'pipe', 'ignore'] })
   readline.createInterface({ input: proc.stdout }).on('line', heard); proc.on('error', (e) => { err = e.message }); proc.on('close', () => { proc = null; if (st.on) { clearTimeout(again); again = setTimeout(start, 15000); again.unref() } })
 }

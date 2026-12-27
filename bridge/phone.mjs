@@ -4,13 +4,14 @@
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { work, workWatch } from './phone-work.mjs'
 import { pushOk, pushSend, vapidNew } from './push.mjs'
 
 const FILE = process.env.CORTEX_PHONE_FILE || path.join(process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), 'personal.json'), PORT = Number(process.env.CORTEX_PHONE_PORT) || 4320
-const DIST = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'cortex', 'dist'), MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
+const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'dist'), MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 let st = { on: false, work: false, desk: false, talk: [], phones: [], water: null, seq: 0, inbox: [], rem: [], vapid: null }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* first use */ }
 const save = () => { mkdirSync(path.dirname(FILE), { recursive: true }); writeFileSync(FILE, JSON.stringify(st, null, 1), { mode: 0o600 }) }
 const sha = (t) => createHash('sha256').update(t).digest('hex')

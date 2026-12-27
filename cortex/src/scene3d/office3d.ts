@@ -58,8 +58,12 @@ export class Office3D implements Presenter {
     this.build(org); this.bind(); this.resize()
     if (this.intro && this.anim) { const f = { ...this.orbit }; this.orbit.rad *= 0.4; this.orbit.az += 0.8; this.orbit.pol = 0.45; gsap.to(this.orbit, { rad: f.rad, az: f.az, pol: f.pol, duration: 2.4, ease: 'power3.out', delay: 0.15 }) } // the dive in
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas.parentElement ?? canvas)
+    document.addEventListener('visibilitychange', this.wake)
     this.applyOrbit(); this.raf = requestAnimationFrame(this.loop)
   }
+  /** Nothing is drawn while the window is hidden; this starts the loop again when it is back. */
+  private wake = () => { if (!this.raf && !this.gone && !document.hidden) { this.last = 0; this.raf = requestAnimationFrame(this.loop) } }
+  private gone = false
 
   // ---------- scene construction ----------
   private build(o: OrgSnapshot) {
@@ -314,6 +318,7 @@ export class Office3D implements Presenter {
 
   // ---------- loop ----------
   private loop = (now: number) => {
+    if (document.hidden) { this.raf = 0; return }
     this.raf = requestAnimationFrame(this.loop)
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0.016; this.last = now
     if (!this.focus && !this.flying && this.anim) this.orbit.az += Math.sin(now / 6000) * 0.00018 // idle sway
@@ -326,7 +331,7 @@ export class Office3D implements Presenter {
     this.frames.push(dt); if (this.frames.length >= 60) { this.fps = 1 / (this.frames.reduce((a, b) => a + b, 0) / this.frames.length); this.frames.length = 0; const want = this.fps < 35 ? 1 : 1.5; if (want !== this.dpr) this.resize() }
   }
   dispose() {
-    cancelAnimationFrame(this.raf); this.ro?.disconnect(); gsap.killTweensOf(this.orbit); gsap.killTweensOf(this.camera.position); gsap.killTweensOf(this.target)
+    cancelAnimationFrame(this.raf); this.gone = true; document.removeEventListener('visibilitychange', this.wake); this.ro?.disconnect(); gsap.killTweensOf(this.orbit); gsap.killTweensOf(this.camera.position); gsap.killTweensOf(this.target)
     this.scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); const mat = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => { (x as THREE.MeshBasicMaterial).map?.dispose(); x.dispose() }) })
     this.scene.environment?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss()
   }

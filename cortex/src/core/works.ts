@@ -1,4 +1,6 @@
 import { pushLocal } from './notify'
+import { onEvent } from './events'
+import { postJson } from './http'
 
 /** The works: any bug, improvement or question, worked through a playbook of principles. The bridge (bridge/works) keeps the items and judges each step's evidence; this is its live state. */
 export type StepState = 'todo' | 'done' | 'skipped' | 'blocked' | 'rejected' | 'waiting'
@@ -49,14 +51,14 @@ export async function pullPack(): Promise<Pack | null> { if (pk) return pk; try 
 /** One item with its evidence and decision log. */
 export async function workItem(id: string): Promise<WItem | null> { try { return ((await (await fetch('/api/works?id=' + encodeURIComponent(id), { cache: 'no-store' })).json()) as { item?: WItem }).item ?? null } catch { return null } }
 export async function workDo(b: object): Promise<{ ok: boolean; why?: string; item?: WItem; made?: string[] }> {
-  try { const r = (await (await fetch('/api/works', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) })).json()) as { ok: boolean; why?: string; item?: WItem; made?: string[] }; void pullWorks(); return r } catch { return { ok: false, why: 'The Cortex app is not running.' } }
+  try { const r = (await (await postJson('/api/works', b)).json()) as { ok: boolean; why?: string; item?: WItem; made?: string[] }; void pullWorks(); return r } catch { return { ok: false, why: 'The Cortex app is not running.' } }
 }
 /** What the words alone say: the playbook they choose, why, and the projects they name. Nothing is added. */
 export async function workRoute(text: string): Promise<{ kind: string; why: string; list: boolean; named: string[] } | null> {
-  try { const r = (await (await fetch('/api/works', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify({ do: 'route', text }) })).json()) as { ok: boolean; kind: string; why: string; list: boolean; named?: string[] }; return r.ok ? { kind: r.kind, why: r.why, list: r.list, named: r.named ?? [] } : null } catch { return null }
+  try { const r = (await (await postJson('/api/works', { do: 'route', text })).json()) as { ok: boolean; kind: string; why: string; list: boolean; named?: string[] }; return r.ok ? { kind: r.kind, why: r.why, list: r.list, named: r.named ?? [] } : null } catch { return null }
 }
 let started = false
 export function startWorks(): void {
   if (started) return; started = true; void pullWorks()
-  try { const es = new EventSource('/api/events'); es.addEventListener('works', (e) => { try { take((JSON.parse((e as MessageEvent<string>).data) as { items: WItem[] }).items) } catch { /* next one */ } }); es.addEventListener('hello', () => void pullWorks()) } catch { /* the first read stays */ }
+  onEvent('works', (e) => { try { take((JSON.parse(e.data) as { items: WItem[] }).items) } catch { /* next one */ } }); onEvent('hello', () => void pullWorks())
 }

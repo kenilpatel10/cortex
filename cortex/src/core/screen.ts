@@ -1,4 +1,6 @@
 import { desktop } from './notify'
+import { onEvent } from './events'
+import { postJson } from './http'
 
 /** Cortex on your screen: the state of the one task that may be using your screen, and the few things you can ask of it. DeskDive does the looking and clicking; the bridge (bridge/drive.mjs) plans and asks. */
 export type ScreenMode = 'guide' | 'step' | 'drive'
@@ -8,7 +10,7 @@ export interface ScreenPast { at: number; task: string; mode: ScreenMode; phase:
 export interface ScreenState {
   phase: 'idle' | 'starting' | 'running' | 'waiting' | 'done' | 'stopped'; task: string; mode?: ScreenMode; steps: ScreenStep[]; say: string; error: string; ask: ScreenAsk | null; took: number
   live?: { mute: boolean; ear: 'on' | 'hear' | 'text' | 'off'; why: string; heard: string; used: boolean } | null
-  desk: 'ok' | 'xorg' | 'missing'; show?: number; opt: { mode: ScreenMode; model: 'fast' | 'normal' | 'careful'; speak: boolean; notes: string }; history?: ScreenPast[]
+  desk: 'ok' | 'xorg' | 'missing' | 'perm'; show?: number; opt: { mode: ScreenMode; model: 'fast' | 'normal' | 'careful'; speak: boolean; notes: string }; history?: ScreenPast[]
 }
 let st: ScreenState | null = null; const ls = new Set<() => void>(); let old = false
 export const screenState = () => st
@@ -25,7 +27,7 @@ const take = (j: ScreenState) => {
 }
 export async function pullScreen(): Promise<void> { try { const r = await fetch('/api/drive', { cache: 'no-store' }), j = (await r.json()) as ScreenState; old = !j.desk; if (j.desk) take(j); else ls.forEach((f) => f()) } catch { /* the bridge is away: keep what we had */ } }
 export async function screenDo(b: object): Promise<string> {
-  try { const r = await fetch('/api/drive', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }), j = (await r.json()) as ScreenState & { ok: boolean; why?: string }; if (!j.ok) return j.why ?? 'That did not work.'; take(j); return '' } catch { return 'The Cortex bridge did not answer.' }
+  try { const r = await postJson('/api/drive', b), j = (await r.json()) as ScreenState & { ok: boolean; why?: string }; if (!j.ok) return j.why ?? 'That did not work.'; take(j); return '' } catch { return 'The Cortex bridge did not answer.' }
 }
 /** Live control on or off. Cortex steps aside, so your apps are in front. */
 export async function liveScreen(on: boolean): Promise<string> { const w = await screenDo({ do: 'live', on }); if (!w && on) aside(); return w }
@@ -36,5 +38,5 @@ export async function startScreen(task: string, from: 'you' | 'voice' = 'you', m
 }
 export function startScreenState(): void {
   void pullScreen(); addEventListener('cortex:screen-stop', () => void screenDo({ do: 'stop' }))
-  try { const es = new EventSource('/api/events'); es.addEventListener('drive', (e) => { try { take(JSON.parse((e as MessageEvent<string>).data) as ScreenState) } catch { /* next one */ } }); es.addEventListener('hello', () => void pullScreen()) } catch { /* the tab still pulls when opened */ }
+  onEvent('drive', (e) => { try { take(JSON.parse(e.data) as ScreenState) } catch { /* next one */ } }); onEvent('hello', () => void pullScreen())
 }

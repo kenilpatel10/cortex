@@ -9,6 +9,7 @@
 const { app, BrowserWindow, ipcMain, screen, globalShortcut } = require('electron'), http = require('http'), path = require('path')
 const PORT = +(process.env.LEAD_HUB_PORT || 4318), W = 560, MW = 180, MH = 124, CH = 40, BW = 380, BH = 48, bars = {}; let on = null, mind = null, ctl = null, box = null, ink = null, pal = null, palAt = null, palMove = 0, mindOn = false, mindOff = 0, D = null, ctlW = 200, last = null
 app.setPath('userData', path.join(app.getPath('temp'), 'cortex-askbar-' + process.getuid()))
+const MAC = process.platform === 'darwin'; if (MAC) app.dock?.hide() // it is a sign over your apps, not an app of its own
 const post = (b) => { const q = http.request({ host: '127.0.0.1', port: PORT, path: '/api/drive', method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' } }, (r) => r.resume()); q.on('error', () => app.quit()); q.end(JSON.stringify(b)) }
 const place = (b) => { const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea; b.setBounds({ x: d.x + Math.round((d.width - b.wide) / 2), y: d.y + d.height - b.tall - 10, width: b.wide, height: b.tall }) }
 const top = (b, w, h, y) => { if (D) b.setBounds({ x: D.x + Math.round((D.width - w) / 2), y: D.y + y, width: w, height: h }) }
@@ -25,12 +26,13 @@ const words = (s) => {
   if (v) return v.mute || v.ear === 'off' ? ['off', v.mute ? 'Not listening' : v.why || 'Getting ready', v.mute ? '' : 'you can type'] : v.ear === 'hear' ? ['hear', 'Hearing you', ''] : v.ear === 'text' ? ['think', 'Working it out', ''] : ['ready', 'Ready', 'say or type what to do']
   return ['off', '', '']
 }
-const hideBox = () => { if (box?.isVisible()) { box.hide(); post({ do: 'hold', on: false }) } }
+const put = (...ws) => { for (const b of ws) if (b && !b.isDestroyed()) b.hide() } // a timer can fire after the windows are gone (the task ended and the sign was closed)
+const hideBox = () => { if (box && !box.isDestroyed() && box.isVisible()) { box.hide(); post({ do: 'hold', on: false }) } }
 const showMind = (s) => {
   if (!mind) return; const busy = BUSY.test(s.phase), end = !s.live && (s.phase === 'done' || s.phase === 'stopped'), want = !!(s.live || s.ask || busy || end), [n, text, hint] = words(s)
   mind.webContents.send('s', { n, want, end }); ctl.webContents.send('s', { n, text, hint, dot: DOT[n], want, keys: !!(s.live || busy), stop: busy })
-  clearTimeout(mindOff); if (!want) { hideBox(); if (mindOn) { mindOn = false; mindOff = setTimeout(() => { mind.hide(); ctl.hide() }, 400) } return }
-  if (end) { hideBox(); mindOff = setTimeout(() => { mindOn = false; mind.hide(); ctl.hide() }, 6000) }
+  clearTimeout(mindOff); if (!want) { hideBox(); if (mindOn) { mindOn = false; mindOff = setTimeout(() => put(mind, ctl), 400) } return }
+  if (end) { hideBox(); mindOff = setTimeout(() => { mindOn = false; put(mind, ctl) }, 6000) }
   if (mindOn && mind.isVisible()) return; mindOn = true
   D = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea; top(mind, MW, MH, 2); top(ctl, ctlW, CH, MH); mind.showInactive(); ctl.showInactive(); for (const b of [mind, ctl]) b.setAlwaysOnTop(true, 'screen-saver')
 }
@@ -74,17 +76,17 @@ const show = (s) => {
 // Out of the way. For a picture, the sign, its line, the box and the marks blank and say so. For a click, the line under the sign lets it through.
 let blank = null, back = 0, thru = 0
 const away = (j) => {
-  if (j.kind === 'act') { clearTimeout(thru); ctl?.setIgnoreMouseEvents(j.on === true); if (j.on) { thru = setTimeout(() => ctl?.setIgnoreMouseEvents(false), 8000); post({ do: 'ack', n: j.n }) } return }
+  if (j.kind === 'act') { clearTimeout(thru); ctl?.setIgnoreMouseEvents(j.on === true); if (j.on) { thru = setTimeout(() => { if (ctl && !ctl.isDestroyed()) ctl.setIgnoreMouseEvents(false) }, 8000); post({ do: 'ack', n: j.n }) } return }
   const all = [mind, ctl, ink, box, pal].filter((b) => b && !b.isDestroyed()); clearTimeout(back); for (const b of all) b.webContents.send('look', j.on === true); if (!j.on) { blank = null; return }
-  back = setTimeout(() => { blank = null; for (const b of all) b.webContents.send('look', false) }, 5000) // a lost "after" never leaves it blank
+  back = setTimeout(() => { blank = null; for (const b of all) if (!b.isDestroyed()) b.webContents.send('look', false) }, 5000) // a lost "after" never leaves it blank
   const waitFor = new Set(all.filter((b) => b.isVisible()).map((b) => b.webContents.id)); if (!waitFor.size) return post({ do: 'ack', n: j.n }); blank = { n: j.n, waitFor }
 }
 const listen = () => http.get({ host: '127.0.0.1', port: PORT, path: '/api/events' }, (r) => {
-  let b = ''; r.setEncoding('utf8'); r.on('data', (c) => { b += c; let i; while ((i = b.indexOf('\n\n')) >= 0) { const e = b.slice(0, i); b = b.slice(i + 2); const m = /^event: drive\ndata: (.*)$/ms.exec(e), k = /^event: drive-look\ndata: (.*)$/ms.exec(e); try { if (m) show(JSON.parse(m[1])); else if (k) away(JSON.parse(k[1])) } catch { /* next one */ } } }); r.on('end', () => app.quit())
+  let b = ''; r.setEncoding('utf8'); r.on('data', (c) => { b += c; let i; while ((i = b.indexOf('\n\n')) >= 0) { const e = b.slice(0, i); b = b.slice(i + 2); const m = /^event: drive\ndata: (.*)$/ms.exec(e), k = /^event: drive-look\ndata: (.*)$/ms.exec(e); try { if (m) show(JSON.parse(m[1])); else if (k) away(JSON.parse(k[1])) } catch { /* next one */ } } }); r.on('end', () => app.quit()); r.on('close', () => app.quit()) // a bridge that is stopped, not ended, only closes the line
   // the state as it is now, then "I am here": from then on the bridge waits for this before each picture
   http.get({ host: '127.0.0.1', port: PORT, path: '/api/drive' }, (x) => { let t = ''; x.on('data', (c) => { t += c }); x.on('end', () => { try { show(JSON.parse(t)) } catch { /* shown with the next event */ } post({ do: 'ack', n: 0 }) }) })
 }).on('error', () => app.quit())
-const win = (o) => { const b = new BrowserWindow({ frame: false, transparent: true, resizable: false, skipTaskbar: true, hasShadow: false, show: false, ...o, webPreferences: { preload: path.join(__dirname, 'askbar-preload.cjs'), backgroundThrottling: false } }); b.setAlwaysOnTop(true, 'screen-saver'); b.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); b.webContents.on('will-navigate', (e) => e.preventDefault()); return b }
+const win = (o) => { const b = new BrowserWindow({ frame: false, transparent: true, resizable: false, skipTaskbar: true, hasShadow: false, show: false, ...o, webPreferences: { preload: path.join(__dirname, 'askbar-preload.cjs'), backgroundThrottling: false } }); b.setAlwaysOnTop(true, 'screen-saver'); if (MAC) b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true }); b.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); b.webContents.on('will-navigate', (e) => e.preventDefault()); return b }
 const make = (focusable) => { const b = win({ width: W, height: 120, focusable, title: 'Cortex asks' }); b.tall = 120; b.wide = W; return b }
 app.whenReady().then(async () => {
   bars.tap = make(false); bars.type = make(true)
@@ -107,5 +109,5 @@ app.whenReady().then(async () => {
   try { globalShortcut.register('Control+Alt+X', () => { if (!last) return; if (BUSY.test(last.phase)) post({ do: 'stop' }); else if (last.live) post({ do: 'live', on: false }) }) } catch { /* taken by another app: Stop under the sign still works */ }
   await Promise.all([mind.loadFile(path.join(__dirname, 'mind.html')), ink.loadFile(path.join(__dirname, 'ink.html')), pal.loadFile(path.join(__dirname, 'pal.html')), ctl.loadFile(path.join(__dirname, 'mindbar.html')), box.loadFile(path.join(__dirname, 'mindbar.html'), { hash: 'box' }), ...Object.values(bars).map((b) => b.loadFile(path.join(__dirname, 'askbar.html')))]); listen()
 })
-app.on('will-quit', () => { try { globalShortcut.unregisterAll() } catch { /* going anyway */ } })
+app.on('will-quit', () => { clearTimeout(mindOff); clearTimeout(back); clearTimeout(thru); clearInterval(palMove); try { globalShortcut.unregisterAll() } catch { /* going anyway */ } })
 app.on('window-all-closed', () => app.quit()); setTimeout(() => app.quit(), 6 * 3600000)

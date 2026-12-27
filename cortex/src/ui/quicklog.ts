@@ -1,6 +1,6 @@
 import { dictate, type Dictation } from '../voice/voice'
 import { store } from '../core/store'
-import { applyParsed, cadenceStatus, fmt, getDay, knownWork, parseSay, saveDay, syncDay, ymd } from '../core/dayapi'
+import { applyParsed, cadenceStatus, fmt, knownWork, parseSay, readDay, saveDay, syncDay, ymd } from '../core/dayapi'
 import type { Day, Item } from '../core/dayapi'
 import { esc, h } from './dom'
 import { li } from './lucide'
@@ -41,7 +41,7 @@ export function mountQuickLog(app: HTMLElement): void {
       ${results.length ? `<ul class="qres">${results.map(row).join('')}</ul><p class="qnote ${cadOk === false ? 'warn' : ''}">${note}</p>` : ''}`
     if (!back.hidden && !busy) { const t = panel.querySelector('textarea')!; t.focus(); t.setSelectionRange(t.value.length, t.value.length) }
   }
-  const open = () => { back.classList.remove('out'); back.hidden = false; err = ''; if (!busy) { results = results; } draw() }
+  const open = () => { back.classList.remove('out'); back.hidden = false; err = ''; draw() }
   const close = () => { rec?.cancel(); back.classList.add('out'); setTimeout(() => { if (back.classList.contains('out')) { back.hidden = true; back.classList.remove('out') } }, 190) }
 
   /** Requests from Ask wait their turn: two approved quickly are both saved, one after the other, and each caller hears whether it worked. */
@@ -49,32 +49,40 @@ export function mountQuickLog(app: HTMLElement): void {
   const pump = async () => {
     if (busy || !queue.length) return
     const q = queue.shift()!; kind = q.mode; text = q.text; let ok = false
-    try { ok = await run() } catch { busy = false; clearInterval(stepT); err = 'That did not work. Nothing more was sent.'; draw() }
+    try { ok = await run() } catch { fail() }
     q.done?.(ok); void pump()
   }
+  const fail = () => { busy = false; clearInterval(stepT); err = 'That did not work. Nothing more was sent.'; draw() }
+  /** A log you start yourself. Whatever happens the box is usable again, and requests that waited behind it go on. */
+  const go = () => { void run().catch(fail).then(() => void pump()) }
   const run = async (): Promise<boolean> => {
     const say = text.trim(); if (!say || busy) return false
     busy = true; err = ''; results = []; step = 0; draw(); clearInterval(stepT); stepT = window.setInterval(() => { if (step < 1) { step++; draw() } }, 1500)
-    const date = ymd(new Date()), day = await getDay(date), org = store.get('org'), cad = await cadenceStatus(); cadOk = !!cad.ok
+    const date = ymd(new Date()), day = await readDay(date)
+    if (!day) { clearInterval(stepT); busy = false; err = 'Your day could not be read, so nothing was logged. Check that Cortex is running, then try again.'; draw(); return false }
+    const org = store.get('org'), cad = await cadenceStatus(); cadOk = !!cad.ok
     const parsed = await parseSay(kind === 'plan' && day.items.some((i) => i.status !== 'dropped') ? `ADD to my existing plan. Keep every current line exactly as it is (return them with their ids) and only add what I describe now, or change the lines I name. ${say}` : say, { mode: kind === 'plan' ? 'day' : 'log', date, categories: cad.categories?.map((c) => c.name) ?? [], items: day.items, known: knownWork(org) })
     clearInterval(stepT)
     if (!parsed.ok || !parsed.items?.length) { busy = false; err = parsed.error ?? 'I could not find anything to log in that. Say what you did and for how long.'; draw(); return false }
     const before = JSON.stringify(day.items), res = applyParsed(day, parsed.items, { replace: false, log: kind === 'log', text: say })
-    const closedIds = new Set(res.closed.map((c) => c.item.id)), est = new Map(res.closed.map((c) => [c.item.id, c.est]))
+    const closedIds = new Set(res.closed.map((c) => c.item.id))
     results = [...res.closed.map((c) => ({ kind: 'closed' as const, item: c.item, est: c.est })), ...res.added.map((i) => ({ kind: 'added' as const, item: i })), ...res.changed.filter((i) => !closedIds.has(i.id)).map((i) => ({ kind: 'updated' as const, item: i }))]
-    void est
     if (kind === 'plan') { note = 'Added to your plan in My Day. It goes to Cadence when you submit or save the day there.'; cadOk = true } else if (cad.ok) { step = 2; draw(); const r = await syncDay(day); cadOk = r.ok && !r.bad; note = !r.ok ? `Saved in My Day, but Cadence said: ${esc(r.error ?? '')}` : r.bad ? `${r.bad} line(s) were refused by Cadence. Open My Day to see why.` : 'Saved in My Day and sent to Cadence.' } else note = 'Saved in My Day. Cadence is not connected, so it will go when you submit.'
-    await saveDay(day); window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date } }))
+    if (!(await saveDay(day))) { busy = false; results = []; err = 'It could not be saved in My Day. Check that Cortex is running, then try again.'; draw(); return false }
+    window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date } }))
     last = { day, before, added: res.added.map((a) => a.id) }; text = ''; busy = false; step = 3; draw(); return true
   }
   const undo = async () => {
-    if (!last) return; const { day, before, added } = last; busy = true; results = []; note = ''; draw()
+    if (!last || busy) return; const { day, before, added } = last; busy = true; results = []; note = ''; draw()
+    try {
     const was = JSON.parse(before) as Item[]
     day.items.forEach((i) => { if (added.includes(i.id)) { i.status = 'dropped'; i.dirty = !!i.cid } })
     const cad = await cadenceStatus(); if (cad.ok) await syncDay(day)
     const back2 = new Map(was.map((i) => [i.id, i])); day.items = day.items.filter((i) => !added.includes(i.id)).map((i) => back2.get(i.id) ?? i)
     if (cad.ok) await syncDay(day)
-    await saveDay(day); window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date: day.date } })); last = null; busy = false; note = 'Undone. Your day is back as it was.'; results = []; err = ''; draw(); panel.insertAdjacentHTML('beforeend', `<p class="qnote">${note}</p>`); void pump()
+    if (!(await saveDay(day))) { fail(); void pump(); return }
+    window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date: day.date } })); last = null; busy = false; note = 'Undone. Your day is back as it was.'; results = []; err = ''; draw(); panel.insertAdjacentHTML('beforeend', `<p class="qnote">${note}</p>`); void pump()
+    } catch { fail(); void pump() }
   }
   const listen = () => {
     if (listening) { rec?.stop(); return }
@@ -83,8 +91,8 @@ export function mountQuickLog(app: HTMLElement): void {
   }
 
   panel.addEventListener('input', (e) => { const t = e.target as HTMLTextAreaElement; if (t.tagName === 'TEXTAREA') text = t.value })
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } else if (e.key === 'Enter' && !e.shiftKey && (e.target as HTMLElement).tagName === 'TEXTAREA') { e.preventDefault(); void run() } })
-  panel.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return; if (b.dataset.kind) { if (!busy) { kind = b.dataset.kind as 'log' | 'plan'; results = []; err = ''; draw() } } else if ('x' in b.dataset) close(); else if ('go' in b.dataset) void run(); else if ('mic' in b.dataset) listen(); else if ('undo' in b.dataset) void undo(); else if (b.dataset.ex) { text = b.dataset.ex; draw() } })
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } else if (e.key === 'Enter' && !e.shiftKey && (e.target as HTMLElement).tagName === 'TEXTAREA') { e.preventDefault(); go() } })
+  panel.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return; if (b.dataset.kind) { if (!busy) { kind = b.dataset.kind as 'log' | 'plan'; results = []; err = ''; draw() } } else if ('x' in b.dataset) close(); else if ('go' in b.dataset) go(); else if ('mic' in b.dataset) listen(); else if ('undo' in b.dataset) void undo(); else if (b.dataset.ex) { text = b.dataset.ex; draw() } })
   back.addEventListener('pointerdown', (e) => { if (e.target === back) close() })
   document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-quick]')) { back.hidden ? open() : close() } })
   // Any time, from anywhere: the L key, the command palette, "log …" typed in Chat, or Ctrl+Alt+L in the desktop app (works even when the window is hidden).

@@ -3,11 +3,12 @@ import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@hugging
 env.allowRemoteModels = false; env.allowLocalModels = true; env.localModelPath = '/api/model/'; env.useBrowserCache = false
 const wasm = env.backends.onnx.wasm!; wasm.wasmPaths = '/api/ort/v2/'; wasm.numThreads = typeof SharedArrayBuffer === 'undefined' ? 1 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))
 // Moonshine takes as long as your sentence, so a short command is quick; Whisper always works through 30 seconds of sound. Whisper stays as the fallback when the other model is not there
-const FAST = 'onnx-community/moonshine-base-ONNX'
+// Whisper small hears accents and a noisy room much better, for a second or two more: it is used whenever it has been downloaded (get-voice-models.mjs --best)
+const FAST = 'onnx-community/moonshine-base-ONNX', BEST = 'Xenova/whisper-small', has = (m: string) => fetch(`/api/model/${m}/config.json`).then((r) => r.ok, () => false)
 let asr: Promise<AutomaticSpeechRecognitionPipeline> | null = null, fast = false
 const load = () => (asr ??= (async () => {
-  fast = await fetch(`/api/model/${FAST}/config.json`).then((r) => r.ok, () => false)
-  return (await pipeline('automatic-speech-recognition', fast ? FAST : 'Xenova/whisper-base', { dtype: 'q8', device: 'wasm' })) as AutomaticSpeechRecognitionPipeline
+  const best = await has(BEST); fast = !best && await has(FAST)
+  return (await pipeline('automatic-speech-recognition', best ? BEST : fast ? FAST : 'Xenova/whisper-base', { dtype: 'q8', device: 'wasm' })) as AutomaticSpeechRecognitionPipeline
 })())
 onmessage = async (e: MessageEvent<{ id: number; audio?: Float32Array }>) => {
   const { id, audio } = e.data

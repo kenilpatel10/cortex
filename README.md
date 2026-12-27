@@ -3,25 +3,25 @@
 Your team's work in one place: pull requests, tickets, day plans, Claude terminals and a board for driving bugs and
 improvements, on your desktop and on your Android phone. Everything runs on your own computer with your own sign-ins.
 
-Made for Ubuntu 24.04 with GNOME. Windows, macOS and iPhone are not supported.
+Made for Ubuntu 24.04 with GNOME, and for macOS on Apple Silicon (see [macOS](#macos) below). Windows and iPhone are not supported.
 
 ## Install
 
-You need Node.js 22 or newer, Git, and Google Chrome.
+You need Node.js 22.5 or newer and Git. Google Chrome is only needed if you want Teams through the helper in Chrome (see the table below).
 
     git clone https://github.com/kenilpatel10/cortex.git
     cd cortex
     ./install.sh
 
-Then open **Cortex** from the app menu (or run `./start.sh`). Setup opens by itself the first time: your name,
-the connections you use, your project folders. Nothing is typed into a file.
+Then open **Cortex** from the app menu (macOS: from Launchpad, Spotlight or Applications), or run `./start.sh`. Setup opens
+by itself the first time: your name, the connections you use, your project folders. Nothing is typed into a file.
 
-If **Hivemind** is not already installed, `install.sh` offers to install it for you (one official installer, with a
-yes/no prompt). Hivemind runs the Claude terminals behind the **Terminals** and **Works** screens. Say no and Cortex
+If **Hivemind** is not already installed, `install.sh` offers to install it for you (Hivemind's own newest installer,
+downloaded and run only after you answer yes; no is the default). Hivemind runs the Claude terminals behind the **Terminals** and **Works** screens. Say no and Cortex
 still runs as a full management console — those two screens are simply hidden, and everything else works. So setting up
 a new machine stays one command: `./install.sh`.
 
-Later, to get the newest version: `./update.sh`
+Later, to get the newest version: `./update.sh`, then quit Cortex from its tray icon and start it again.
 
 ## What each part needs
 
@@ -29,17 +29,34 @@ Later, to get the newest version: `./update.sh`
 | --- | --- | --- |
 | Pull requests and reviews | Lead Review Hub address, your work email | Setup, Connections |
 | TFS work items | Server address, a personal access token | Setup, Connections |
-| Cadence (day plan, time log) | Address, session cookie | Setup, Connections |
+| Cadence (day plan, time log) | Address, session cookie (Connect opens Cadence's sign-in in a window of Cortex and takes the cookie from there by itself) | Setup, Connections |
 | Agent OS | Address; you sign in once in a window Cortex opens | Setup, Connections |
 | Keka (leave) | Subdomain, client ID, client secret, API key | Setup, Connections |
 | GitHub | Repository names, a personal access token (read only) | Setup, Connections |
 | Claude terminals and Works | Claude Code signed in (`claude`), Hivemind (`hive`) — `install.sh` offers to install Hivemind; without it these two screens are hidden | Setup, This computer shows if they are found |
-| Teams messages | The helper in Chrome: `chrome://extensions`, Developer mode, Load unpacked, choose `cortex/teams-helper` | Hub, Teams shows the steps |
-| Voice | `node scripts/get-voice-models.mjs` (about 140 MB, runs on your computer only) | Setup, This computer |
-| Screen control | The "Ubuntu on Xorg" login (pick it on the login screen) | Setup, This computer |
+| Teams messages | You sign in to Teams once in a window Cortex opens (tray icon, Open Teams); a link to Teams opens there too. Or the helper in Chrome: `chrome://extensions`, Developer mode, Load unpacked, choose `cortex/teams-helper` | Hub, Teams shows the steps |
+| Voice | `node scripts/get-voice-models.mjs` (about 140 MB, runs on your computer only). Add `--fast` for only the quick model (about 64 MB), or `--best` for a third, more careful one (about 250 MB more) | Setup, This computer |
+| Screen control | Ubuntu: the "Ubuntu on Xorg" login (pick it on the login screen). macOS: the permissions listed under [macOS](#macos) | Setup, This computer |
 | Phone | Tailscale on computer and phone, then `sudo tailscale serve --bg --https=8443 http://127.0.0.1:4320` | Preferences, Phone |
 
 A part you do not connect stays off and is never contacted. **Setup, This computer** shows what is found and what is missing.
+
+## macOS
+
+`./install.sh` puts **Cortex.app** in Applications (`/Applications`, or `~/Applications` when that folder cannot be written). The app is
+a copy of the Electron this folder installed, told to run the code in this folder: keep the folder where it is, and after moving it run
+`scripts/mac-app.sh` again. Cortex stays in the menu bar when its window is closed; a click on it in the Dock brings the window back.
+
+- **Start at login** is in the menu of the menu-bar icon. It works for Cortex.app, not for Cortex started with `./start.sh`.
+- **Shortcuts**: Ctrl+Option+L opens the log, Ctrl+Option+C the capture box, Ctrl+Option+S starts live screen control, Ctrl+Option+X stops it.
+  A shortcut that another app already holds is named in the menu of the menu-bar icon.
+- **Screen control** uses `deskdive-app/mac/deskdive`, which is for Apple Silicon only. macOS must allow Cortex itself in System Settings,
+  Privacy & Security: Screen & System Audio Recording, Accessibility and Input Monitoring, and the microphone when it asks. Then open
+  Cortex again. `deskdive-app/README.md` has the details.
+- **After an update**: when `./update.sh` brings a newer Electron it makes Cortex.app again. macOS takes the new app for a new program,
+  so switch Cortex off and on again in those same lists.
+- Start Cortex from Applications rather than with `./start.sh` when you use screen control or the microphone: macOS gives its
+  permissions to the app that asks, and from a terminal that is the terminal, not Cortex.
 
 ## Add a connection of your own
 
@@ -75,7 +92,9 @@ A file in `~/.cortex/connections` is a program that runs with your rights, so on
 - `~/cortex-work`: the folder Cortex makes for each branch it works on. Change it in Setup, Projects.
 - Nothing of yours is in this repository. Each person has their own settings and sign-ins.
 
-On its first start Cortex adds itself to "start at login". Turn that off from its tray icon.
+On its first start Cortex adds itself to "start at login" (on macOS: the first start of Cortex.app). Turn that off from its tray icon.
+A sign-in window of Cortex (Agent OS, Teams) keeps its session in the app's own browser storage, as a browser would; the window that
+takes a session cookie for Setup keeps nothing after Cortex quits.
 
 ## What is in here
 
@@ -85,7 +104,7 @@ On its first start Cortex adds itself to "start at login". Turn that off from it
 | `bridge/connections/` | One file per connected service (GitHub, Keka, and yours) |
 | `bridge/` | The helper program ("bridge") on port 4318 that reads your services, runs jobs and Works, and serves the phone on 4320. Plain Node, no packages |
 | `deskdive-app/` | DeskDive, the screen-control program (built from https://github.com/lymvista/DeskDive, MIT or Apache-2.0), with our small patch |
-| `scripts/` | Helper scripts |
+| `scripts/` | Helper scripts: the voice models (`get-voice-models.mjs`), Cortex.app for macOS (`mac-app.sh`) and its icons (`mac-icons.cjs`) |
 
 ## For developers
 

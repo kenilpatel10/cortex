@@ -1,3 +1,4 @@
+import { postJson } from './http'
 /** Agent OS (the squad board): which tickets already have a squad task, adding one, and starting it. Through Agent OS's own API as you, once you have signed in; until then the list comes from the copy of its data on this computer. */
 export interface AosTask { id: string | number; title: string; status: string; assignee?: string; updated?: number; awaiting?: boolean }
 let map = new Map<string, AosTask>(), at = 0, ok = false, newest = 0, busy: Promise<void> | null = null, live = false
@@ -23,7 +24,7 @@ export const aosNewest = () => newest
 export const aosIsLive = () => live
 export interface AosReply { ok: boolean; existed?: boolean; signin?: boolean; noshell?: boolean; error?: string; url?: string; task?: AosTask }
 export async function aosDo(b: { do: 'add'; ticket: string } | { do: 'start'; id: string } | { do: 'signin' | 'signout' }): Promise<AosReply> {
-  try { const r = await fetch('/api/aos', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }); return r.ok ? ((await r.json()) as AosReply) : { ok: false, error: r.status === 404 ? 'Restart Cortex to use this.' : 'The bridge answered ' + r.status } } catch { return { ok: false, error: 'The bridge is not reachable.' } }
+  try { const r = await postJson('/api/aos', b); return r.ok ? ((await r.json()) as AosReply) : { ok: false, error: r.status === 404 ? 'Restart Cortex to use this.' : 'The bridge answered ' + r.status } } catch { return { ok: false, error: 'The bridge is not reachable.' } }
 }
 let waiting: Promise<boolean> | null = null
 /** Opens Agent OS's own sign-in page in a window and waits (up to four minutes) until you are in. */

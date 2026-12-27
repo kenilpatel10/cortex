@@ -6,6 +6,8 @@
  *  - this page: task reminders and day nudges (remind.ts).
  * The list is kept so you can read what you missed. Alerts (toast, chime, desktop notice) fire only for things that arrive while you are using it.
  */
+import { onEvent } from './events'
+
 export type Tone = 'good' | 'warn' | 'bad' | 'info'
 export type Kind = 'review' | 'mine' | 'teams' | 'lead' | 'remind'
 export interface Note { id: string; at: number; type: string; tone: Tone; title: string; body: string; pr?: { id: number | string; rid?: string }; url?: string; review?: number; local?: boolean; lines?: string[]; /** What it belongs to, so several become one entry. */ key?: string }
@@ -78,7 +80,7 @@ const markBaseline = () => { /* intentionally no alerts for history */ }
 
 export function startNotify() {
   void pull(); setInterval(() => { if (document.visibilityState === 'visible') void pull() }, 30000)
-  try { const es = new EventSource('/api/events'); es.addEventListener('notify', () => void pull()); es.addEventListener('teams', () => dispatchEvent(new CustomEvent('cortex:teams'))) } catch { /* poll only */ }
+  onEvent('notify', () => void pull()); onEvent('teams', () => dispatchEvent(new CustomEvent('cortex:teams')))
   addEventListener('focus', () => void pull())
 }
 

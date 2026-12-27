@@ -6,6 +6,7 @@
 // An environment variable still wins over what is chosen here, so the tests and special setups are untouched.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { connDefs } from './connections/index.mjs' // one file per service in connections/: each brings its own entry for the list below
 
@@ -107,7 +108,7 @@ export function setupSave(j) {
 // Only one connection at a time, only after Setup arms it (because you pressed the button), only the cookie of that one host, and the helper posts it back to this computer alone.
 // The cookie is written, then the connection's own check must pass before it counts as connected, so a cookie read before you finish signing in is simply tried again.
 let armed = null, lastCap = {}, lastCookie = '' // armed: { id, url, host, token, field, at, born }; lastCap[id]: { at, ok, error }
-const randId = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36)
+const randId = () => randomBytes(16).toString('hex')
 const connById = (id) => CONNS.find((c) => c.id === id)
 /** Setup asks to connect a service in the browser. Returns the sign-in address to open, or why it cannot. */
 export function connectStart(id) {

@@ -8,17 +8,19 @@ import { readFile } from 'node:fs/promises'
 let conn = async () => null
 /** The bridge lends the way to find the TFS address. */
 export const tfsInit = (d) => { conn = d.conn }
-const TFSQ = new Map()
+const TFSQ = new Map(), CERT = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/
 /** TFS as you, with the token in ~/.cortex/tfs.json. */
 async function tfsApi() {
-  let tok = ''; try { tok = String(JSON.parse(await readFile(process.env.CORTEX_TFS_FILE || (process.env.CORTEX_DIR || (process.env.HOME || '') + '/.cortex') + '/tfs.json', 'utf8')).token || '').trim() } catch {}
+  // The server's certificate is checked, like any other site. A TFS with a certificate of your company's own: start Cortex with NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem.
+  // Only if that cannot be done: "insecure": true in tfs.json (or CORTEX_TFS_INSECURE=1) skips the check, and then anyone on the network between you and TFS can read the token.
+  let tok = '', insecure = process.env.CORTEX_TFS_INSECURE === '1'; try { const j = JSON.parse(await readFile(process.env.CORTEX_TFS_FILE || (process.env.CORTEX_DIR || (process.env.HOME || '') + '/.cortex') + '/tfs.json', 'utf8')); tok = String(j.token || '').trim(); insecure ||= j.insecure === true } catch {}
   const base = ((await conn())?.tfs?.base || '').replace(/\/_workitems.*$/, '').replace(/\/$/, '')
   if (!tok) return { error: 'No TFS token set', configured: false }
   if (!base) return { error: 'No TFS address known yet', configured: true }
   const call = (method, path, body, type = 'application/json', root = base) => new Promise((resolve, reject) => {
     const x = new URL(root + path), data = body ? JSON.stringify(body) : null
-    const r = (x.protocol === 'http:' ? http : https).request({ host: x.hostname, port: x.port || (x.protocol === 'http:' ? 80 : 443), path: x.pathname + x.search, method, rejectUnauthorized: x.hostname !== new URL(base).hostname, timeout: 20000, headers: { authorization: 'Basic ' + Buffer.from(':' + tok).toString('base64'), accept: 'application/json', ...(data ? { 'content-type': type, 'content-length': Buffer.byteLength(data) } : {}) } }, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => resolve({ status: rs.statusCode, body: b })) })
-    r.on('error', reject); r.on('timeout', () => r.destroy(new Error('timeout'))); if (data) r.write(data); r.end()
+    const r = (x.protocol === 'http:' ? http : https).request({ host: x.hostname, port: x.port || (x.protocol === 'http:' ? 80 : 443), path: x.pathname + x.search, method, rejectUnauthorized: !insecure, timeout: 20000, headers: { authorization: 'Basic ' + Buffer.from(':' + tok).toString('base64'), accept: 'application/json', ...(data ? { 'content-type': type, 'content-length': Buffer.byteLength(data) } : {}) } }, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => resolve({ status: rs.statusCode, body: b })) })
+    r.on('error', (e) => reject(CERT.test(e.code || '') ? Object.assign(new Error('its certificate is not trusted by this computer (' + e.code + '). See the top of bridge/tfs.mjs for how to trust it'), { code: '' }) : e)); r.on('timeout', () => r.destroy(new Error('timeout'))); if (data) r.write(data); r.end()
   })
   return { base, call }
 }
@@ -99,6 +101,7 @@ export async function tfsRoute(req, res, pth, send) {
       let items = []
       for (let at = 0; at < ids.length; at += 150) { const part = ids.slice(at, at + 150) // TFS gives at most 200 at a time
         let d = await call('GET', `/_apis/wit/workitems?ids=${part.join(',')}&fields=${F}&errorPolicy=omit&api-version=5.0`); if (d.status === 400 || d.status === 404) d = await call('GET', `/_apis/wit/workitems?ids=${part.join(',')}&fields=${F}&errorPolicy=omit`)
+        if (d.status === 400 && /Custom\.FixVersion/.test(d.body || '')) d = await call('GET', `/_apis/wit/workitems?ids=${part.join(',')}&fields=${F.replace(',Custom.FixVersion', '')}&errorPolicy=omit&api-version=5.0`) // a project without the fix version field still lists its items
         if (d.status !== 200 && ver) return send(res, 200, { ok: false, configured: true, items: [], error: 'TFS answered ' + d.status })
         if (d.status === 200) items.push(...(JSON.parse(d.body).value || []).filter(Boolean).map((w) => { const f = w.fields || {}; return { id: String(w.id), title: f['System.Title'], type: f['System.WorkItemType'], state: f['System.State'], assignee: nm(f['System.AssignedTo']), priority: f['Microsoft.VSTS.Common.Priority'], area: f['System.AreaPath'], iteration: f['System.IterationPath'], changed: f['System.ChangedDate'], created: f['System.CreatedDate'], tags: f['System.Tags'] || '', fixVersion: f['Custom.FixVersion'] || '' } }))
       }

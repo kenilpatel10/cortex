@@ -21,3 +21,23 @@ Rebuild after an update (read the changes first):
     cp build/deskdive bin/deskdive
 
 Check it by itself: `bin/deskdive doctor`
+
+## macOS
+
+`mac/deskdive` is DeskDive's own release build for Apple Silicon, unchanged: v0.4.2, `deskdive-aarch64-apple-darwin.tar.gz`, checked against the
+release's `SHA256SUMS` (5a51ff1c7a153ad29d7fd1d96c18d95957eb6b0d099355b874853d7cc0264089). Its licences are beside it.
+
+It is the official build, so our patch is not in it: after Cortex's own check, DeskDive may still review Enter, Delete, Backspace and closing
+a window by itself. It runs with its own bar off; Cortex shows its sign, marks and answer bar over your apps, as on Linux.
+
+macOS must allow Cortex itself (System Settings, Privacy & Security), then Cortex is opened again:
+- Screen & System Audio Recording and Input Monitoring: switch Cortex on.
+- Accessibility. On macOS 27.3 and later the page is called System & App Protection Override: add Cortex with + and choose
+  Override System Protections. "Choose Apps" is not enough, DeskDive needs to send clicks and keys to the whole screen.
+- Microphone: asked the first time live control is started.
+Running `scripts/mac-app.sh` again makes a new build of the app, and macOS then wants these switched on again. `update.sh` runs it by itself
+when an update brings a newer Electron, and says so.
+Check DeskDive by itself: `mac/deskdive doctor`. Voice needs the models once: `node scripts/get-voice-models.mjs`.
+Live control from any app: Ctrl+Option+S. Stop: Ctrl+Option+X. The log: Ctrl+Option+L. The capture box: Ctrl+Option+C.
+
+Update: download the new archive and `SHA256SUMS` from https://github.com/lymvista/DeskDive/releases, compare with `shasum -a 256`, unpack into `mac/`.

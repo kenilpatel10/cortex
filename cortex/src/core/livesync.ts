@@ -4,6 +4,8 @@
  *  - Azure DevOps itself: Lead Review Hub owns the Azure token and syncs on its own timer. Cortex asks it to sync again while you are looking
  *    (every `autoSec`), and shows exactly how old the Azure data is, so a stale snapshot is never passed off as live.
  */
+import { onEvent, onLine } from './events'
+
 export interface Fresh { hubUp: boolean; running: boolean; phase: string | null; stream: 'live' | 'poll' | 'off'; lastTrigger: number }
 export const fresh: Fresh = { hubUp: false, running: false, phase: null, stream: 'off', lastTrigger: 0 }
 const ls = new Set<() => void>()
@@ -34,11 +36,8 @@ export async function syncNow(): Promise<{ ok: boolean; why?: string }> {
 export function startLiveSync(opts: { refresh: (force: boolean) => Promise<void>; azureAge: () => number; autoSec?: number }) {
   refresh = opts.refresh; azureAge = opts.azureAge; autoSec = opts.autoSec ?? 120
   let t = 0; const soon = () => { clearTimeout(t); t = window.setTimeout(() => void refresh(true), 400) }
-  try {
-    const es = new EventSource('/api/events')
-    es.onopen = () => { fresh.stream = 'live'; tell() }; es.onerror = () => { fresh.stream = 'poll'; tell() }
-    es.addEventListener('azure', soon); es.addEventListener('local', soon)
-  } catch { fresh.stream = 'poll' }
+  onLine(() => { fresh.stream = 'live'; tell() }, () => { fresh.stream = 'poll'; tell() })
+  onEvent('azure', soon); onEvent('local', soon)
   setInterval(() => { if (visible()) void status() }, 15000); void status()
   setInterval(() => { tell(); if (visible() && fresh.hubUp && !fresh.running && azureAge() > autoSec * 1000 && Date.now() - fresh.lastTrigger > autoSec * 1000) void syncNow() }, 20000)
   addEventListener('visibilitychange', () => { if (visible()) { void refresh(true); void status() } }); addEventListener('focus', () => void refresh(true)); addEventListener('online', () => void refresh(true))

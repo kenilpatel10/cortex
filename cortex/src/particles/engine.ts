@@ -29,6 +29,8 @@ export class ParticleEngine {
   private seed = new Float32Array(MAX)
   private cur: ShapeName = 'orb'
   private tween: gsap.core.Tween | null = null
+  /** Ends the wait of whoever asked for the morph in flight. A morph that is replaced never completes, and its caller must not wait for ever. */
+  private morphDone: (() => void) | null = null
   readonly rot = { x: 0.12, y: 0.75 }; private velY = 0.0016; private drag = false
   private level: AnimLevel = 'full'
   private count = 80_000
@@ -68,6 +70,7 @@ export class ParticleEngine {
     this.geo.setDrawRange(0, this.count)
     this.bindInput(); this.resize()
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement ?? canvas)
+    document.addEventListener('visibilitychange', this.wake)
     this.raf = requestAnimationFrame(this.loop)
   }
 
@@ -100,7 +103,7 @@ export class ParticleEngine {
   morphTo(name: ShapeName, o: MorphOpts = {}): Promise<void> {
     if (name === this.cur && !this.tween) return Promise.resolve()
     const u = this.mat.uniforms
-    if (this.tween) { this.snapshotCurrent(); this.tween.kill(); this.tween = null }
+    if (this.tween) { this.snapshotCurrent(); this.tween.kill(); this.tween = null; const done = this.morphDone; this.morphDone = null; done?.() }
     else { (this.aA.array as Float32Array).set(this.aB.array as Float32Array); (this.rA.array as Float32Array).set(this.rB.array as Float32Array); this.aA.needsUpdate = true; this.rA.needsUpdate = true }
     this.loadShape(this.aB, this.rB, name); this.cur = name
     this.setRegionActivityFromBuffer(); this.neurons.setVisible(name === 'brain')
@@ -108,7 +111,7 @@ export class ParticleEngine {
     u.uMix!.value = 0; u.uStag!.value = o.stagger ?? 1; u.uRaw!.value = o.raw ? 1 : 0; u.uSwirl!.value = this.level === 'full' && o.swirl !== false ? 1 : 0
     const dur = this.level === 'reduced' ? 0.3 : (o.duration ?? 1.6)
     return new Promise((res) => {
-      this.tween = gsap.to(u.uMix!, { value: 1, duration: dur, ease: o.raw ? (o.ease ?? 'none') : 'none', onComplete: () => { this.tween = null; res() } })
+      this.tween = gsap.to(u.uMix!, { value: 1, duration: dur, ease: o.raw ? (o.ease ?? 'none') : 'none', onComplete: () => { this.tween = null; this.morphDone = null; res() } }); this.morphDone = res
     })
   }
   /** Jump any morph in flight to its end (used to skip the intro). */
@@ -153,8 +156,10 @@ export class ParticleEngine {
     return best
   }
   /** Stop drawing while another 3D scene (the office) owns the screen. */
-  setPaused(p: boolean) { this.paused = p }
+  setPaused(p: boolean) { this.paused = p; this.wake() }
   private paused = false
+  /** The loop asks for no next frame while it is paused or the window is hidden; this starts it again. */
+  private wake = () => { if (!this.raf && !this.paused && !document.hidden) { this.last = 0; this.raf = requestAnimationFrame(this.loop) } }
   get anim(): AnimLevel { return this.level }
   /** Smoothly turn the whole object (used to present the laptop face-on, and to restore the view after). */
   turnTo(x: number, y: number, duration = 0.9) { this.velY = 0; return new Promise<void>((res) => { gsap.to(this.rot, { x, y, duration: this.level === 'off' ? 0 : duration, ease: 'power3.inOut', onComplete: () => res() }) }) }
@@ -205,9 +210,9 @@ export class ParticleEngine {
   }
 
   private loop = (now: number) => {
+    if (this.paused || document.hidden) { this.raf = 0; return }
     this.raf = requestAnimationFrame(this.loop)
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0.016; this.last = now
-    if (this.paused) { this.last = now; return }
     this.mat.uniforms.uTime!.value = now / 1000
     if (this.level !== 'off') { this.rot.y += this.velY * (dt * 60) }
     this.pts.rotation.set(this.rot.x, this.rot.y, 0)
@@ -226,5 +231,5 @@ export class ParticleEngine {
       }
     }
   }
-  dispose() { cancelAnimationFrame(this.raf); this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() }
+  dispose() { cancelAnimationFrame(this.raf); document.removeEventListener('visibilitychange', this.wake); this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() }
 }

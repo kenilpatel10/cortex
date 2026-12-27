@@ -11,10 +11,11 @@ export function mountConnections(parent: HTMLElement, pill: HTMLElement, refresh
     patch(pop, `<header><b>Connections</b><button data-refresh>Refresh now</button></header>` + (o?.source === 'mock' ? '<p class="warn">Cortex cannot reach its helper program, so this is sample data. Close Cortex and open it again.</p>' : '') +
       s.map((x) => `<div class="src ${x.state}"><i></i><div><b>${esc(x.name)}</b><span>${esc(x.detail)}</span>${x.fix ? `<code data-copy="${esc(x.fix)}" title="Click to copy">${esc(x.fix)}</code>` : ''}</div>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</div>`).join(''))
   }
-  pill.addEventListener('click', () => { pop.hidden = !pop.hidden; draw() })
+  // the ↻ inside the pill asks for a sync; it does not also open or close this list
+  pill.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-sync]')) return; pop.hidden = !pop.hidden; draw() })
   pop.addEventListener('click', async (e) => {
     const t = e.target as HTMLElement
-    if (t.dataset.refresh !== undefined) { t.textContent = 'Refreshing…'; await refresh(); draw() }
+    if (t.dataset.refresh !== undefined) { if (t.hasAttribute('disabled')) return; t.setAttribute('disabled', ''); t.textContent = 'Refreshing…'; try { await refresh() } catch { /* the list below says what is wrong */ } t.removeAttribute('disabled'); t.textContent = 'Refresh now'; draw() }
     else if (t.dataset.copy) { await copy(t.dataset.copy); t.classList.add('copied') }
   })
   addEventListener('keydown', (e) => { if (e.key === 'Escape') pop.hidden = true })

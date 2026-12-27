@@ -47,7 +47,7 @@ const reviewChip = (r?: PullRequest['review']): string => {
   return chip(`AI: ${VERDICT[r.last.verdict ?? ''] ?? r.last.verdict ?? 'reviewed'}${n ? ` · ${n} finding${n === 1 ? '' : 's'}` : ''}`, verdictCls(r.last.verdict))
 }
 /** A short inline marker for list rows. */
-const reviewMark = (r?: PullRequest['review']): string => !r ? '' : r.active ? ' · <em class="acc">AI reviewing…</em>' : r.last ? ` · <em class="${verdictCls(r.last.verdict)}">AI ${(VERDICT[r.last.verdict ?? ''] ?? r.last.verdict ?? 'done').toLowerCase()}</em>` : ''
+const reviewMark = (r?: PullRequest['review']): string => !r ? '' : r.active ? ' · <em class="acc">AI reviewing…</em>' : r.last ? ` · <em class="${verdictCls(r.last.verdict)}">AI ${esc((VERDICT[r.last.verdict ?? ''] ?? r.last.verdict ?? 'done').toLowerCase())}</em>` : ''
 
 function links(o: OrgSnapshot, p?: PullRequest, itemId?: string): string {
   const hubBase = o.hubUp ? o.hubUrl?.replace(/\/$/, '') : undefined
@@ -137,7 +137,8 @@ const toast = (m: string, bad = false) => { const t = el?.querySelector<HTMLElem
 /** Propose first: show exactly what will be sent, then wait for a click on Run. */
 async function compose(kind: 'review' | 'send' | 'reqrev' | 'item' | 'ask') {
   const o = store.get('org'); if (!o || !cur) return
-  const box = el!.querySelector<HTMLElement>('.composer')!; composing = true
+  // onchange, not a listener: the same box is used for every form, and a listener of an earlier form would still run on this one
+  const box = el!.querySelector<HTMLElement>('.composer')!; composing = true; box.onchange = null
   if (kind === 'review') {
     const p = o.prs.find((x) => x.id === cur!.id)!, ag = await agents(), pref = ag.includes('claude') ? 'claude' : ag[0] ?? ''
     box.innerHTML = `<label>Agent <select data-agent>${ag.map((a) => `<option ${a === pref ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label><label>Prompt (edit freely)<textarea data-text rows="6">${esc(reviewPrompt(p))}</textarea></label><p class="note">Opens a new Claude terminal in ${esc(p.repoPath ?? '')}. Nothing is posted to the PR.</p><div class="acts"><button class="act pri" data-run="review">Run</button><button class="act" data-cancel>Cancel</button></div>`
@@ -161,7 +162,7 @@ async function compose(kind: 'review' | 'send' | 'reqrev' | 'item' | 'ask') {
     const diff = () => { const a = box.querySelector<HTMLSelectElement>('[data-assignee]')!.value, st = box.querySelector<HTMLSelectElement>('[data-state]')!.value, bits: string[] = []
       if (a && a !== it.assigneeId) bits.push(`Assignee: ${o.members.find((m) => m.id === it.assigneeId)?.name ?? 'none'} → ${o.members.find((m) => m.id === a)?.name}`); if (st && st !== it.state) bits.push(`State: ${it.state} → ${st}`)
       box.querySelector('[data-diff]')!.textContent = bits.join(' · ') || 'No change selected yet.' }
-    box.addEventListener('change', diff); diff()
+    box.onchange = diff; diff()
   } else {
     box.innerHTML = `<label>Message<textarea data-text rows="4" placeholder="What should this terminal do?"></textarea></label><p class="note">Typed into the running terminal as if you had entered it.</p><div class="acts"><button class="act pri" data-run="send">Send</button><button class="act" data-cancel>Cancel</button></div>`
   }
@@ -211,10 +212,11 @@ async function onClick(e: Event) {
   }
   if (d.run) {
     const text = el!.querySelector<HTMLTextAreaElement>('[data-text]')?.value.trim() ?? ''; if (!text) return toast('Write something first', true)
-    t.setAttribute('disabled', ''); let r
+    // the drawer may show something else, or be closed, by the time the answer is here: the record is about what was open when you pressed Run
+    t.setAttribute('disabled', ''); let r; const at = cur
     if (d.run === 'review' && p) r = await spawnAgent({ repo: p.repoPath!, agent: el!.querySelector<HTMLSelectElement>('[data-agent]')!.value, name: `Review #${p.id}`, prompt: text })
-    else r = await sendToTerminal(cur.id, text)
-    t.removeAttribute('disabled'); record({ kind: d.run === 'review' ? 'agent' : 'message', title: d.run === 'review' ? `Claude review of #${p?.id}` : `Sent to terminal ${cur.id}`, detail: text, targetKind: d.run === 'review' ? 'pr' : 'terminal', targetId: cur.id, status: r.ok ? 'sent' : 'failed', note: r.error }); if (r.ok) { composing = false; el!.querySelector<HTMLElement>('.composer')!.hidden = true }
+    else r = await sendToTerminal(at.id, text)
+    t.removeAttribute('disabled'); record({ kind: d.run === 'review' ? 'agent' : 'message', title: d.run === 'review' ? `Claude review of #${p?.id}` : `Sent to terminal ${at.id}`, detail: text, targetKind: d.run === 'review' ? 'pr' : 'terminal', targetId: at.id, status: r.ok ? 'sent' : 'failed', note: r.error }); if (r.ok && cur === at) { composing = false; const c = el?.querySelector<HTMLElement>('.composer'); if (c) c.hidden = true }
     toast(r.ok ? (d.run === 'review' ? 'Claude terminal opened' : 'Sent') : r.error ?? 'Failed', !r.ok)
   }
   void openUrl

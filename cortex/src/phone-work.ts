@@ -37,12 +37,20 @@ const keepChat = () => { thread = thread.slice(-40); try { localStorage.setItem(
 const drafts = new Map<string, Record<string, string>>(), opened = new Set<string>(), shown = new WeakMap<HTMLElement, string>()
 let onReady = () => {}, dorb: ReturnType<typeof startOrb> | null = null, orb: ReturnType<typeof startOrb> | null = null, vorb: ReturnType<typeof startOrb> | null = null
 
+/** Answers are taken in the order they were asked for: an older one that lands late is not allowed to put back what a newer one already showed. */
+let callN = 0, callDone = 0
+/** `lost`: since when the computer has not answered (0 while it does). `readAt`: when the lists were last read. Shown above the dock, so what is on the screen is not taken for the present. */
+let lost = 0, readAt = 0
+function netDraw() { const e = $('#net'), was = e.hidden; e.hidden = !on || !lost; if (!e.hidden) e.innerHTML = `${pi('again', 15)}<span>Your computer is not answering${readAt ? ` · read ${ago(readAt + skew)} ago` : ''}</span><b>Try again</b>`.replace(' · read now ago', ''); if (was !== e.hidden) draw() }
 async function call(p: string, b: object = {}): Promise<Got> {
+  const n = ++callN
   try {
-    const r = await fetch('/p/work/' + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token() }, body: JSON.stringify(b) }), j = (await r.json()) as Got
+    const r = await fetch('/p/work/' + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token() }, body: JSON.stringify(b), signal: AbortSignal.timeout(p === 'state' ? 15000 : 120000) }), j = (await r.json()) as Got
+    lost = 0; if (n < callDone) { netDraw(); return j }
+    callDone = n
     if (r.status === 403) { said = j.error ?? 'Work from the phone is switched off on your computer.'; jobs = [] }
-    if (j.now) skew = j.now - Date.now(); if (j.sessions) { ses = j.sessions; desk = j.desk ?? null } else if (j.desk) desk = j.desk; if (j.day) day = j.day; if (j.glance) glance = j.glance; if (j.jobs) { jobs = j.jobs; if (!got) onReady(); got = true; notice() } return j
-  } catch { return { ok: false, say: 'Your computer did not answer. Is the phone connected to it?' } }
+    if (j.now) skew = j.now - Date.now(); if (j.sessions) { ses = j.sessions; desk = j.desk ?? null } else if (j.desk) desk = j.desk; if (j.day) day = j.day; if (j.glance) glance = j.glance; if (j.jobs) { jobs = j.jobs; readAt = Date.now(); if (!got) onReady(); got = true; notice() } netDraw(); return j
+  } catch { if (!lost) lost = Date.now(); netDraw(); return { ok: false, say: 'Your computer did not answer. Is the phone connected to it?' } }
 }
 const left = (j: Card) => Math.max(0, Math.ceil(((j.startsAt ?? 0) - (Date.now() + skew)) / 1000))
 const stuck = (j: Card) => j.steps.find((s) => s.state === 'failed' || s.state === 'you')
@@ -93,18 +101,19 @@ function cardHtml(j: Card): string {
   const mark = (s: Step) => pi(s.state === 'done' ? 'check' : s.state === 'failed' ? 'x' : s.state === 'you' ? 'hand' : s.state === 'doing' || s.state === 'running' ? 'spin' : 'dot', s.state === 'pending' ? 9 : 14)
   const steps = j.steps.filter((s) => !(ready && (s.kind === 'teams' || s.kind === 'tfsnew'))), n = j.steps.filter((s) => s.state === 'done').length
   const warn = j.twin || j.note ? `<p class="jn warn">${esc(j.twin ?? j.note ?? '')}</p>` : ''
-  const detail = isOpen ? `${ready ? '' : warn}${!ready && j.make?.text ? `<blockquote>${esc(j.make.text)}</blockquote>` : ''}${steps.length ? `<ol>${steps.map((s) => `<li class="${s.state}"><i>${mark(s)}</i><span>${esc(s.text)}${s.note && s.state !== 'pending' ? `<small>${esc(s.note)}</small>` : ''}</span></li>`).join('')}</ol>` : ''}${j.live?.reply ? `<blockquote class="rep"><small>Claude said</small>${esc(j.live.reply)}</blockquote>` : ''}${j.live && (j.live.files || j.live.commits) ? `<p class="jn">${j.live.files ?? 0} files changed · ${j.live.commits ?? 0} commits${j.live.server ? ' · server ' + esc(j.live.server) : ''}</p>` : ''}${j.how === 'rules' ? '<p class="jn">Worked out by fixed rules, without AI.</p>' : ''}${act && j.steps.some((s) => s.kind === 'claude' || s.kind === 'tell') && !j.pending ? `<form class="more"><input placeholder="Tell it more" aria-label="Tell this job more"><button class="b">Send</button></form>` : ''}` : ''
+  const detail = isOpen ? `${ready ? '' : warn}${!ready && j.make?.text ? `<blockquote>${esc(j.make.text)}</blockquote>` : ''}${steps.length ? `<ol>${steps.map((s) => `<li class="${s.state}"><i>${mark(s)}</i><span>${esc(s.text)}${s.note && s.state !== 'pending' ? `<small>${esc(s.note)}</small>` : ''}</span></li>`).join('')}</ol>` : ''}${j.live?.reply ? `<blockquote class="rep"><small>Claude said</small>${esc(j.live.reply)}</blockquote>` : ''}${j.live && (j.live.files || j.live.commits) ? `<p class="jn">${j.live.files ?? 0} file${j.live.files === 1 ? '' : 's'} changed · ${j.live.commits ?? 0} commit${j.live.commits === 1 ? '' : 's'}${j.live.server ? ' · server ' + esc(j.live.server) : ''}</p>` : ''}${j.how === 'rules' ? '<p class="jn">Worked out by fixed rules, without AI.</p>' : ''}${act && j.steps.some((s) => s.kind === 'claude' || s.kind === 'tell') && !j.pending ? `<form class="more"><input placeholder="Tell it more" aria-label="Tell this job more"><button class="b">Send</button></form>` : ''}` : ''
   const body = (ready ? warn + fields(j) : '') + (j.pending ? `<blockquote>${esc(j.pending)}</blockquote>` : '') + detail
   const acts = j.pending ? b('send', 'Send it', 'p') + b('drop', 'Do not send') : ready ? b('start', v[1], 'p') + (j.startsAt ? b('hold', 'Wait') : '') + b('cancel', 'Cancel', 'q') : (bad ? b('retry', 'Try again', 'p') : '') + (act && (isOpen || bad) ? b('finish', j.kind === 'message' ? 'Close' : 'Stop following', bad ? '' : 'q') : '')
-  return `<article class="jc ${j.state}${bad ? ' stuck' : ''}${j.pending ? ' ask' : ''}${isOpen ? ' open' : ''}${pop === j.id ? ' pop' : ''}" data-id="${j.id}"${j.grave ? ' data-grave' : ''}><button class="jh" data-x aria-expanded="${isOpen}"><i>${pi(j.state === 'done' || j.sent ? 'check' : bad ? 'warn' : KIND[j.kind] ?? 'zap', 17)}</i><span><b>${esc(j.title)}</b><small>${status(j)}</small></span><em>${pi('down', 16)}</em></button>${(j.state === 'running' || act) && !j.sent && j.steps.length > 1 ? `<div class="pb" role="progressbar" aria-label="${n} of ${j.steps.length} steps done"><i style="width:${Math.round(n / j.steps.length * 100)}%"></i></div>` : ''}${body ? `<div class="jb">${body}</div>` : ''}${acts ? `<div class="ja">${acts}</div>` : ''}</article>`
+  return `<article class="jc ${j.state}${bad ? ' stuck' : ''}${j.pending ? ' ask' : ''}${isOpen ? ' open' : ''}${pop === j.id ? ' pop' : ''}" data-id="${j.id}"${j.grave || j.pending || j.kind === 'message' ? ' data-grave' : ''}><button class="jh" data-x aria-expanded="${isOpen}"><i>${pi(j.state === 'done' || j.sent ? 'check' : bad ? 'warn' : KIND[j.kind] ?? 'zap', 17)}</i><span><b>${esc(j.title)}</b><small>${status(j)}</small></span><em>${pi('down', 16)}</em></button>${(j.state === 'running' || act) && !j.sent && j.steps.length > 1 ? `<div class="pb" role="progressbar" aria-label="${n} of ${j.steps.length} steps done"><i style="width:${Math.round(n / j.steps.length * 100)}%"></i></div>` : ''}${body ? `<div class="jb">${body}</div>` : ''}${acts ? `<div class="ja">${acts}</div>` : ''}</article>`
 }
 const recent = () => { const dayAgo = Date.now() + skew - 12 * 3600000; return jobs.filter((j) => j.state !== 'done' || j.at > dayAgo) }
+const OFFLINE = '<p class="empty">Your computer is not answering. Check that it is on, that Cortex is open on it, and that this phone is on the same network.</p>'
 const NONE: Record<Seg, string> = { need: 'Nothing waits for you.', run: 'Nothing is running.', done: 'Nothing finished in the last 12 hours.' }
 function drawJobs() {
   const l = recent(), by = (s: Seg) => l.filter((j) => segOf(j) === s); $('#work .msg').textContent = said; $('#work .msg').hidden = !said
   if (!segPick) seg = by('need').length ? 'need' : by('run').length ? 'run' : by('done').length ? 'done' : 'need'
   document.querySelectorAll<HTMLElement>('#wseg [data-seg]').forEach((bt) => { const k = bt.dataset.seg as Seg, n = by(k).length, c = bt.querySelector('b')!; bt.setAttribute('aria-pressed', String(k === seg)); c.textContent = n ? String(n) : ''; c.hidden = !n; c.className = n ? 'n' : '' })
-  const mine = by(seg); paint($('#jobs'), mine.length ? mine.map(cardHtml).join('') : !got ? ld('Reading your computer…') : `<p class="empty">${NONE[seg]}${!l.length ? ' Tap the round button below and say or type what to do, for example “fix 51234 in frontend” or “tell jay the build is red”.' : ''}</p>`)
+  const mine = by(seg); paint($('#jobs'), mine.length ? mine.map(cardHtml).join('') : !got ? (lost ? OFFLINE : ld('Reading your computer…')) : `<p class="empty">${NONE[seg]}${!l.length ? ' Tap the round button below and say or type what to do, for example “fix 51234 in frontend” or “tell jay the build is red”.' : ''}</p>`)
 }
 
 // ---- brain
@@ -112,11 +121,12 @@ const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good mor
 function drawBrain() {
   const need = jobs.filter(needs), run = jobs.filter((j) => j.state === 'running' || (j.state === 'active' && !stuck(j) && j.kind !== 'message' && !j.sent)), working = ses.filter((s) => s.state === 'working'), waiting = ses.filter((s) => s.state === 'idle'), g = glance
   orb?.busy(run.length + working.length)
-  $('#brain h1').textContent = hello(); $('#brain .dt').textContent = new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + clock(Date.now()); $('#brain .hero p').className = !got ? 'wait' : need.length ? 'need' : working.length || run.length ? 'busy' : ''
+  $('#brain h1').textContent = hello(); $('#brain .dt').textContent = new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + clock(Date.now()); $('#brain .hero p').className = !got || lost ? 'wait' : need.length ? 'need' : working.length || run.length ? 'busy' : ''
   $('#brain .hero p').textContent = !got ? 'Reading your computer…' : need.length ? `${need.length} thing${need.length === 1 ? '' : 's'} need${need.length === 1 ? 's' : ''} you` : working.length || run.length ? [working.length ? `${working.length} Claude session${working.length === 1 ? '' : 's'} working` : '', run.length ? `${run.length} job${run.length === 1 ? '' : 's'} followed` : ''].filter(Boolean).join(' · ') : 'All quiet. Nothing needs you.'
-  if (got && deskLive()) { $('#brain .hero p').className = desk!.ask ? 'need' : 'busy'; $('#brain .hero p').textContent = desk!.ask ? 'The task on your screen asks you' : 'Working on your computer’s screen' }
+  if (lost) $('#brain .hero p').textContent = got ? 'Not connected' : 'No answer yet'
+  else if (got && deskLive()) { $('#brain .hero p').className = desk!.ask ? 'need' : 'busy'; $('#brain .hero p').textContent = desk!.ask ? 'The task on your screen asks you' : 'Working on your computer’s screen' }
   const mini = (cls: string, go2: string, t: string, sub: string, em = '', ic = 'hand') => `<button class="mini ${cls}" data-go="${go2}"><i>${pi(ic, 16)}</i><span><b>${esc(t)}</b><small>${sub}</small></span><em>${em}</em></button>`
-  paint($('#needs'), (deskLive() ? '<h2>On your screen</h2>' + deskHtml() : '') + (need.length ? '<h2>Needs you</h2>' + need.slice(0, 4).map((j) => mini('idle', 'j:' + j.id, j.title, status(j).replace(/<[^>]+>/g, ''))).join('') : '')
+  paint($('#needs'), (deskLive() ? '<h2>On your screen</h2>' + deskHtml() : '') + (need.length ? '<h2>Needs you</h2>' + need.slice(0, 4).map((j) => mini('idle', 'j:' + j.id, j.title, status(j).replace(/<[^>]+>/g, ''))).join('') + (need.length > 4 ? mini('', 'work', `${need.length - 4} more`, 'Open Work to see everything that waits for you', '', 'zap') : '') : '')
     + (waiting.length ? '<h2>Claude is waiting</h2>' + waiting.slice(0, 3).map((s) => mini('idle', 's:' + s.tile, s.name, esc(s.line || s.repo), ago(s.since), 'term')).join('') : '')
     + (working.length ? '<h2>Working now</h2>' + working.slice(0, 4).map((s) => mini('working', 's:' + s.tile, s.name, esc(s.line || s.repo), ago(s.since), 'term')).join('') : ''))
   const ex = (pg: string, ic: string, n: number | string, t: string, sub: string, c = '') => `<button data-pg="${pg}" ${c ? `style="--c:var(--${c})"` : ''} aria-label="${t}: ${n}, ${sub}"><b>${n}</b><i>${pi(ic, 16)}</i><span>${t}</span><small>${sub}</small></button>`, r = !!g?.reach
@@ -131,8 +141,8 @@ function drawBrain() {
 
 // ---- sessions
 function drawSessions() {
-  const row = (s: Ses) => `<button class="mini term ${s.state}" data-go="s:${s.tile}"><i>✻</i><span><b>${esc(s.name)}</b><small>${s.line ? '● ' + esc(s.line) : esc(s.repo)}</small></span><em>${s.state === 'working' ? 'working' : s.state === 'idle' ? 'waiting' : s.state === 'interrupted' ? 'interrupted' : 'done'}${s.since ? ' · ' + ago(s.since) : ''}</em></button>`, w = ses.filter((s) => s.state === 'working'), r = ses.filter((s) => s.state !== 'working')
-  paint($('#ses'), ses.length ? (w.length ? `<h2>Working now</h2>${w.map(row).join('')}` : '') + (r.length ? `<h2>Last stopped</h2>${r.map(row).join('')}` : '') : got ? '<p class="empty">No Claude terminals are open on your computer. Press New, or say “open claude in” and a project.</p>' : ld('Reading your sessions…'))
+  const row = (s: Ses) => `<button class="mini term ${s.state}" data-go="s:${s.tile}"><i>✻</i><span><b>${esc(s.name)}</b><small><u>${s.state === 'working' ? 'working' : s.state === 'idle' ? 'waiting' : s.state === 'interrupted' ? 'interrupted' : 'done'}${s.since ? ' · ' + ago(s.since) : ''}</u>${esc(s.line || s.repo)}</small></span></button>`, w = ses.filter((s) => s.state === 'working'), r = ses.filter((s) => s.state !== 'working')
+  paint($('#ses'), ses.length ? (w.length ? `<h2>Working now</h2>${w.map(row).join('')}` : '') + (r.length ? `<h2>Last stopped</h2>${r.map(row).join('')}` : '') : got ? '<p class="empty">No Claude terminals are open on your computer. Press New, or say “open claude in” and a project.</p>' : lost ? OFFLINE : ld('Reading your sessions…'))
 }
 /** The line above the prompt, as in Claude's own terminal: working, or waiting for you. */
 function termState() { const s = ses.find((x) => x.tile === open), e = $('#tstat'); if (!s) return; e.className = s.state; e.innerHTML = s.state === 'working' ? `<i>✻</i> Working… <small>${ago(s.since)}</small>` : s.state === 'idle' ? '<i>●</i> Waiting for you' : s.state === 'interrupted' ? '<i>●</i> Interrupted' : '<i>●</i> Finished' }
@@ -163,11 +173,11 @@ const PAGES: Record<string, string> = { reviews: 'Reviews', tickets: 'Tickets', 
 async function openFind() {
   pgName = 'find'; const p = $('#pg'), box = $('#pgb'); p.hidden = false; p.querySelector('header b')!.textContent = 'Search'; p.querySelector('header small')!.textContent = 'Tickets, pull requests, sessions, jobs, what you asked'
   box.innerHTML = '<input id="findq" type="search" placeholder="A number, a name or a word" aria-label="Search" autocomplete="off" enterkeyhint="search"><div id="findr"></div>'; box.scrollTop = 0
-  const q = $<HTMLInputElement>('#findq'), out = $('#findr'), rows: { g: string; t: string; sub: string; go: string }[] = [...ses.map((s) => ({ g: 'Sessions', t: s.name, sub: s.line || s.repo, go: 's:' + s.tile })), ...jobs.map((j) => ({ g: 'Jobs', t: j.title, sub: status(j).replace(/<[^>]+>/g, ''), go: 'j:' + j.id })), ...thread.filter((t) => t.you).reverse().map((t) => ({ g: 'You asked', t: t.you!, sub: '', go: 'q:' + t.you! }))]
+  const q = $<HTMLInputElement>('#findq'), out = $('#findr'), rows: { g: string; t: string; sub: string; go: string }[] = [...ses.map((s) => ({ g: 'Sessions', t: s.name, sub: s.line || s.repo, go: 's:' + s.tile })), ...jobs.map((j) => ({ g: 'Jobs', t: j.title, sub: status(j).replace(/<[^>]+>/g, ''), go: 'j:' + j.id })), ...thread.filter((t) => t.you).reverse().map((t) => ({ g: 'You asked', t: t.you!, sub: '', go: 'put:' + t.you! }))]
   const show = () => { if (pgName !== 'find') return; const w = q.value.trim().toLowerCase(), hit = w ? rows.filter((r) => (r.t + ' ' + r.sub).toLowerCase().includes(w)).slice(0, 60) : []; let g = ''
     out.innerHTML = !w ? '<p class="empty">Type to search your tickets, pull requests, Agent OS tasks, Claude sessions, jobs and earlier requests.</p>' : hit.length ? hit.map((r) => (r.g !== g ? `<h2>${esc(g = r.g)}</h2>` : '') + `<button class="rw" data-go="${esc(r.go)}"><span><b>${esc(r.t)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span></button>`).join('') : '<p class="empty">Nothing found.</p>' }
   q.addEventListener('input', show); show(); q.focus()
-  for (const name of ['tickets', 'reviews', 'team', 'agentos']) { const r = await call('page', { name }); if (pgName !== 'find') return; for (const gr of r.groups ?? []) for (const x of gr.items) rows.push({ g: PAGES[name]!, t: (x.id ? x.id + ' ' : '') + x.t, sub: x.sub ?? '', go: 'q:' + (x.q ?? (x.id ? 'what is ' + x.id + '?' : x.t)) }); show() }
+  for (const name of ['tickets', 'reviews', 'team', 'agentos']) { const r = await call('page', { name }); if (pgName !== 'find') return; for (const gr of r.groups ?? []) for (const x of gr.items) rows.push({ g: PAGES[name]!, t: (x.id ? x.id + ' ' : '') + x.t, sub: x.sub ?? '', go: x.q ? 'q:' + x.q : x.id ? 'q:what is ' + x.id + '?' : 'put:' + x.t }); show() }
 }
 async function openPage(name: string, again = false) {
   if (!PAGES[name]) return; pgName = name; const p = $('#pg'), box = $('#pgb'); p.hidden = false
@@ -188,6 +198,8 @@ let prId = 0, prX: Pr | null = null, prTab: PrTab = 'over', prPlan: Plan | null 
 const fdOpen = new Set<string>(), prPick = new Set<string>()
 const VOTES: [number | null, string][] = [[null, 'Leave my vote'], [10, 'Approve'], [5, 'Approve with suggestions'], [-5, 'Wait for author'], [-10, 'Reject']]
 const closePr = () => { prId = 0; prX = null; prPlan = null; prDone = null; prMsg = ''; clearTimeout(prPoll); $('#prd').hidden = true }
+/** Text a review wrote: escaped, with `names` drawn as code. */
+const tk = (t: string) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>')
 const sevName = (s: string) => s ? s[0] + s.slice(1).toLowerCase() : ''
 const since = (t: number) => (t ? ago(t) + (ago(t) === 'now' ? '' : ' ago') : '')
 async function openPr(id: number, again = false) {
@@ -227,10 +239,10 @@ function drawPr() {
     tabs.hidden = true; const pl = prPlan, n = prPick.size
     if (prDone) {
       const res = prDone.results ?? [], name = (k: string) => k === 'vote' ? 'Your vote' : pl.items.find((i) => i.key === k)?.title ?? pl.resolve.find((i) => i.key === k)?.title ?? k, bad = res.filter((q) => !q.ok).length
-      box.innerHTML = `<div class="prh"><h1>${bad ? `${res.length - bad} of ${res.length} posted` : 'Posted to Azure'}</h1><p>${bad ? 'What did not go is marked below. Nothing was sent twice.' : 'The author sees it on the pull request now.'}</p></div>` + sec('What was sent', res.length, res.map((q) => `<div class="rw"><i class="dot ${q.ok ? 'ok' : 'bad'}"></i><span><b>${esc(name(q.key))}</b><small>${esc(q.ok ? (q.why || 'Sent') : (q.why || 'Not sent'))}</small></span></div>`).join(''))
+      box.innerHTML = `<div class="prh"><h1>${bad ? `${res.length - bad} of ${res.length} posted` : 'Posted to Azure'}</h1><p>${bad ? 'What did not go is marked below. Nothing was sent twice.' : 'The author sees it on the pull request now.'}</p></div>` + sec('What was sent', res.length, res.map((q) => `<div class="rw"><i class="dot ${q.ok ? 'ok' : 'bad'}"></i><span><b>${tk(name(q.key))}</b><small>${esc(q.ok ? (q.why || 'Sent') : (q.why || 'Not sent'))}</small></span></div>`).join(''))
       bar.innerHTML = `<button class="pri" data-rv="posted">${pi('check', 17)}Done</button>${x.url ? `<button data-url="${esc(x.url)}">${pi('out', 16)}Open</button>` : ''}`; bar.hidden = false; return
     }
-    const row = (key: string, tag: string, c: string, title: string, sub: string, text: string, off: boolean) => `<div class="pk${off ? ' off' : ''}"><label><input type="checkbox" data-pk="${esc(key)}"${prPick.has(key) ? ' checked' : ''}${off ? ' disabled' : ''}><span><u class="${esc(c)}">${esc(tag)}</u><b>${esc(title)}</b><small>${esc(sub)}</small></span></label><details><summary>Show the comment</summary><pre>${esc(text)}</pre></details></div>`
+    const row = (key: string, tag: string, c: string, title: string, sub: string, text: string, off: boolean) => `<div class="pk${off ? ' off' : ''}"><label><input type="checkbox" data-pk="${esc(key)}"${prPick.has(key) ? ' checked' : ''}${off ? ' disabled' : ''}><span><u class="${esc(c)}">${esc(tag)}</u><b>${tk(title)}</b><small>${esc(sub)}</small></span></label><details><summary>Show the comment</summary><pre>${esc(text)}</pre></details></div>`
     box.innerHTML = `<div class="prh"><h1>Post to Azure</h1><p>${esc(pl.me ? `Sent as ${pl.me}. ` : 'Sent as you. ')}Tick what the author should see. Each one becomes a comment on the pull request.</p></div>${msg}`
       + (pl.stale ? `<p class="prm">${pi('warn', 15)}The author pushed after this review. A comment on a line that changed is posted without its line.</p>` : '')
       + sec('Comments', pl.items.length, pl.items.length ? pl.items.map((i) => row(i.key, sevName(i.sev), i.sev === 'BLOCKER' ? 'bad' : i.sev === 'MAJOR' ? 'warn' : '', i.title, i.posted ? 'Already posted' : [i.where, i.inline ? 'on its line' : 'general comment', i.outdated ? 'code changed since the review' : ''].filter(Boolean).join(' · '), i.text, i.posted)).join('') : none('No finding is left to post. Dropped ones are not offered.'))
@@ -241,7 +253,7 @@ function drawPr() {
   }
   // ---- the three tabs
   tabs.hidden = false; tabs.innerHTML = ([['over', 'Overview', 0], ['review', 'Review', topost], ['talk', 'Comments', open.length]] as [PrTab, string, number][]).map(([k, t, n]) => `<button data-prtab="${k}" aria-selected="${prTab === k}">${t}${n ? `<b>${n}</b>` : ''}</button>`).join('')
-  const fd = (f: Fd) => `<details class="fd${f.state === 'drop' ? ' dim' : ''}" data-fd="${esc(f.id)}"${fdOpen.has(f.id) ? ' open' : ''}><summary><u class="${esc(f.c)}">${esc(sevName(f.sev))}</u><span>${esc(f.title)}</span>${f.posted ? `<em class="ok">${pi('check', 13)}Posted</em>` : f.state === 'keep' ? '<em class="ok">Keep</em>' : f.outdated ? '<em class="warn">Code changed</em>' : ''}</summary>${f.where ? `<code>${esc(f.where)}</code>` : ''}${f.failure ? `<p><small>What goes wrong</small>${esc(f.failure)}</p>` : ''}${f.fix ? `<p><small>${f.sev === 'SUGGESTION' ? 'Suggestion' : 'Fix'}</small>${esc(f.fix)}</p>` : ''}`
+  const fd = (f: Fd) => `<details class="fd${f.state === 'drop' ? ' dim' : ''}" data-fd="${esc(f.id)}"${fdOpen.has(f.id) ? ' open' : ''}><summary><u class="${esc(f.c)}">${esc(sevName(f.sev))}</u><span>${tk(f.title)}</span>${f.posted ? `<em class="ok">${pi('check', 13)}Posted</em>` : f.state === 'keep' ? '<em class="ok">Keep</em>' : f.outdated ? '<em class="warn">Code changed</em>' : ''}</summary>${f.where ? `<code>${esc(f.where)}</code>` : ''}${f.failure ? `<p><small>What goes wrong</small>${tk(f.failure)}</p>` : ''}${f.fix ? `<p><small>${f.sev === 'SUGGESTION' ? 'Suggestion' : 'Fix'}</small>${tk(f.fix)}</p>` : ''}`
     + (f.posted ? '<p class="pst">It is a comment on the pull request already.</p>' : f.state === 'drop' ? `<div class="fa"><button data-rv="mark" data-fid="${esc(f.id)}" data-st=""${prBusy ? ' disabled' : ''}>Take it back</button></div>` : `<div class="fa"><button data-rv="mark" data-fid="${esc(f.id)}" data-st="${f.state === 'keep' ? '' : 'keep'}" aria-pressed="${f.state === 'keep'}"${prBusy ? ' disabled' : ''}>${pi('check', 15)}Keep</button><button data-rv="mark" data-fid="${esc(f.id)}" data-st="drop"${prBusy ? ' disabled' : ''}>${pi('x', 15)}Drop</button></div>`) + '</details>'
   const run = x.running, rv = x.review
   const body: Record<PrTab, () => string> = {
@@ -255,10 +267,10 @@ function drawPr() {
       + (run ? `<div class="rvr"><i>${pi('spin', 18)}</i><span><b>${esc(run.mode)} is running</b><small>${esc(run.phase)}${run.at ? ' · started ' + esc(since(run.at)) : ''}</small></span><button data-rv="cancel"${prBusy ? ' disabled' : ''}>Stop</button></div><p class="empty">It runs on the review hub. You can close this; your phone rings when it is ready.</p>` : '')
       + (rv ? `<div class="prv"><b class="${esc(rv.c)}">${esc(rv.t)}</b><span>${[rv.counts.map((c) => `${c.n} ${esc(c.k.toLowerCase())}`).join(' · '), esc(rv.mode), esc(since(rv.at))].filter(Boolean).join(' · ')}</span></div>` : run ? '' : none('This pull request has no review yet.'))
       + (rv ? (live.length ? sec('Findings', live.length, `<p class="hint">Open one to read it. Keep what the author should fix, drop what is wrong or not worth it. Then post.</p>` + live.map(fd).join('')) : sec('Findings', null, none(all.length ? 'Every finding is dropped.' : 'It found nothing to fix.'))) : '')
-      + (rv?.suggestions.length ? sec('Suggestions', rv.suggestions.length, `<p class="hint">Reuse and performance ideas. They are not posted unless you add them.</p>` + rv.suggestions.map((s) => `<details class="fd" data-fd="s${esc(s.id)}"${fdOpen.has('s' + s.id) ? ' open' : ''}><summary><u>${esc(sevName(s.kind.toUpperCase()))}</u><span>${esc(s.title)}</span>${s.added ? `<em class="ok">${pi('check', 13)}Added</em>` : ''}</summary>${s.where ? `<code>${esc(s.where)}</code>` : ''}${s.detail ? `<p>${esc(s.detail)}</p>` : ''}${s.existing ? `<p><small>Existing code</small>${esc(s.existing)}</p>` : ''}${s.effort ? `<p><small>Effort</small>${esc(({ S: 'Small', M: 'Medium', L: 'Large' } as Record<string, string>)[s.effort] ?? s.effort)}</p>` : ''}<div class="fa"><button data-rv="adopt" data-sid="${esc(s.id)}"${s.added || prBusy ? ' disabled' : ''}>${pi('plus', 15)}${s.added ? 'Added to the comments' : 'Add to the comments'}</button></div></details>`).join('')) : '')
+      + (rv?.suggestions.length ? sec('Suggestions', rv.suggestions.length, `<p class="hint">Reuse and performance ideas. They are not posted unless you add them.</p>` + rv.suggestions.map((s) => `<details class="fd" data-fd="s${esc(s.id)}"${fdOpen.has('s' + s.id) ? ' open' : ''}><summary><u>${esc(sevName(s.kind.toUpperCase()))}</u><span>${tk(s.title)}</span>${s.added ? `<em class="ok">${pi('check', 13)}Added</em>` : ''}</summary>${s.where ? `<code>${esc(s.where)}</code>` : ''}${s.detail ? `<p>${tk(s.detail)}</p>` : ''}${s.existing ? `<p><small>Existing code</small>${esc(s.existing)}</p>` : ''}${s.effort ? `<p><small>Effort</small>${esc(({ S: 'Small', M: 'Medium', L: 'Large' } as Record<string, string>)[s.effort] ?? s.effort)}</p>` : ''}<div class="fa"><button data-rv="adopt" data-sid="${esc(s.id)}"${s.added || prBusy ? ' disabled' : ''}>${pi('plus', 15)}${s.added ? 'Added to the comments' : 'Add to the comments'}</button></div></details>`).join('')) : '')
       + (gone.length ? sec('Dropped', gone.length, gone.map(fd).join('')) : '')
       + (run ? '' : sec(rv ? 'Review again' : 'Start a review', null, `<div class="rvs"><button data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}><b>Full review</b><small>Everything, with the deep bug hunt</small></button><button data-rv="start" data-mode="quick"${prBusy ? ' disabled' : ''}><b>Quick review</b><small>One careful pass</small></button>${rv && live.length ? `<button data-rv="start" data-mode="recheck"${prBusy ? ' disabled' : ''}><b>Re-check</b><small>Only whether the kept findings are fixed</small></button>` : ''}<button data-go="q:review pull request ${x.id}"${x.here ? '' : ' disabled'}><b>In a terminal</b><small>${x.here ? 'On your computer, where you can steer it. Its result stays there' : esc(x.repo) + ' is not on your computer'}</small></button></div>`)),
-    talk: () => x.threads ? (open.length ? sec('Open comments', open.length, open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${esc(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('')) : none('No comment is open on this pull request.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '') : none('The comments could not be read from the review hub.'),
+    talk: () => x.threads ? (open.length ? sec('Open comments', open.length, open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${tk(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('')) : none('No comment is open on this pull request.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '') : none('The comments could not be read from the review hub.'),
   }
   box.innerHTML = body[prTab](); box.scrollTop = top
   const first = run ? `<button class="pri" data-prtab="review">${pi('spin', 17)}Review is running</button>` : rv && topost ? `<button class="pri" data-rv="post"${prBusy ? ' disabled' : ''}>${pi('up', 17)}Post to Azure</button>` : rv ? `<button class="pri" data-prtab="review">${pi('check', 17)}See the review</button>` : `<button class="pri" data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}>${pi('play', 17)}Review it</button>`
@@ -366,10 +378,10 @@ const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numer
 /** `fresh`: 1 the newest turn moves in, 2 only its answer does. */
 function drawThread(down = false, fresh = 0) {
   if (scr && !deskLive() && Date.now() - scrAt > 600000) scr = false
-  $('#scrm').hidden = !scr; $<HTMLInputElement>('#ask input').placeholder = scr ? 'Next step on the screen…' : 'Ask, say what to do, or “remind me…”'
+  $('#scrm').hidden = !scr; $<HTMLInputElement>('#ask input').placeholder = scr ? 'Next step on the screen…' : chat && !rec ? 'Ask or say what to do' : 'Ask, say what to do, or “remind me…”'
   const box = $('#thread'), p = $('.askp'); p.classList.toggle('chat', chat && !rec); p.classList.toggle('rec', rec); vorb?.on(!$('#asks').hidden && !chat && !rec); $('#recent').hidden = !rec; $('[data-rec]').setAttribute('aria-pressed', String(rec)); $('[data-chat]').hidden = !thread.length
   let prev = ''
-  paint(box, thread.map((t, i) => { const j = t.job ? jobs.find((x) => x.id === t.job) : null, nw = fresh && i === thread.length - 1 ? ' new' : '', d = t.at ? new Date(t.at).toDateString() : '', sep = d && d !== prev ? `<div class="dsep">${dayName(t.at!)}</div>` : ''; if (d) prev = d; return sep + (t.you ? `<div class="me${fresh === 1 ? nw : ''}">${esc(t.you)}</div>${t.at ? `<small class="tm">${clock(t.at)}</small>` : ''}` : '') + (t.dk !== undefined ? `<div class="cx job${nw}">${deskHtml(t.dk)}</div>` : t.dl !== undefined ? desk && desk.phase !== 'idle' && desk.task === t.dl && !thread.slice(i + 1).some((x) => x.dl !== undefined) ? `<div class="cx job${nw}">${deskHtml()}</div>` : `<div class="cx">Screen task “${esc(t.dl)}”: finished.</div>` : t.job ? j ? `<div class="cx job${nw}">${cardHtml(j)}</div>` : `<div class="cx">${esc(t.jt ?? 'That job')}: finished and put away.</div>` : `<div class="cx${t.wait ? ' wait' : t.k ? ' conf' + (t.k === 'q' ? ' q' : '') : ''}${nw}">${t.wait ? '<canvas data-ld class="ldi" aria-hidden="true"></canvas>' : t.k ? `<i>${pi(t.k === 'q' ? 'hand' : 'check', 15)}</i>` : ''}${t.wait || t.k ? `<span>${t.html ?? ''}</span>` : t.html ?? ''}</div>`) }).join('') + nextUp(thread[thread.length - 1]))
+  paint(box, thread.map((t, i) => { const j = t.job ? jobs.find((x) => x.id === t.job) : null, nw = fresh && i === thread.length - 1 ? ' new' : '', d = t.at ? new Date(t.at).toDateString() : '', sep = d && d !== prev ? `<div class="dsep">${dayName(t.at!)}</div>` : ''; if (d) prev = d; return sep + (t.you ? `<div class="me${fresh === 1 ? nw : ''}">${esc(t.you)}</div>${t.at ? `<small class="tms">${clock(t.at)}</small>` : ''}` : '') + (t.dk !== undefined ? `<div class="cx job${nw}">${deskHtml(t.dk)}</div>` : t.dl !== undefined ? desk && desk.phase !== 'idle' && desk.task === t.dl && !thread.slice(i + 1).some((x) => x.dl !== undefined) ? `<div class="cx job${nw}">${deskHtml()}</div>` : `<div class="cx">Screen task “${esc(t.dl)}”: finished.</div>` : t.job ? j ? `<div class="cx job${nw}">${cardHtml(j)}</div>` : `<div class="cx">${esc(t.jt ?? 'That job')}: finished and put away.</div>` : `<div class="cx${t.wait ? ' wait' : t.k ? ' conf' + (t.k === 'q' ? ' q' : '') : ''}${nw}">${t.wait ? '<canvas data-ld class="ldi" aria-hidden="true"></canvas>' : t.k ? `<i>${pi(t.k === 'q' ? 'hand' : 'check', 15)}</i>` : ''}${t.wait || t.k ? `<span>${t.html ?? ''}</span>` : t.html ?? ''}</div>`) }).join('') + nextUp(thread[thread.length - 1]))
   { const ac = $('#askc'); ac.querySelectorAll('[data-rt]').forEach((e) => e.remove()); for (const t of rts.slice(0, 4)) { const e = document.createElement('button'); e.dataset.rt = '1'; e.dataset.go = 'q:desk dive ' + t; e.innerHTML = pi('screen', 14) + ' ' + esc(t.length > 26 ? t.slice(0, 25) + '…' : t); ac.insertBefore(e, ac.querySelector('[data-chat]')) } }
   if (down) box.scrollTop = box.scrollHeight
 }
@@ -445,6 +457,8 @@ function notice() {
 /** Go to something by its short name: a tab, `s:` a session, `j:` a job, `q:` a question. */
 function goTo(g: string) {
   if (g.startsWith('pr:')) return void openPr(Number(g.slice(3))); if (g.startsWith('tm:')) return void openTm(g.slice(3))
+  // a found title or an old request is only put in the box: it is words written by others or for another moment, and must not run as a command by a tap
+  if (g.startsWith('put:')) { closePr(); closeTm(); $('#pg').hidden = true; pgName = ''; askOpen(true); const i = $<HTMLInputElement>('#ask input'); i.value = g.slice(4); i.focus(); return }
   if (g.startsWith('q:')) { closePr(); closeTm(); return void ask(g.slice(2)) } if (g.startsWith('s:')) return void openSession(g.slice(2))
   if (g.startsWith('j:')) { const j = jobs.find((x) => x.id === g.slice(2)); if (j) { seg = segOf(j); segPick = true; opened.add(j.id) } askOpen(false); $('#pg').hidden = true; pgName = ''; return go('work') }
   go(g as Tab)
@@ -456,8 +470,10 @@ function draw() {
   if (tab === 'brain') drawBrain(); else if (tab === 'work') drawJobs(); else if (tab === 'sessions') drawSessions(); else if (tab === 'home') drawDay()
   if (!$('#asks').hidden && thread.length) drawThread()
 }
-async function refresh() { if (!on || document.hidden || busy) return; await call('state'); draw(); if (open) void loadTalk() }
-async function act(id: string, a: string, extra: object = {}) { const r = await call('do', { do: a, id, ...extra }); if (r.say) said = r.say; draw(); return r }
+let asking = false
+/** One read of the state at a time: a slow answer must not land after a newer one and put a started card back to Start. */
+async function refresh() { if (!on || document.hidden || busy || asking) return; asking = true; try { await call('state') } finally { asking = false } draw(); if (open) void loadTalk() }
+async function act(id: string, a: string, extra: object = {}) { const r = await call('do', { do: a, id, ...extra }); if (r.say) said = r.say; else if (r.ok) said = ''; if (r.say && r.ok === false) toast('warn', 'warn', 'That did not work', r.say, ''); draw(); return r }
 
 /** The brain on the home screen takes over the turn of the one from the opening. */
 export const heroRot = (r: number): void => { orb?.rot(r) }
@@ -513,13 +529,16 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
     d.innerHTML = `<button data-go="q:start work on ${esc(id)}">Start work</button><button data-go="q:add ${esc(id)} to agent os">Add to Agent OS</button>${who ? `<button data-put="ask ${esc(who)} about ${esc(id)}: ">Ask ${esc(who.split(' ')[0]!)}</button>` : ''}`; row.after(d)
   })
   $('[data-find]').addEventListener('click', () => void openFind())
+  $('#net').addEventListener('click', async () => { const e = $('#net'); if (e.classList.contains('run')) return; e.classList.add('run'); await call('state'); e.classList.remove('run'); draw() })
   { // pull down at the top of a screen to read your computer again
     let y0 = 0, pull = 0, can = false; const el = $('#ptr')
     addEventListener('touchstart', (e) => { can = scrollY <= 0 && $('#asks').hidden && $('#pg').hidden && $('#sheet').hidden && $('#splash').hidden && e.touches.length === 1; y0 = e.touches[0]!.clientY; pull = 0 }, { passive: true })
     addEventListener('touchmove', (e) => { if (!can) return; if (scrollY > 0) { can = false; pull = 0 } else pull = Math.max(0, (e.touches[0]!.clientY - y0) * 0.5); el.classList.add('drag'); el.style.transform = `translate(-50%,${Math.min(pull, 96) - 50}px) rotate(${pull * 3}deg)`; el.style.opacity = String(Math.min(1, pull / 56)); el.classList.toggle('go', pull > 64) }, { passive: true })
     addEventListener('touchend', async () => { if (!can) return; can = false; el.classList.remove('drag'); if (pull > 64) { el.classList.add('run'); el.style.transform = 'translate(-50%,22px)'; navigator.vibrate?.(8); await call('state'); draw(); el.classList.remove('run') } el.style.transform = ''; el.style.opacity = ''; el.classList.remove('go') })
   }
-  { // swipe a job card: right is its main button, left is Cancel. Not for what reaches other people or cannot be undone
+  // swipe a job card: right is its main button, left is Cancel. Not for what reaches other people or cannot be undone:
+  // a message, or anything held for your word, is marked data-grave on its card here, whatever the computer says about it
+  {
     let c: HTMLElement | null = null, x0 = 0, y0 = 0, lock = 0
     addEventListener('touchstart', (e) => { const t = e.target as HTMLElement; c = !t.closest || t.closest('input,textarea,select,.dkc') ? null : t.closest<HTMLElement>('.jc[data-id]'); x0 = e.touches[0]!.clientX; y0 = e.touches[0]!.clientY; lock = 0 }, { passive: true })
     addEventListener('touchmove', (e) => { if (!c) return; const mx = e.touches[0]!.clientX - x0, my = e.touches[0]!.clientY - y0; if (!lock) { if (Math.abs(mx) < 14 && Math.abs(my) < 14) return; lock = Math.abs(mx) > Math.abs(my) * 1.8 ? 1 : -1 } if (lock < 0) return
@@ -550,15 +569,19 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
     if (t.closest('[data-x]')) { if (opened.has(j.id)) opened.delete(j.id); else { opened.add(j.id); pop = j.id } draw(); pop = ''; return }
     const b = t.closest<HTMLElement>('[data-a]'); if (!b || b.hasAttribute('disabled')) return
     b.setAttribute('disabled', ''); const a = b.dataset.a!, d = drafts.get(j.id); (document.activeElement as HTMLElement | null)?.blur()
-    if (a === 'start' && d && j.make && Object.keys(d).some((k) => d[k] !== j.make![k])) { const r = await call('do', { do: 'edit', id: j.id, make: d }); if (r.say) { said = r.say; draw(); return } } // what you changed is what goes out
-    if (a === 'start' || a === 'cancel') drafts.delete(j.id)
-    navigator.vibrate?.(12); await act(j.id, a)
+    // a card that did not change is not drawn again, so the button is made usable here whatever happened
+    try {
+      // what you changed is what goes out
+      if (a === 'start' && d && j.make && Object.keys(d).some((k) => d[k] !== j.make![k])) { const r = await call('do', { do: 'edit', id: j.id, make: d }); if (r.say) { said = r.say; toast('warn', 'warn', 'That did not work', r.say, ''); draw(); return } }
+      if (a === 'start' || a === 'cancel') drafts.delete(j.id)
+      navigator.vibrate?.(12); await act(j.id, a)
+    } finally { b.removeAttribute('disabled') }
   })
   document.addEventListener('visibilitychange', () => { dorb?.on(on); orb?.on(on && tab === 'brain' && $('#asks').hidden); vorb?.on(!$('#asks').hidden && !chat && !rec); void refresh() })
 }
 /** `v`: work is allowed and you are signed in. `t`: the tab that is open. Refreshes only while it is. */
 export function showWork(v: boolean, t: Tab) {
   if (t === 'work' && tab !== 'work' && !segPick) seg = 'need'; if (t !== 'work') segPick = false
-  on = v; tab = t; clearInterval(timer); dorb?.on(v); orb?.on(v && t === 'brain' && $('#asks').hidden); if (!v) { hearing?.cancel(); open = ''; pgName = ''; $('#sheet').hidden = true; $('#asks').hidden = true; $('#pg').hidden = true; vorb?.on(false); return }
+  on = v; tab = t; clearInterval(timer); dorb?.on(v); orb?.on(v && t === 'brain' && $('#asks').hidden); netDraw(); if (!v) { hearing?.cancel(); open = ''; pgName = ''; $('#sheet').hidden = true; $('#asks').hidden = true; $('#pg').hidden = true; vorb?.on(false); return }
   draw(); void refresh(); let n = 0; timer = window.setInterval(() => { if (++n % 3 === 0) void refresh(); else if (jobs.some((j) => j.state === 'ready' && j.startsAt)) draw() }, 1000)
 }

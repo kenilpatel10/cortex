@@ -1,5 +1,7 @@
 import { pushLocal } from './notify'
 import { aosSignIn } from './aos'
+import { onEvent } from './events'
+import { postJson } from './http'
 
 /** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (bridge/jobs.mjs) does the steps and follows them; this is its live state. */
 export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
@@ -49,7 +51,7 @@ export async function signThenAdd(id: string): Promise<boolean> { const ok = awa
 export async function pullJobs(): Promise<void> { try { const j = (await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs?: Job[] }; if (j.jobs) take(j.jobs) } catch { /* the bridge is away: keep what is shown */ } }
 export interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; /** A terminal to show. */ show?: string }
 export async function jobDo(b: object, signal?: AbortSignal): Promise<Told> {
-  try { const r = await fetch('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b), signal }); if (!r.ok) return { ok: false, why: r.status === 404 ? 'Restart Cortex to use this.' : 'The bridge answered ' + r.status }; return (await r.json()) as Told } catch (e) { return { ok: false, why: (e as Error).name === 'AbortError' ? 'stopped' : 'The bridge is not reachable.' } }
+  try { const r = await postJson('/api/jobs', b, { signal }); if (!r.ok) return { ok: false, why: r.status === 404 ? 'Restart Cortex to use this.' : 'The bridge answered ' + r.status }; return (await r.json()) as Told } catch (e) { return { ok: false, why: (e as Error).name === 'AbortError' ? 'stopped' : 'The bridge is not reachable.' } }
 }
 /** Read a sentence as work. `none` when it is not work at all: then it is answered as a question. */
 export async function planJob(text: string, ctx: object, signal?: AbortSignal): Promise<Told> { const r = await jobDo({ do: 'plan', text, ctx }, signal); if (r.job && r.job.state === 'ready') { mine.add(r.job.id); if (!job(r.job.id)) take([r.job, ...all]) } return r }
@@ -78,5 +80,5 @@ export function soundsLikeWork(t: string): boolean {
 }
 export function startJobs(): void {
   void pullJobs()
-  try { const es = new EventSource('/api/events'); es.addEventListener('jobs', (e) => { try { take((JSON.parse((e as MessageEvent<string>).data) as { jobs: Job[] }).jobs) } catch { /* next one */ } }); es.addEventListener('hello', () => void pullJobs()) } catch { /* the first read stays */ }
+  onEvent('jobs', (e) => { try { take((JSON.parse(e.data) as { jobs: Job[] }).jobs) } catch { /* next one */ } }); onEvent('hello', () => void pullJobs())
 }

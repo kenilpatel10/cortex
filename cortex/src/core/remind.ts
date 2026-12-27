@@ -1,4 +1,4 @@
-import { getDay, saveDay, ymd, fmt } from './dayapi'
+import { readDay, saveDay, ymd, fmt } from './dayapi'
 import { prefs, pushLocal } from './notify'
 
 /**
@@ -13,7 +13,7 @@ const fired = (k: string) => { try { return localStorage.getItem('cortex.nudge.'
 const mark = (k: string) => { try { localStorage.setItem('cortex.nudge.' + k, '1') } catch { /* ignore */ } }
 
 async function tick() {
-  const now = new Date(), date = ymd(now), day = await getDay(date)
+  const now = new Date(), date = ymd(now), day = await readDay(date); if (!day) return // the bridge is away: the next tick tries again
   // 1. line reminders
   let changed = false
   for (const i of day.items) if (i.remindAt && !i.reminded && i.remindAt <= Date.now() && i.status !== 'done' && i.status !== 'dropped') {
