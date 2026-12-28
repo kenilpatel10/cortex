@@ -5,15 +5,17 @@
 //  - touching your mouse or keyboard pauses it; in drive it goes on by itself once your hands are still. Text on the screen is never an instruction.
 // Pictures are sent to Claude while a task runs and are never saved. History keeps the steps, not what was typed.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
-import { deskAct, deskAnew, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskReady, deskResume, deskSaid, deskState, deskView } from './desk.mjs'
+import { deskAct, deskAnew, deskCause, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskReady, deskResume, deskSaid, deskState, deskView } from './desk.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = process.env.CORTEX_DRIVE_DIR || path.join(os.homedir(), '.cortex', 'drive'), F = (n) => path.join(DIR, n)
 const read = (n, d) => { try { return JSON.parse(readFileSync(F(n), 'utf8')) } catch { return d } }
+/** A plain record of what live control heard and did with it, one line each, kept on this computer only: so "it stopped listening" can be looked up afterwards. */
+const log = (what, o = {}) => { try { mkdirSync(DIR, { recursive: true, mode: 0o700 }); const f = F('log.jsonl'); try { if (statSync(f).size > 400000) writeFileSync(f, readFileSync(f, 'utf8').split('\n').slice(-800).join('\n'), { mode: 0o600 }) } catch { /* first line */ } appendFileSync(f, JSON.stringify({ at: new Date().toISOString(), what, ...o }) + '\n', { mode: 0o600 }) } catch { /* the log is never worth failing for */ } }
 const write = (n, v) => { mkdirSync(DIR, { recursive: true, mode: 0o700 }); writeFileSync(F(n), JSON.stringify(v), { mode: 0o600 }) }
 const MODELS = { fast: 'haiku', normal: 'sonnet', careful: 'opus' }, MODES = ['guide', 'step', 'drive'], MAXTURNS = 60, MAXMS = 20 * 60000
 let opt = { mode: 'drive', model: 'normal', speak: false, notes: '', ...read('settings.json', {}) }
@@ -25,7 +27,7 @@ const push = (x) => { Object.assign(S, x); tell(now()); if (x.ink) void deskMark
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const MAC = process.platform === 'darwin'
-const WHY = { perm: 'macOS has not allowed it yet. Open System Settings, Privacy & Security, and switch Cortex on under both Screen & System Audio Recording and Accessibility. Then quit Cortex and open it again.', xorg: 'This needs the “Ubuntu on Xorg” login. Log out, pick your name, press the gear at the bottom right, choose “Ubuntu on Xorg”, and log in.', missing: MAC ? 'DeskDive is not installed in deskdive-app/mac.' : 'DeskDive is not installed in deskdive-app/bin.' }
+const WHY = { perm: 'macOS has not allowed it yet. Open System Settings, Privacy & Security, and switch Cortex on under both Screen & System Audio Recording and Accessibility. Then quit Cortex and open it again.', xorg: 'This needs the “Ubuntu on Xorg” login. Log out, pick your name, press the gear at the bottom right, choose “Ubuntu on Xorg”, and log in.', missing: MAC ? 'The helper that sees and works the screen is not built. It needs Apple\'s command line tools: run xcode-select --install, then open Cortex again.' : 'DeskDive is not installed in deskdive-app/bin.' }
 deskGone(() => { if (run) stopDrive('DeskDive stopped.'); liveOff('DeskDive stopped.') })
 const HELD = new Set(['paused', 'editing']) // you have the mouse, or you are typing in the box
 /** The box under Cortex's sign is open: you are typing to it, so it must not move the pointer or press keys meanwhile. */
@@ -167,8 +169,11 @@ async function yours(r) {
   const st = await stateNow(); if (halted({ state: st })) return true
   if (st === 'running') return false // while it works, DeskDive tells real hands from its own by the device they came from
   if (!HELD.has(st)) { const i = await deskIdle(); if (i === null || i > Date.now() - r.since - 250) return false } // at rest it does not watch, so look at the clock
+  if (HELD.has(st) && await stuck()) { await deskResume(); r.since = Date.now(); return false }
   return tookOver(r, HELD.has(st) ? 'desk' : 'clock')
 }
+/** DeskDive paused by itself (three actions that changed nothing, a screen that went away): nobody took over, so nobody is asked. */
+const stuck = async () => (await deskState()) === 'paused' && !held && deskCause() === 'stuck'
 async function tookOver(r, by = 'desk') {
   r.cleared = false; let held = false; const from = Date.now(); r.grabs = from - (r.grabbed || 0) < 30000 ? r.grabs + 1 : 1; r.grabbed = from; const auto = r.mode === 'drive' && r.grabs < 4 // take it again and again and it waits for your word
   const t = setInterval(async () => { const s = await stateNow(), still = auto && s !== 'editing' && Date.now() - from > 1500 ? await deskIdle() : null; if (run !== r) clearInterval(t); else if (still !== null && still > 2000 && r.answer) r.answer.done('yes'); else if (s === 'terminated') halted({ state: s }); else if (HELD.has(s)) held = true; else if (held && r.answer) r.answer.done('yes') }, 400)
@@ -189,21 +194,23 @@ async function perform(r, c) {
   if (S.ink.length) { push({ ink: [] }) }
   // where the hands are about to land: Cortex's small companion goes there first, so you see the spot before anything happens
   if (Number.isFinite(c.x) && Number.isFinite(c.y)) push({ spot: { x: c.x, y: c.y, do: c.do, n: ++seq } }); else if (S.spot && (c.do === 'type' || c.do === 'press')) push({ spot: { ...S.spot, do: c.do, n: ++seq } })
-  let said = 0; const j = await judge(c, r); if (run !== r) return 'stopped'
+  let said = 0; const tj = Date.now(), j = await judge(c, r); if (run !== r) return 'stopped'; const judged = Date.now() - tj
   if (j.v === 'NEVER') { step(w, 'refused', j.why); await question(r, { kind: 'yours', text: `I do not do this one: ${j.why}. Do it yourself, then press Continue.` }).then((a) => { if (a.v !== 'yes') stopDrive('Stopped.'); else if (a.text) r.note = a.text }); if (run === r) await quiet(r); return 'RELOOK that step was left to the person' }
   if (c.do !== 'wait' && (j.v === 'ASK' || r.mode === 'step')) {
     push({ ink: ghost(c) }); const a = await question(r, { kind: 'allow', text: w, why: j.v === 'ASK' ? j.why : '', ...(c.do === 'type' ? { typed: c.text.slice(0, 400) } : {}) }); if (run !== r) return 'stopped'
     if (a.v !== 'yes') { step(w, 'refused', 'you said no'); r.no = (r.no || 0) + 1; if (r.no > 2) stopDrive('You said no three times, so I stopped.'); return `RELOOK the person said NO to: ${w}. Do not try it again another way.${a.text ? ' They said: ' + a.text : ''}` }
     push({ ink: [] }); await quiet(r); said = Date.now()
   }
-  let at = Date.now(), d = await act(c)
+  let at = Date.now(), d = await act(c); log('step', { step: w.slice(0, 80), check: judged, verdict: j.v, act: Date.now() - at, ok: !!d.ok, since: Date.now() - S.started })
   for (let i = 0; i < 2 && HELD.has(d.state) && run === r; i++) { // DeskDive can count the click you just made on Allow as taking over. If nobody touched anything since this step began, carry on
     const idle = await deskIdle(); if (idle === null || idle < Date.now() - at + 40) { // your hand was still moving after you pressed Allow: let it rest, and go on if the same window is in front
       if (!said || Date.now() - said > 5000) break; await quiet(r); await deskResume(); if ((await deskLook()).win !== r.win) break
     } else await deskResume()
     await nap(120); at = Date.now(); d = await act(c)
   }
-  if (halted(d)) return 'stopped'; if (HELD.has(d.state)) { step(w, 'failed', 'you took over'); await tookOver(r); return run === r ? `RELOOK ${w}: interrupted, the person used the computer` : 'stopped' } if (run !== r && d.ok) { step(w, 'done'); return 'stopped' } r.since = Date.now()
+  if (halted(d)) return 'stopped'
+  if (HELD.has(d.state) && await stuck()) { step(w, 'failed', 'nothing changed'); await deskResume(); r.since = Date.now(); return run === r ? `RELOOK ${w}: the screen did not change after three tries. Do not repeat it: try another way, or say done if the picture shows it already worked` : 'stopped' }
+  if (HELD.has(d.state)) { step(w, 'failed', 'you took over'); await tookOver(r); return run === r ? `RELOOK ${w}: interrupted, the person used the computer` : 'stopped' } if (run !== r && d.ok) { step(w, 'done'); return 'stopped' } r.since = Date.now()
   r.cleared = d.ok && (c.do === 'click' || r.cleared && (c.do === 'type' || /^(ctrl|cmd)\+a$/i.test(c.keys?.join('+') || '')) && !enterish(c)); step(w, d.ok ? 'done' : 'failed', d.ok ? '' : d.why)
   if (d.ok && c.do === 'type') r.typed = true; return d.ok ? `${w}: done` : `RELOOK ${w}: failed, ${d.why}`
 }
@@ -224,7 +231,10 @@ async function plan(r) {
   let back = '', said = '', last = -1
   for (let turn = 0; turn < MAXTURNS && run === r; turn++) {
     if (Date.now() - S.started - r.waited > MAXMS) return stopDrive('This took more than 20 minutes, so I stopped.')
-    let p = await deskLook({ settle: turn ? 0.9 : 0 }); if (run !== r || halted(p)) return; if (HELD.has(p.state)) { await tookOver(r); if (run !== r) return; p = await deskLook(); if (run !== r || halted(p)) return } if (!p.ok) return stopDrive('I could not see the screen: ' + p.why)
+    let p = await deskLook({ settle: turn ? 0.9 : 0 }); if (run !== r || halted(p)) return
+    // held: wait for your hands to rest (or go on at once when DeskDive paused by itself), then look again. One more touch must not end the task
+    for (let i = 0; i < 5 && HELD.has(p.state); i++) { if (await stuck()) await deskResume(); else await tookOver(r); if (run !== r) return; p = await deskLook(); if (run !== r || halted(p)) return }
+    if (!p.ok) return stopDrive(HELD.has(p.state) ? 'You kept using the computer, so I stopped.' : 'I could not see the screen: ' + p.why)
     for (let i = 0; r.typed && p.ok && p.n === last && i < 10 && run === r; i++) { await nap(2000); const q = await deskLook(); if (q.ok) p = q; else break } r.typed = false; if (run !== r) return // a busy app shows typing late: wait for it, or the next click lands in the middle of it
     await deskState(); const w = deskSaid() || r.note; r.note = ''; if (w) said += `\nThe person told you: ${w}`
     const ui = p.title ? `\nFront window: ${p.title}` : '', pw = r.view && (r.view.w !== p.w || r.view.h !== p.h) ? `\nThe picture is now ${p.w}x${p.h}.` : ''; r.view = { w: p.w, h: p.h }; r.win = p.win
@@ -243,10 +253,10 @@ async function plan(r) {
 }
 function close(phase, x) {
   const r = run; run = null; if (!r) return; held = false; const on = live && r.live; if (!on || !r.brain?.ready()) r.brain?.end(); if (!on || !r.check?.ready()) r.check?.end(); r.answer?.done('no')
-  const keep = phase === 'done' && r.mode === 'guide'; if (on) { live.last = Date.now(); live.log.push(r.task.slice(0, 120)); if (phase === 'stopped') { live.busy = true; void Promise.resolve(deskHalt()).then(deskResume).finally(() => { if (live) live.busy = false }) } } else if (!keep) void deskHalt()
+  const keep = phase === 'done' && r.mode === 'guide'; if (on) { live.last = live.spoke = Date.now(); live.log.push(r.task.slice(0, 120)); if (phase === 'stopped') { live.busy = true; void Promise.resolve(deskHalt()).then(deskResume).finally(() => { if (live) live.busy = false }) } } else if (!keep) void deskHalt()
   const took = Date.now() - S.started; push({ phase, ask: null, thinking: false, spot: null, took, ...(phase === 'done' && r.mode === 'guide' ? {} : { ink: [] }), ...x })
   const h = { at: S.started, task: r.task, mode: r.mode, from: r.from, phase, say: S.say || S.error, took, looks: r.looks.length, ms: r.looks.length ? Math.round(r.looks.reduce((a, b) => a + b, 0) / r.looks.length) : 0, steps: S.steps.map(({ text, state, why }) => ({ text, state, ...(why ? { why } : {}) })) }
-  write('history.json', [h, ...read('history.json', [])].slice(0, 50)); tell(now())
+  write('history.json', [h, ...read('history.json', [])].slice(0, 50)); log('task ended', { task: h.task.slice(0, 120), phase, say: String(h.say || '').slice(0, 160), took, looks: h.looks, think: h.ms }); tell(now())
   if (on) { if (r.note && phase === 'done') void startDrive({ task: r.note, from: 'voice' }); return } // said while it was finishing
   clearTimeout(idle); idle = setTimeout(() => { if (!run) { push({ ink: [] }); deskClose(); over?.kill(); over = null } }, keep ? 45000 : 8000) // DeskDive is only there while it is needed
 }
@@ -309,8 +319,13 @@ export function forMe(said) {
 const HALT = /^(stop|stop it|stop that|cancel|cancel (?:it|that)|never ?mind|abort|wait|hold on|no stop|stop stop.*)$/i, BYE = /^(stop listening|stop (?:the )?live(?: control)?|end (?:the )?(?:session|live(?: control)?)|that'?s all(?: for now)?|go to sleep|good ?bye)$/i
 /** One thing you said or typed while live control is on. */
 export function say(text, by = 'voice') {
-  if (!live) return; const raw = (by === 'voice' ? String(text || '').replace(/["“”]/g, '') : String(text || '')).trim().slice(0, 500), bare = raw.replace(WAKE, '').replace(LEAD, '').replace(/[.!,?\s]+$/, '').trim(), typed = by !== 'voice'; let t = typed ? raw : forMe(raw); live.ear = 'on'; if (!raw || /^[\[(*♪]/.test(raw) || /^(you|thank you|thanks for watching)$/i.test(bare)) return tell(now())
+  if (!live) return log('heard', { by, text: String(text || '').slice(0, 200), did: 'dropped: live control is off' }); const raw = (by === 'voice' ? String(text || '').replace(/["“”]/g, '') : String(text || '')).trim().slice(0, 500), bare = raw.replace(WAKE, '').replace(LEAD, '').replace(/[.!,?\s]+$/, '').trim(), typed = by !== 'voice'; let t = typed ? raw : forMe(raw); live.ear = 'on'
+  // in the middle of a conversation with it (it worked for you in the last minute, or is working now), a sentence without a command word first is still taken as meant for it:
+  // speech recognition often gets exactly the first word wrong ("Plain romantic song" for "Play any romantic song"). The planner, which sees the screen, makes sense of it or says it was not for it
+  if (!t && !typed && bare.split(/\s+/).length >= 2 && !/^[\[(*♪]/.test(raw) && (run || Date.now() - (live.spoke || 0) < 60000)) t = bare; if (!raw || /^[\[(*♪]/.test(raw) || /^(you|thank you|thanks for watching)$/i.test(bare)) return tell(now())
   live.heard = raw.slice(0, 160); live.used = true; if (!typed) live.last = Date.now()
+  if (t) live.spoke = Date.now()
+  log('heard', { by, text: raw.slice(0, 200), request: t || '', did: BYE.test(bare) ? 'ended live control' : HALT.test(bare) ? 'stop' : run?.answer ? 'answer to a question' : !t ? 'ignored: not a request (no "Cortex" and no command word first)' : run ? 'added to the running task' : 'started' })
   if (BYE.test(bare)) return liveOff('')
   if (HALT.test(bare)) { if (run) stopDrive('Stopped.'); return tell(now()) }
   const a = run?.answer, k = S.ask?.kind
@@ -324,8 +339,8 @@ export function say(text, by = 'voice') {
   void startDrive({ task: t, from: typed ? 'you' : 'voice' })
 }
 export async function liveOn() {
-  if (live) return driveState(); if (run) stopDrive('Live control started.'); const o = await deskOpen(); if (!o.ok) return { ok: false, why: WHY[o.why] || 'DeskDive did not start: ' + o.why }
-  clearTimeout(idle); const me = live = { mute: false, ear: 'off', why: '', heard: '', used: true, log: [], looks: 0, last: Date.now(), brain: null, check: claude(MODELS.fast, CHECK), how: '', busy: false }
+  if (live) return driveState(); if (run) stopDrive('Live control started.'); const o = await deskOpen(); if (!o.ok) { log('live refused', { why: o.why }); return { ok: false, why: WHY[o.why] || 'DeskDive did not start: ' + o.why } }
+  log('live on'); write('live.json', { on: true, at: Date.now() }); clearTimeout(idle); const me = live = { mute: false, ear: 'off', why: '', heard: '', used: true, log: [], looks: 0, last: Date.now(), brain: null, check: claude(MODELS.fast, CHECK), how: '', busy: false }
   S = fresh(); overlay(); tell(now()); const v = await deskLook(); if (live === me && v.ok) { me.how = `drive ${v.w}x${v.h} ${opt.model} ${opt.notes}`; me.brain = claude(MODELS[opt.model] || 'sonnet', RULES('drive', v.w, v.h, true)) } // ready before the first word
   me.beat = setInterval(async () => {
     if (live !== me) return clearInterval(me.beat); if (!over) overlay(); if (run || me.busy) return
@@ -335,7 +350,7 @@ export async function liveOn() {
   return driveState()
 }
 export function liveOff(why = '') {
-  const l = live; if (!l) return driveState(); live = null; held = false; clearInterval(l.beat); if (run) { run.live = false; stopDrive(why || 'Stopped.') } l.brain?.end(); l.check?.end()
+  const l = live; if (!l) return driveState(); log('live off', { why }); write('live.json', { on: false, at: Date.now() }); live = null; held = false; clearInterval(l.beat); if (run) { run.live = false; stopDrive(why || 'Stopped.') } l.brain?.end(); l.check?.end()
   push({ phase: why ? 'stopped' : 'idle', error: why, ask: null, ink: [] }); clearTimeout(idle); idle = setTimeout(() => { if (!run && !live) { deskClose(); over?.kill(); over = null } }, why ? 6000 : 300); return driveState()
 }
 export function driveSet(o) {
@@ -343,12 +358,14 @@ export function driveSet(o) {
   write('settings.json', opt); tell(now()); return driveState()
 }
 export const driveForget = () => { write('history.json', []); tell(now()); return driveState() }
-export const driveListen = (f, look) => { tell = f; if (look) deskOnHands(away(look)); process.on('exit', () => over?.kill()) }
+export const driveListen = (f, look) => { tell = f; if (look) deskOnHands(away(look)); process.on('exit', () => over?.kill())
+  // live control that was on when the bridge was started again (an update, a crash) comes back by itself, so you are not left talking to nothing
+  const was = read('live.json', {}); if (was.on && Date.now() - was.at < 12 * 3600000 && !process.env.CORTEX_TEST) setTimeout(() => { log('live restored'); void liveOn() }, 1500) }
 /** Everything the page and the bar may ask for. */
 export async function driveDo(j) {
   if (j.do === 'ack') { overUp = true; acks.get(+j.n)?.(); return { ok: true } } if (j.do === 'hold') { held = j.on === true && !!(run || live); return { ok: true } } if (j.do === 'tell') { told(j.text); return driveState() }
   if (j.do === 'live') return j.on === true ? liveOn() : liveOff(); if (j.do === 'mute') { if (live) { live.mute = j.mute === true; live.last = Date.now(); tell(now()) } return driveState() }
-  if (j.do === 'ear') { if (live) { live.ear = ['on', 'hear', 'text', 'off'].includes(j.ear) ? j.ear : 'off'; live.why = String(j.why || '').slice(0, 120); tell(now()) } return driveState() } if (j.do === 'say') { say(j.text, j.by === 'box' ? 'box' : 'voice'); return driveState() }
+  if (j.do === 'ear') { if (j.ear === 'off' || j.ear === 'text') log('ear', { ear: j.ear, why: String(j.why || '').slice(0, 120), live: !!live }); if (live) { live.ear = ['on', 'hear', 'text', 'off'].includes(j.ear) ? j.ear : 'off'; live.why = String(j.why || '').slice(0, 120); tell(now()) } return driveState() } if (j.do === 'say') { say(j.text, j.by === 'box' ? 'box' : 'voice'); return driveState() }
   if (j.do === 'start') return startDrive(j); if (j.do === 'stop') { if (run) return stopDrive(); push({ phase: 'idle', ink: [] }); deskClose(); over?.kill(); return driveState() } if (j.do === 'answer') return answer(String(j.id), j.yes === true ? 'yes' : 'no', String(j.text || '').slice(0, 500)); if (j.do === 'set') return driveSet(j)
   if (j.do === 'forget') return driveForget(); if (j.do === 'redo') return startDrive({ task: S.task, mode: 'step' }); if (j.do === 'logout') { spawn('gnome-session-quit', ['--logout'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return driveState() } if (j.do === 'show') { show++; over?.kill(); tell(now()); return driveState() } return driveState()
 }

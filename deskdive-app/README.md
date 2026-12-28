@@ -24,6 +24,10 @@ Check it by itself: `bin/deskdive doctor`
 
 ## macOS
 
+On a Mac, Cortex now uses its own small helper instead of DeskDive: `bridge/hands/hands.swift`, built by itself into `~/.cortex/bin/cortex-hands`
+with Apple's command line tools (`bridge/desk-mac.mjs`). It only takes pictures and moves the mouse and keyboard; it has no session that can pause or go stale.
+DeskDive below is the fallback when the helper cannot be built, or when Cortex is started with `CORTEX_DESK=deskdive`.
+
 `mac/deskdive` is DeskDive's own release build for Apple Silicon, unchanged: v0.4.2, `deskdive-aarch64-apple-darwin.tar.gz`, checked against the
 release's `SHA256SUMS` (5a51ff1c7a153ad29d7fd1d96c18d95957eb6b0d099355b874853d7cc0264089). Its licences are beside it.
 
@@ -37,6 +41,9 @@ macOS must allow Cortex itself (System Settings, Privacy & Security), then Corte
 - Microphone: asked the first time live control is started.
 Running `scripts/mac-app.sh` again makes a new build of the app, and macOS then wants these switched on again. `update.sh` runs it by itself
 when an update brings a newer Electron, and says so.
+The official build cannot be told to go on after a pause or a Stop (its `session_resume` only reports), so Cortex starts it again instead:
+about a second, and the task keeps its screen and its place. Checked against a pretend DeskDive with `node bridge/test/desk.mjs`.
+
 Check DeskDive by itself: `mac/deskdive doctor`. Voice needs the models once: `node scripts/get-voice-models.mjs`.
 Live control from any app: Ctrl+Option+S. Stop: Ctrl+Option+X. The log: Ctrl+Option+L. The capture box: Ctrl+Option+C.
 

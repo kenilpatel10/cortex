@@ -56,7 +56,7 @@ async function filled(text, ctx, c, form) {
   let f; try { f = JSON.parse(/\{[\s\S]*\}/.exec(r.text)[0]) } catch { return { ok: false, why: 'I could not work that out. Say which ticket, branch or project.' } }
   // an instruction with something essential missing is asked about, also when the AI could not say what kind of work it is. A question of yours is never answered with a question
   if (f.ask && str(f.ask) && (['new', ...acts].includes(f.act) || !/\?\s*$/.test(text))) return { ok: true, say: str(f.ask, 300) }
-  if (!['new', ...acts].includes(f.act)) return { ok: true, none: true }
+  if (!['new', ...acts].includes(f.act) && !KINDS.some((k) => k.answers && k.match(f))) return { ok: true, none: true }
   c.brief = str(f.brief, 3000) || text; c.grave = GRAVE.test(text) || GRAVE.test(c.brief)
   c.say = (t) => ({ ok: true, say: t })
   /** How long this kind counts down before it starts by itself. What reaches others does not count down at all. */

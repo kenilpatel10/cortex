@@ -29,7 +29,21 @@ function richPath() {
 const nodeBin = () => { for (const p of richPath().split(':')) { const f = path.join(p, 'node'); try { fs.accessSync(f, fs.constants.X_OK); return f } catch { /* next */ } } return null }
 
 const up = () => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port: BPORT, path: '/api/conn', timeout: 1500 }, (s) => { s.resume(); r(true) }); q.on('error', () => r(false)); q.on('timeout', () => { q.destroy(); r(false) }) })
+/** A bridge left running by an earlier Cortex (it outlives the app when the app is ended without Quit) keeps serving the code it started with.
+ *  Checked once when the app opens: when the bridge's files are newer than that program, it is ended, and a new one is started just below. */
+let bridgeChecked = false
+async function endOldBridge() {
+  if (bridgeChecked || process.platform === 'win32') return; bridgeChecked = true
+  const run = (cmd, args) => new Promise((r) => require('child_process').execFile(cmd, args, { timeout: 4000, env: { ...process.env, LANG: 'C', LC_ALL: 'C' } }, (_e, out) => r(String(out || '').trim())))
+  const pid = +(await run('lsof', ['-nP', '-ti', `tcp:${BPORT}`, '-sTCP:LISTEN'])).split('\n')[0]; if (!pid || pid === process.pid) return
+  // only a program that really is this bridge is ended
+  const cmd = await run('ps', ['-o', 'command=', '-p', String(pid)]), since = Date.parse(await run('ps', ['-o', 'lstart=', '-p', String(pid)])); if (!cmd.includes(BRIDGE) || !since) return
+  if (newest(path.dirname(BRIDGE)) <= since) return
+  try { process.kill(pid) } catch { return }
+  for (let i = 0; i < 20 && await up(); i++) await new Promise((r) => setTimeout(r, 200))
+}
 async function ensureBridge() {
+  if (!bridgeProc && !quitting) await endOldBridge()
   // the one started here still runs (starting, or busy for a moment): a second one could not take the port and would only make this one forgotten
   if (quitting || !fs.existsSync(BRIDGE) || bridgeProc || await up() || bridgeProc) return
   const node = nodeBin()
@@ -59,8 +73,10 @@ function serve() {
           const r = await aos.handle(j.op, j, path.join(__dirname, 'icon.png'), showWindow).catch((e) => ({ ok: false, error: String(e.message || e) })); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(r)) })
       }
       if (req.url.startsWith('/api')) {
-        const p = http.request({ host: '127.0.0.1', port: BPORT, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode || 502, r.headers); r.pipe(res) })
-        p.on('error', () => { res.writeHead(502); res.end('bridge not running') }); return req.pipe(p)
+        // when the bridge goes away in the middle of an answer (it was restarted), the page's side is closed too. Left open, the page's one event line
+        // stayed connected to nothing: it never reconnected, so the page stopped hearing about anything, and live control never opened the microphone again
+        const p = http.request({ host: '127.0.0.1', port: BPORT, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode || 502, r.headers); r.pipe(res); const drop = () => { if (!res.writableEnded) res.destroy() }; r.on('aborted', drop); r.on('error', drop); r.on('close', drop) })
+        p.on('error', () => { if (res.headersSent) res.destroy(); else { res.writeHead(502); res.end('bridge not running') } }); res.on('close', () => { if (!res.writableEnded) p.destroy() }); return req.pipe(p)
       }
       let f; try { f = path.join(DIST, decodeURIComponent(req.url.split('?')[0])) } catch { res.writeHead(400); return res.end() }
       if (f !== DIST && !f.startsWith(DIST + path.sep)) { res.writeHead(403); return res.end() }

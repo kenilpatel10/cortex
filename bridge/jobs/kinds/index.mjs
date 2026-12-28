@@ -6,7 +6,8 @@
 //   plan(f, c)  checks everything, then answers with a job (its steps) or a sentence. Nothing outside is changed here: that is for the steps.
 // To add a kind: write the file, put it in this list before `work`, and add its cases to test/cases.mjs.
 //   follow    false: when its steps are done there is nothing to follow, so the job is finished and leaves the list of work in progress
+//   answers   true: it answers a question (act "none") instead of starting work
 //   make(b)   for a kind the page makes directly, without the AI form (a Teams message)       edit(j, b)  a change made on the card before it starts
 import followUp from './follow-up.mjs'; import tfsNew from './tfs-new.mjs'; import agentOs from './agent-os.mjs'; import message from './message.mjs'; import work from './work.mjs'
-import agentOsStart from './agent-os-start.mjs'; import daySync from './day-sync.mjs'; import agentOsTask from './agent-os-task.mjs'; import prReview from './pr-review.mjs'
-export const KINDS = [followUp, tfsNew, agentOsTask, agentOs, agentOsStart, message, daySync, prReview, work]
+import agentOsStart from './agent-os-start.mjs'; import daySync from './day-sync.mjs'; import agentOsTask from './agent-os-task.mjs'; import prReview from './pr-review.mjs'; import update from './update.mjs'
+export const KINDS = [update, followUp, tfsNew, agentOsTask, agentOs, agentOsStart, message, daySync, prReview, work]
