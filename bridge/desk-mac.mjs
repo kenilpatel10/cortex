@@ -79,6 +79,25 @@ export async function deskAct(c) {
   const go = () => call({ do: 'act', ...o }, 60000), r = await (c.do === 'press' || c.do === 'type' ? go() : around('act', go)); if (r.perm) perm.at = 0
   return r
 }
+/** The real control at a spot of the picture, as macOS knows it (kind, name, whether it is for a password), and, when the click names something that is not
+ *  there but is right next to it, the spot of that control instead. Null when macOS does not say. */
+export async function deskAt(x, y, label) {
+  if (!view) return null; const g = at(x, y), r = await call({ do: 'at', x: g.x, y: g.y, label: String(label || '').slice(0, 120) }, 2500); if (!r.ok || !r.known) return null
+  const px = (gx, gy) => ({ x: Math.round((gx - view.b.x) / view.b.width * view.w), y: Math.round((gy - view.b.y) / view.b.height * view.h) })
+  return { here: r.here, near: r.near || null, snap: r.near && Number.isFinite(r.x) ? px(r.x, r.y) : null }
+}
+/** The field the keyboard is in now, as macOS knows it: its kind, its name, whether it is for a password. Null when macOS does not say. */
+export async function deskFocus() { const r = await call({ do: 'at', focus: true }, 2500); return r.ok && r.known ? { here: r.here } : null }
+/** Wait for the screen instead of the clock: until it has changed and stands still again, at most `ms`. When nothing moves at all it gives up after 1.2 seconds. */
+export const deskWait = (ms) => around('look', async () => {
+  const t0 = Date.now(), cap = Math.max(250, ms); let first = null, was = null, changed = false, still = false
+  for (;;) {
+    const a = await call({ do: 'look', screen, max: [320, 320] }); if (!a.ok) { await nap(Math.max(0, cap - (Date.now() - t0))); break }
+    if (first === null) first = a.img; else { if (a.img !== first) changed = true; if (changed && a.img === was) { still = true; break } if (!changed && Date.now() - t0 >= Math.min(cap, 1200)) break }
+    was = a.img; const left = cap - (Date.now() - t0); if (left <= 0) break; await nap(Math.min(150, left))
+  }
+  return { changed, still, ms: Date.now() - t0 }
+})
 /** Milliseconds since anyone used the mouse or keyboard (the helper's own moves count too). */
 export const deskIdle = async () => { const r = await call({ do: 'idle' }, 3000); return r.ok ? Math.round(r.idle * 1000) : null }
 /** One small picture of the screen as it is now, for the phone's "Show me". It does not touch what a running task has seen. */

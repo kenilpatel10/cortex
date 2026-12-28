@@ -96,6 +96,55 @@ func look(_ j: [String: Any]) -> [String: Any] {
   return o
 }
 
+// ---- what is really there ----
+// macOS knows the real controls of every app (the same list a screen reader uses): what kind each is, what it is called and where it is. Asked for one spot at a time,
+// this tells what a click would really press, whatever label the planner gave it, and where the control with that name is when the click was a little off.
+let wide: AXUIElement = { let e = AXUIElementCreateSystemWide(); AXUIElementSetMessagingTimeout(e, 0.35); return e }()
+func axs(_ e: AXUIElement, _ a: String) -> String { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success, let t = v as? String else { return "" }; return t }
+func axe(_ e: AXUIElement, _ a: String) -> AXUIElement? { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success, let x = v, CFGetTypeID(x) == AXUIElementGetTypeID() else { return nil }; return (x as! AXUIElement) }
+func axFrame(_ e: AXUIElement) -> CGRect? {
+  var p: CFTypeRef?, z: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, kAXPositionAttribute as CFString, &p) == .success, AXUIElementCopyAttributeValue(e, kAXSizeAttribute as CFString, &z) == .success, let pv = p, let zv = z else { return nil }
+  var o = CGPoint.zero, sz = CGSize.zero; guard AXValueGetValue(pv as! AXValue, .cgPoint, &o), AXValueGetValue(zv as! AXValue, .cgSize, &sz) else { return nil }; return CGRect(origin: o, size: sz)
+}
+let INPUT: Set<String> = ["AXTextField", "AXTextArea", "AXSecureTextField", "AXComboBox", "AXSearchField"]
+let ACTOR: Set<String> = INPUT.union(["AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXTab", "AXDisclosureTriangle", "AXSwitch", "AXToggle"])
+/** What a control is called: its title, description and, when it is not something you type into, its text. With none of its own, the text of what is inside it. What is typed in a field is never read. */
+func axText(_ e: AXUIElement, _ depth: Int = 0) -> String {
+  let role = axs(e, kAXRoleAttribute as String); var parts = [axs(e, kAXTitleAttribute as String), axs(e, kAXDescriptionAttribute as String)]
+  if INPUT.contains(role) { parts.append(axs(e, "AXPlaceholderValue")) } else { parts.append(axs(e, kAXValueAttribute as String)) }
+  var t = parts.filter { !$0.isEmpty }.joined(separator: " ")
+  if t.isEmpty, depth < 2 { var v: CFTypeRef?; if AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] { t = kids.prefix(8).map { axText($0, depth + 1) }.filter { !$0.isEmpty }.joined(separator: " ") } }
+  return String(t.prefix(200))
+}
+func wordsOf(_ t: String) -> [String] { t.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count >= 2 } }
+struct Spot { let role: String; let text: String; let frame: CGRect?; let secure: Bool; let web: Bool; let app: String }
+/** The control a click at this place would press: the thing under it, and the button, link or field it belongs to. */
+func spot(_ p: CGPoint) -> Spot? { var v: AXUIElement?; guard AXUIElementCopyElementAtPosition(wide, Float(p.x), Float(p.y), &v) == .success, let hit = v else { return nil }; return spotOf(hit) }
+/** The field the keyboard is in now. */
+func focused() -> Spot? { guard let e = axe(wide, kAXFocusedUIElementAttribute as String) else { return nil }; return spotOf(e) }
+func spotOf(_ hit: AXUIElement) -> Spot? {
+  var e = hit, actor: AXUIElement? = nil, web = false, text = axText(hit), n = 0; var pid: pid_t = 0; AXUIElementGetPid(hit, &pid)
+  while n < 8 { let r = axs(e, kAXRoleAttribute as String); if actor == nil, ACTOR.contains(r) { actor = e }; if r == "AXWebArea" { web = true }; guard let up = axe(e, kAXParentAttribute as String) else { break }; e = up; n += 1 }
+  let a = actor ?? hit, role = axs(a, kAXRoleAttribute as String), sub = axs(a, kAXSubroleAttribute as String); if actor != nil { let t = axText(a); if !t.isEmpty { text = t } }
+  return Spot(role: role, text: text, frame: axFrame(a), secure: role == "AXSecureTextField" || sub == "AXSecureTextField", web: web, app: NSRunningApplication(processIdentifier: pid)?.localizedName ?? "")
+}
+func at(_ j: [String: Any]) -> [String: Any] {
+  guard AXIsProcessTrusted() else { return ["ok": false, "why": "Accessibility is off"] }
+  let p = CGPoint(x: num(j["x"]) ?? 0, y: num(j["y"]) ?? 0), want = wordsOf(j["label"] as? String ?? "")
+  func score(_ s: Spot) -> Double { if want.isEmpty { return 0 }; let have = Set(wordsOf(s.text)); return Double(want.filter { have.contains($0) }.count) / Double(want.count) }
+  func pack(_ s: Spot, _ k: Double) -> [String: Any] { var o: [String: Any] = ["role": s.role, "text": s.text, "secure": s.secure, "web": s.web, "app": s.app, "match": k]; if let f = s.frame { o["frame"] = rect(f) }; return o }
+  if (j["focus"] as? Bool) == true { guard let f = focused() else { return ["ok": true, "known": false] }; return ["ok": true, "known": true, "here": pack(f, 0)] }
+  guard let here = spot(p) else { return ["ok": true, "known": false] }
+  var o: [String: Any] = ["ok": true, "known": true, "here": pack(here, score(here))]
+  // the click is not on the thing it names: look a little around it for the control that has that name
+  if !want.isEmpty, score(here) < 0.6 {
+    var best: (Spot, Double, CGPoint)? = nil
+    for r in [16.0, 32.0, 52.0] { for k in 0..<8 { let a = Double(k) * .pi / 4, q = CGPoint(x: p.x + r * cos(a), y: p.y + r * sin(a)); if let s = spot(q) { let v = score(s); if v >= 0.75, v > (best?.1 ?? 0) { best = (s, v, q) } } }; if best != nil { break } }
+    if let (s, v, q) = best { var c = q; if let f = s.frame, f.width <= 700, f.height <= 220, f.width >= 6, f.height >= 6 { c = CGPoint(x: f.midX, y: f.midY) }; o["near"] = pack(s, v); o["x"] = Double(c.x); o["y"] = Double(c.y) }
+  }
+  return o
+}
+
 // ---- doing ----
 let source = CGEventSource(stateID: .hidSystemState)
 func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap) }
@@ -155,6 +204,7 @@ func act(_ j: [String: Any]) -> [String: Any] {
       case "look": o = look(j)
       case "act": o = act(j)
       case "idle": o = ["ok": true, "idle": idle()]
+      case "at": o = at(j)
       case "perm": o = ["ok": true, "screen": CGPreflightScreenCaptureAccess(), "hands": AXIsProcessTrusted() || CGPreflightPostEventAccess()]
       default: o = ["ok": false, "why": "unknown request"]
       }

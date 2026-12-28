@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
-import { deskAct, deskAnew, deskCause, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskReady, deskResume, deskSaid, deskState, deskView } from './desk.mjs'
+import { deskAct, deskAnew, deskAt, deskCause, deskFocus, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskReady, deskResume, deskSaid, deskState, deskView, deskWait } from './desk.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = process.env.CORTEX_DRIVE_DIR || path.join(os.homedir(), '.cortex', 'drive'), F = (n) => path.join(DIR, n)
 const read = (n, d) => { try { return JSON.parse(readFileSync(F(n), 'utf8')) } catch { return d } }
@@ -91,6 +91,8 @@ const K = (...keys) => ({ do: 'press', keys })
 const MACKEYS = { 'alt+left': ['cmd', '['], 'alt+right': ['cmd', ']'], f5: ['cmd', 'r'], f11: ['ctrl', 'cmd', 'f'], 'alt+tab': ['cmd', 'tab'], 'super+h': ['cmd', 'm'], 'super+up': ['ctrl', 'cmd', 'f'], 'ctrl+home': ['cmd', 'up'], 'ctrl+end': ['cmd', 'down'] }
 const macKeys = (c) => { if (!MAC || c?.do !== 'press') return c; const k = c.keys.join('+'); return { ...c, keys: MACKEYS[k] || (/^ctrl\+(shift\+)?tab$/.test(k) ? c.keys : c.keys.map((x) => (x === 'ctrl' ? 'cmd' : x))) } }
 /** Short commands that need no model at all. Null when it is a real task. */
+/** Sites people open by name. An app of that name wins when one is installed. */
+const SITES = { youtube: 'www.youtube.com', google: 'www.google.com', gmail: 'mail.google.com', 'google maps': 'maps.google.com', maps: 'maps.google.com', 'google drive': 'drive.google.com', 'google calendar': 'calendar.google.com', github: 'github.com', linkedin: 'www.linkedin.com', twitter: 'x.com', facebook: 'www.facebook.com', instagram: 'www.instagram.com', netflix: 'www.netflix.com', amazon: 'www.amazon.com', wikipedia: 'www.wikipedia.org', chatgpt: 'chatgpt.com', claude: 'claude.ai', reddit: 'www.reddit.com', 'stack overflow': 'stackoverflow.com', 'azure devops': 'dev.azure.com' }
 export function instant(said) {
   const s = said.trim().replace(/^(?:please|can you|could you)\s+/i, '').replace(/[.!?]+$/, '').trim(), l = s.toLowerCase(); let m
   if (/^(again|repeat|once more|do (?:that|it) again)$/.test(l)) return lastDid ? lastDid : { none: 'Nothing to repeat yet.' }
@@ -103,7 +105,7 @@ export function instant(said) {
   if ((m = /^(?:press|hit) (?:the )?([\w]+(?:(?:\s*\+\s*|\s+)[\w]+){0,3})(?: key)?$/.exec(l))) { const a = m[1].split(/\s*\+\s*|\s+/), ok = /^(?:[a-z0-9]|f\d{1,2}|enter|return|esc|escape|tab|space|backspace|delete|home|end|left|right|up|down|pageup|pagedown|ctrl|control|shift|alt|super|cmd|command|option)$/; if (a.every((k) => ok.test(k))) return [K(...a)] }
   if ((m = /^(?:type|write) "(.+)"$/is.exec(s) || /^type (?!.*\b(?:in|into|then)\b)(.+)$/is.exec(s))) return [{ do: 'type', text: m[1] }]
   if ((m = /^(?:open|go to|visit) (\S+)$/i.exec(s)) && SITE.test(m[1])) return [{ do: 'open', name: m[1] }]
-  if ((m = /^(?:open|launch|start) (?:the )?(?:app )?([\w+.-]+(?: [\w+.-]+){0,2})(?: app)?$/i.exec(s)) && !/\b(and|then|my|a|an|first|last|latest|new|file|chat|mail|email|tab|pr)\b/i.test(m[1])) return [{ do: 'open', name: m[1], orPlan: true }]
+  if ((m = /^(?:open|launch|start) (?:the )?(?:app )?([\w+.-]+(?: [\w+.-]+){0,2})(?: app)?$/i.exec(s)) && !/\b(and|then|my|a|an|first|last|latest|new|file|chat|mail|email|tab|pr)\b/i.test(m[1])) return [{ do: 'open', name: m[1], orPlan: true, ...(SITES[m[1].toLowerCase()] ? { orSite: SITES[m[1].toLowerCase()] } : {}) }]
   return null
 }
 
@@ -128,7 +130,11 @@ OK - everything else: opening, closing a tab or window with nothing unsaved, sel
 The reason is at most 10 plain words.`
 const verdict = (t) => { const m = /^\s*(NEVER|ASK|OK)\b[\s:-]*(.*)$/im.exec(t || ''); return m ? { v: m[1].toUpperCase(), why: m[2].trim().split(/[;.](?:\s|$)/)[0].replace(/^(.{0,88})(\s.*)?$/s, '$1') } : { v: 'ASK', why: 'I could not tell what this would do' } }
 const named = (label, task) => { const w = label.toLowerCase().match(/[\p{L}\d]{2,}/gu) || [], t = new Set(task.toLowerCase().match(/[\p{L}\d]{2,}/gu)); return w.length > 0 && w.every((x) => t.has(x)) }
-async function judge(c, r) {
+// names that mean "go on with something": what they go on with is not in the name, so the picture is judged
+const CONFIRM = /\b(continue|confirm|ok|okay|yes|accept|agree|allow|proceed|done|apply|save|finish|create|add|update|change|enable|disable|turn o(?:n|ff)|connect|join|run|execute|start|stop|end|leave|clear|reset|import|export|download|upload|open with|unlock|verify)\b/i
+// apps where a click can change what the computer or an account allows
+const GUARDED = /^(system settings|system preferences|securityagent|loginwindow|keychain access|passwords|terminal|iterm2?|warp|installer|app store|wallet|1password.*|bitwarden.*|coreservicesuiagent|usernotificationcenter)$/i
+async function judge(c, r, el) {
   if (['move', 'scroll', 'wait'].includes(c.do)) return { v: 'OK' }
   if (c.do === 'open') {
     if (/^[a-z][\w+.-]*:/i.test(c.name) && !/^(https?:\/\/|mailto:)/i.test(c.name)) return { v: 'NEVER', why: 'only web addresses, mail and apps can be opened' }
@@ -139,6 +145,14 @@ async function judge(c, r) {
   if (SECRET.test(name(c))) return { v: 'NEVER', why: 'that is for a password or code' }
   const strong = grave(c) || risky(name(c)) && (c.do !== 'press' || enterish(c) && !c.keys.some((k) => /^del(ete)?$/i.test(k))); if (c.do === 'press' && !enterish(c) && !strong && !closing(c)) return { v: 'OK' }
   if (c.do === 'type' && r.cleared && !enterish(c)) return { v: 'OK' } // the field was just looked at, when it was clicked
+  // macOS itself says what is at that spot. A password field is never clicked into. A link, a tab, a field or a plain button whose real name (not the planner's label)
+  // holds no word for sending, deleting, paying, signing in or going on with something is an ordinary click, and no model is asked. Everything else is judged from the picture
+  const h = el?.here; if (h?.secure || h && SECRET.test(h.text || '')) return { v: 'NEVER', why: 'that is for a password or code' }
+  // only when that real name agrees with what the click was meant for: a page can have things lying unseen over what you see, and those say nothing about the visible target
+  const plain = h && (h.text || '').trim().length > 1 && !GUARDED.test(h.app || '') && !RISK.test(h.text) && !CONFIRM.test(h.text)
+  if (plain && c.do === 'click' && c.button !== 'right' && !strong && h.match >= 0.5) return { v: 'OK', by: 'control' }
+  // typing (without Enter) into a field that macOS names, that is not for a password or a code, in an ordinary app: a draft, which is not sent by typing it
+  if (plain && c.do === 'type' && !enterish(c) && /^AX(TextField|TextArea|ComboBox|SearchField)$/.test(h.role)) return { v: 'OK', by: 'control' }
   if (c.do === 'click' && !strong && r.mode === 'drive' && named(name(c), r.task)) return { v: 'OK' } // you said its name yourself
   const spot = ['click', 'drag'].includes(c.do), pic = spot ? await deskCrop(c.x, c.y) : await deskLook(); if (!pic.ok) return { v: 'ASK', why: 'I could not see the screen' }
   if (live && r.live) { if (!live.check?.ready()) live.check = claude(MODELS.fast, CHECK); r.check = live.check }
@@ -156,9 +170,12 @@ export function answer(id, v, text) { if (run?.answer?.id === id) run.answer.don
 async function act(c) {
   if (c.do === 'open') {
     if (SITE.test(c.name) || /^mailto:/i.test(c.name)) { spawn(MAC ? 'open' : 'xdg-open', [/^(https?:|mailto:)/i.test(c.name) ? c.name : 'https://' + c.name], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return { ok: true } }
-    return deskLaunch(c.name)
+    const a = await deskLaunch(c.name); if (a.ok || !c.orSite) return a
+    // no app of that name, but a site everybody calls by it
+    spawn(MAC ? 'open' : 'xdg-open', ['https://' + c.orSite], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return { ok: true }
   }
-  if (c.do === 'wait') { await nap(c.ms); return { ok: true } }
+  // a wait is for the screen, not the clock: it ends as soon as the screen has changed and stands still
+  if (c.do === 'wait') { await deskWait(c.ms); return { ok: true } }
   return deskAct(c)
 }
 const ghost = (c) => (Number.isFinite(c.x) ? [{ kind: c.do === 'drag' ? 'arrow' : 'point', p: c.do === 'drag' ? [c.x, c.y, c.x2, c.y2] : [c.x, c.y], label: words(c) }] : [])
@@ -194,14 +211,17 @@ async function perform(r, c) {
   if (S.ink.length) { push({ ink: [] }) }
   // where the hands are about to land: Cortex's small companion goes there first, so you see the spot before anything happens
   if (Number.isFinite(c.x) && Number.isFinite(c.y)) push({ spot: { x: c.x, y: c.y, do: c.do, n: ++seq } }); else if (S.spot && (c.do === 'type' || c.do === 'press')) push({ spot: { ...S.spot, do: c.do, n: ++seq } })
-  let said = 0; const tj = Date.now(), j = await judge(c, r); if (run !== r) return 'stopped'; const judged = Date.now() - tj
+  // what is really at that spot. When the click names a control that is not there but right next to it, it goes to that control
+  let el = c.do === 'click' ? await deskAt(c.x, c.y, name(c)).catch(() => null) : c.do === 'type' && !r.cleared ? await deskFocus().catch(() => null) : null, snapped = ''
+  if (el?.snap && (Math.abs(el.snap.x - c.x) > 2 || Math.abs(el.snap.y - c.y) > 2)) { snapped = `${Math.round(Math.hypot(el.snap.x - c.x, el.snap.y - c.y))} px to “${String(el.near.text).slice(0, 40)}”`; c = { ...c, x: el.snap.x, y: el.snap.y }; el = { here: el.near }; push({ spot: { x: c.x, y: c.y, do: c.do, n: ++seq } }) }
+  let said = 0; const tj = Date.now(), j = await judge(c, r, el); if (run !== r) return 'stopped'; const judged = Date.now() - tj
   if (j.v === 'NEVER') { step(w, 'refused', j.why); await question(r, { kind: 'yours', text: `I do not do this one: ${j.why}. Do it yourself, then press Continue.` }).then((a) => { if (a.v !== 'yes') stopDrive('Stopped.'); else if (a.text) r.note = a.text }); if (run === r) await quiet(r); return 'RELOOK that step was left to the person' }
   if (c.do !== 'wait' && (j.v === 'ASK' || r.mode === 'step')) {
     push({ ink: ghost(c) }); const a = await question(r, { kind: 'allow', text: w, why: j.v === 'ASK' ? j.why : '', ...(c.do === 'type' ? { typed: c.text.slice(0, 400) } : {}) }); if (run !== r) return 'stopped'
     if (a.v !== 'yes') { step(w, 'refused', 'you said no'); r.no = (r.no || 0) + 1; if (r.no > 2) stopDrive('You said no three times, so I stopped.'); return `RELOOK the person said NO to: ${w}. Do not try it again another way.${a.text ? ' They said: ' + a.text : ''}` }
     push({ ink: [] }); await quiet(r); said = Date.now()
   }
-  let at = Date.now(), d = await act(c); log('step', { step: w.slice(0, 80), check: judged, verdict: j.v, act: Date.now() - at, ok: !!d.ok, since: Date.now() - S.started })
+  let at = Date.now(), d = await act(c); log('step', { step: w.slice(0, 80), check: judged, verdict: j.v + (j.by ? ' (by the control itself)' : ''), ...(el?.here ? { control: `${el.here.role} “${String(el.here.text).slice(0, 50)}”` } : {}), ...(snapped ? { snapped } : {}), act: Date.now() - at, ok: !!d.ok, since: Date.now() - S.started })
   for (let i = 0; i < 2 && HELD.has(d.state) && run === r; i++) { // DeskDive can count the click you just made on Allow as taking over. If nobody touched anything since this step began, carry on
     const idle = await deskIdle(); if (idle === null || idle < Date.now() - at + 40) { // your hand was still moving after you pressed Allow: let it rest, and go on if the same window is in front
       if (!said || Date.now() - said > 5000) break; await quiet(r); await deskResume(); if ((await deskLook()).win !== r.win) break
@@ -212,7 +232,10 @@ async function perform(r, c) {
   if (HELD.has(d.state) && await stuck()) { step(w, 'failed', 'nothing changed'); await deskResume(); r.since = Date.now(); return run === r ? `RELOOK ${w}: the screen did not change after three tries. Do not repeat it: try another way, or say done if the picture shows it already worked` : 'stopped' }
   if (HELD.has(d.state)) { step(w, 'failed', 'you took over'); await tookOver(r); return run === r ? `RELOOK ${w}: interrupted, the person used the computer` : 'stopped' } if (run !== r && d.ok) { step(w, 'done'); return 'stopped' } r.since = Date.now()
   r.cleared = d.ok && (c.do === 'click' || r.cleared && (c.do === 'type' || /^(ctrl|cmd)\+a$/i.test(c.keys?.join('+') || '')) && !enterish(c)); step(w, d.ok ? 'done' : 'failed', d.ok ? '' : d.why)
-  if (d.ok && c.do === 'type') r.typed = true; return d.ok ? `${w}: done` : `RELOOK ${w}: failed, ${d.why}`
+  if (d.ok && c.do === 'type') r.typed = true; if (!d.ok) return `RELOOK ${w}: failed, ${d.why}`
+  // did the click do anything? Watched for a moment: the planner is told at once when the screen did not change, instead of finding out a look later
+  if (c.do === 'click') { const s = await deskWait(700); if (run !== r) return 'stopped'; if (s.still) r.settled = Date.now(); if (s.changed === false) return `${w}: clicked${el?.here?.text ? ` (it is ${el.here.role.replace(/^AX/, '').toLowerCase()} “${String(el.here.text).slice(0, 60)}”)` : ''}, but nothing on the screen changed` }
+  return `${w}: done`
 }
 const RULES = (mode, w, h, on) => `You are Cortex, helping a person on their own ${MAC ? 'Mac (macOS)' : 'Linux (GNOME)'} computer.${MAC ? ' Shortcuts use cmd, not ctrl (cmd+c, cmd+v, cmd+t, cmd+w, cmd+l for the address bar). The menu bar is at the very top of the screen and the Dock at the bottom.' : ''} You get a picture of the screen they are working on, ${w}x${h} pixels. Work toward the person's task in small steps. Reply ONLY with command lines, one per line, no other words.
 ${mode === 'guide' ? `You only point and explain. You cannot click or type.
@@ -220,7 +243,8 @@ point X Y "what it is" | circle X Y RADIUS "label" | box X Y WIDTH HEIGHT "label
 say "one short sentence" | ask "question" | done "what to do next, in plain words"
 Draw at most 4 marks, right on the things you mean, then finish with done.` : `click X Y "label" [right] | double X Y "label" | drag X1 Y1 X2 Y2 "label" | scroll X Y 0 DY (wheel steps, positive is down) | type "text" | press KEY or KEY+KEY "what it does" | open "app name or web address" | wait MS
 say "one short sentence" | ask "question" (only if you cannot go on) | look (end this turn and see the screen again) | done "result in one sentence"
-Give the real visible text of a control as its label. Send several lines only when the later ones do not depend on what the screen will show; otherwise stop after the one that changes it.
+Give the real visible text of a control as its label: a click that lands a little beside a control is moved onto the control with that text. Send several lines only when the later ones do not depend on what the screen will show; otherwise stop after the one that changes it.
+Do not write wait after an action: the next picture is only taken once the screen has changed and stands still. Use wait MS only for something slow you can name (a download, a long page load), and it ends early as soon as the screen settles.
 Click a field before typing in it. Do not type passwords, codes, card or ID numbers. Do not add steps the task does not ask for: if it says write a message but not send it, do not send it.
 If typed text does not show yet, the app is busy: wait 8000 and look, up to three times. Do not click or type again meanwhile, because the late text would be mixed up.
 Never repeat a press that is reported done only because nothing visible changed: it may have worked. Say done when the picture shows the result, or say what you pressed. If something does not work twice, try another way once, then use done to say plainly what stopped you.
@@ -231,7 +255,7 @@ async function plan(r) {
   let back = '', said = '', last = -1
   for (let turn = 0; turn < MAXTURNS && run === r; turn++) {
     if (Date.now() - S.started - r.waited > MAXMS) return stopDrive('This took more than 20 minutes, so I stopped.')
-    let p = await deskLook({ settle: turn ? 0.9 : 0 }); if (run !== r || halted(p)) return
+    let p = await deskLook({ settle: turn && Date.now() - (r.settled || 0) > 500 ? 0.9 : 0 }); if (run !== r || halted(p)) return
     // held: wait for your hands to rest (or go on at once when DeskDive paused by itself), then look again. One more touch must not end the task
     for (let i = 0; i < 5 && HELD.has(p.state); i++) { if (await stuck()) await deskResume(); else await tookOver(r); if (run !== r) return; p = await deskLook(); if (run !== r || halted(p)) return }
     if (!p.ok) return stopDrive(HELD.has(p.state) ? 'You kept using the computer, so I stopped.' : 'I could not see the screen: ' + p.why)
@@ -317,9 +341,33 @@ export function forMe(said) {
   const called = WAKE.test(s), t = s.replace(WAKE, '').replace(LEAD, '').replace(WAKE, '').replace(/[.!,\s]+$/, '').trim(); return t && (called || VERB.test(t)) ? t : null
 }
 const HALT = /^(stop|stop it|stop that|cancel|cancel (?:it|that)|never ?mind|abort|wait|hold on|no stop|stop stop.*)$/i, BYE = /^(stop listening|stop (?:the )?live(?: control)?|end (?:the )?(?:session|live(?: control)?)|that'?s all(?: for now)?|go to sleep|good ?bye)$/i
+// ---- names the speech engine gets wrong ----
+// It writes what it hears, and a name it does not know comes out as the nearest sound ("cmdv" for CMDB, "service now" for ServiceNow). Names that matter to you are put right
+// before anything is decided: the ones below, every capitalised name in your standing notes, and one per line in ~/.cortex/drive/words.txt if you make that file.
+const NAMES = ['YouTube', 'ServiceNow', 'CMDB', 'TFS', 'Azure', 'DevOps', 'GitHub', 'Gmail', 'Chrome', 'Safari', 'Hivemind', 'Cortex', 'Teams', 'Outlook', 'Slack', 'Jira', 'LinkedIn', 'WhatsApp', 'Finder', 'Terminal', 'Xcode', 'Figma', 'Notion', 'Spotify', 'Netflix']
+const COMMON = new Set('team teams save safe same some time take make made like line link list last late left life live love more most move much must name near need next note open over page part past plan play post read real rest room rule said seen send sent show side size sort stop such sure tabs task tell test text than that them then they this tile tool turn type used user very view want week well went were what when will with word work year your slack chrome finder notion terminal outlook'.split(' '))
+const near = (a, b) => { if (a === b) return 0; if (a.length === b.length) { let d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++; return d } if (Math.abs(a.length - b.length) > 2 || a.length < 7) return 9
+  const m = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) m[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return m[a.length][b.length] }
+let namesAt = 0, names = []
+function vocab() {
+  if (Date.now() - namesAt < 30000) return names; namesAt = Date.now(); let own = ''; try { own = readFileSync(F('words.txt'), 'utf8') } catch { /* no list of your own */ }
+  const all = [...NAMES, ...own.split('\n').map((x) => x.trim()).filter((x) => /^[\p{L}\d][\p{L}\d .+#-]{2,30}$/u.test(x)), ...(String(opt.notes || '').match(/\b[A-Z][A-Za-z0-9]{3,}\b/g) || [])]
+  names = [...new Map(all.map((x) => [x.toLowerCase().replace(/\s+/g, ''), x])).entries()].map(([k, v]) => ({ k, v })); return names
+}
+/** What was heard, with your names put right. Two words that together are one of the names are joined; a word one letter away from a name (two, for long names) becomes the name. Ordinary words are left alone. */
+export function fixNames(text) {
+  const V = vocab(), w = String(text || '').split(/(\s+)/), bare = (x) => x.toLowerCase().replace(/[^\p{L}\d]/gu, ''), tail = (x) => /[^\p{L}\d]+$/u.exec(x)?.[0] || ''
+  for (let i = 0; i < w.length; i += 2) {
+    const a = bare(w[i]); if (!a) continue
+    if (i + 2 < w.length && !/[.,!?;:]$/.test(w[i])) { const j = V.find((n) => n.k === a + bare(w[i + 2]) && n.k !== a); if (j) { w[i] = j.v + tail(w[i + 2]); w.splice(i + 1, 2); continue } }
+    if (a.length < 4 || COMMON.has(a)) continue; const exact = V.find((n) => n.k === a); if (exact) { if (bare(exact.v) !== w[i].replace(/[^\p{L}\d]/gu, '')) w[i] = exact.v + tail(w[i]); continue }
+    const hit = V.filter((n) => n.k[0] === a[0] && near(a, n.k) <= (n.k.length >= 7 ? 2 : 1)); if (hit.length === 1) w[i] = hit[0].v + tail(w[i])
+  }
+  return w.join('')
+}
 /** One thing you said or typed while live control is on. */
 export function say(text, by = 'voice') {
-  if (!live) return log('heard', { by, text: String(text || '').slice(0, 200), did: 'dropped: live control is off' }); const raw = (by === 'voice' ? String(text || '').replace(/["“”]/g, '') : String(text || '')).trim().slice(0, 500), bare = raw.replace(WAKE, '').replace(LEAD, '').replace(/[.!,?\s]+$/, '').trim(), typed = by !== 'voice'; let t = typed ? raw : forMe(raw); live.ear = 'on'
+  if (!live) return log('heard', { by, text: String(text || '').slice(0, 200), did: 'dropped: live control is off' }); const raw = (by === 'voice' ? fixNames(String(text || '').replace(/["“”]/g, '')) : String(text || '')).trim().slice(0, 500), bare = raw.replace(WAKE, '').replace(LEAD, '').replace(/[.!,?\s]+$/, '').trim(), typed = by !== 'voice'; let t = typed ? raw : forMe(raw); live.ear = 'on'
   // in the middle of a conversation with it (it worked for you in the last minute, or is working now), a sentence without a command word first is still taken as meant for it:
   // speech recognition often gets exactly the first word wrong ("Plain romantic song" for "Play any romantic song"). The planner, which sees the screen, makes sense of it or says it was not for it
   if (!t && !typed && bare.split(/\s+/).length >= 2 && !/^[\[(*♪]/.test(raw) && (run || Date.now() - (live.spoke || 0) < 60000)) t = bare; if (!raw || /^[\[(*♪]/.test(raw) || /^(you|thank you|thanks for watching)$/i.test(bare)) return tell(now())

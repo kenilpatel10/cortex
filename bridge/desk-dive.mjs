@@ -150,6 +150,10 @@ export function deskMarks(list) {
   return tool('overlay_annotate', { shapes: [] }, 4000).then(() => (shapes.length ? tool('overlay_annotate', { shapes }, 4000) : null))
 }
 /** Seconds since anyone used the mouse or keyboard (DeskDive's own moves count too). */
+/** DeskDive does not tell what control is at a spot, and waits by the clock. */
+export const deskAt = async () => null
+export const deskFocus = async () => null
+export const deskWait = async (ms) => { await nap(ms); return { changed: null, still: false, ms } }
 export const deskIdle = () => MAC ? new Promise((done) => execFile('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { timeout: 2000, maxBuffer: 4e6 }, (e, o) => { const m = /"HIDIdleTime" = (\d+)/.exec(o || ''); done(e || !m ? null : Math.round(+m[1] / 1e6)) })) : new Promise((done) => execFile('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], { timeout: 2000 }, (e, o) => { const m = /uint64 (\d+)/.exec(o || ''); done(e || !m ? null : +m[1]) }))
 
 const xprop = (...a) => new Promise((done) => execFile('xprop', a, { timeout: 2000 }, (e, o) => done(e ? '' : o)))
