@@ -6,7 +6,7 @@
  */
 import { onEvent, onLine } from './events'
 
-export interface Fresh { hubUp: boolean; running: boolean; phase: string | null; stream: 'live' | 'poll' | 'off'; lastTrigger: number }
+export interface Fresh { hubUp: boolean; direct?: boolean; running: boolean; phase: string | null; stream: 'live' | 'poll' | 'off'; lastTrigger: number }
 export const fresh: Fresh = { hubUp: false, running: false, phase: null, stream: 'off', lastTrigger: 0 }
 const ls = new Set<() => void>()
 export const onFresh = (f: () => void) => { ls.add(f); return () => { ls.delete(f) } }
@@ -17,17 +17,17 @@ let refresh: (force: boolean) => Promise<void> = async () => {}, azureAge: () =>
 
 async function status() {
   try {
-    const j = (await (await fetch('/api/azure/sync', { cache: 'no-store' })).json()) as { hubUp: boolean; status?: { running?: boolean; phase?: string | null } }
-    const was = fresh.running; fresh.hubUp = !!j.hubUp; fresh.running = !!j.status?.running; fresh.phase = j.status?.phase ?? null; tell()
+    const j = (await (await fetch('/api/azure/sync', { cache: 'no-store' })).json()) as { hubUp: boolean; direct?: boolean; status?: { running?: boolean; phase?: string | null } }
+    const was = fresh.running; fresh.hubUp = !!j.hubUp; fresh.direct = !!j.direct; fresh.running = !!j.status?.running; fresh.phase = j.status?.phase ?? null; tell()
     if (was && !fresh.running) void refresh(true) // the sync just finished: pull the new data now
   } catch { fresh.hubUp = false; tell() }
 }
 /** Ask Lead Review Hub to sync with Azure now, then follow it until it finishes. */
 export async function syncNow(): Promise<{ ok: boolean; why?: string }> {
   try {
-    const j = (await (await fetch('/api/azure/sync', { method: 'POST', headers: { 'x-lead-hub': '1' } })).json()) as { hubUp: boolean; started?: boolean }
-    fresh.hubUp = !!j.hubUp; fresh.lastTrigger = Date.now(); fresh.running = !!j.started || fresh.running; tell()
-    if (!j.hubUp) return { ok: false, why: 'Lead Review Hub is not reachable (or needs you to sign in again)' }
+    const j = (await (await fetch('/api/azure/sync', { method: 'POST', headers: { 'x-lead-hub': '1' } })).json()) as { hubUp: boolean; direct?: boolean; started?: boolean; why?: string }
+    fresh.hubUp = !!j.hubUp; fresh.direct = !!j.direct; fresh.lastTrigger = Date.now(); fresh.running = !!j.started || fresh.running; tell()
+    if (!j.hubUp) return { ok: false, why: j.direct ? j.why || 'Azure DevOps did not answer' : 'Lead Review Hub is not reachable (or needs you to sign in again)' }
     for (let i = 0; i < 90; i++) { await new Promise((r) => setTimeout(r, 2000)); await status(); if (!fresh.running) break }
     await refresh(true); return { ok: true }
   } catch { return { ok: false, why: 'Bridge not reachable' } }

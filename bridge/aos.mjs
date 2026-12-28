@@ -31,6 +31,15 @@ async function create(t) {
   const has = l.tasks.find((x) => x.status !== 'cancelled' && ticketOf(x) === Number(t.id)); if (has) return { ok: true, existed: true, task: short(has) }
   const r = await ask('create', { task: mapTask(t) }); live.at = 0; return r.ok && r.data?.task ? { ok: true, task: short(r.data.task) } : { ...r, ok: false, error: r.error || (r.signin ? undefined : 'Agent OS gave no task back') }
 }
+/** A task that is not a ticket: an investigation, or work described in words. The live board is read first, so the same title is never added twice. It waits in the backlog until you start it. */
+export function aosCreateTask(t) {
+  const k = 'free:' + String(t.title).trim().toLowerCase(); if (!making.has(k)) making.set(k, (async () => {
+    const l = await aosLive(true); if (!l.ok) return l
+    const has = l.tasks.find((x) => x.status !== 'cancelled' && String(x.title || '').trim().toLowerCase() === k.slice(5)); if (has) return { ok: true, existed: true, task: short(has) }
+    const r = await ask('create', { task: { title: String(t.title).slice(0, 300), branch: String(t.branch || '').slice(0, 120), description: String(t.description || '').slice(0, 40000) } }); live.at = 0
+    return r.ok && r.data?.task ? { ok: true, task: short(r.data.task) } : { ...r, ok: false, error: r.error || (r.signin ? undefined : 'Agent OS gave no task back') }
+  })().finally(() => making.delete(k))); return making.get(k)
+}
 export async function aosStart(id) { const r = await ask('start', { id }); live.at = 0; return r.ok ? { ok: true } : r }
 export const aosSignin = () => ask('signin')
 export const aosSignout = () => { live.at = 0; return ask('signout') }

@@ -141,6 +141,20 @@ export default [
     form: F({ ticket: '37101', agent_os: true, title: 'Add ticket to Agent OS' }),
     expect: { steps: 'ticket,aos', waits: false },
     async check(t, r, since) { const j = await t.run(r.job.id); if (spawned(since).length) return 'a Claude terminal was opened'; if (j.steps.some((s) => s.state !== 'done') || !t.aos().includes('add 37101')) return 'steps ended as ' + j.steps.map((s) => s.state) } },
+  { name: 'agent os: a task that is no ticket is written up from what was said, added once, and never started',
+    say: 'add an agent os investigation task: checkout total is wrong when a coupon is used, since the 8.7.10 release, only for guest users',
+    form: F({ aos_task: { kind: 'investigation', title: 'Checkout total wrong with a coupon', goal: 'Find out why the checkout total is wrong when a coupon is used.', context: 'Since the 8.7.10 release. Only for guest users.', done_when: '' }, title: 'Investigate checkout total' }),
+    expect: { steps: 'aos', waits: false },
+    async check(t, r, since) {
+      const d = r.job.steps[0].detail || ''; if (r.job.kind !== 'agent-os-task' || !/^Investigation/.test(d) || !/## Goal\nFind out why/.test(d) || !/## What is known\nSince the 8\.7\.10 release/.test(d) || !/## Done when\n.*No code is changed/.test(d)) return 'the task was not written up: ' + JSON.stringify(r.job).slice(0, 500)
+      const j = await t.run(r.job.id); if (spawned(since).length) return 'a Claude terminal was opened'; const l = t.aos().filter((x) => /free-investigation-checkout-total-wrong-with-a-coupon/.test(x))
+      if (j.steps[0].state !== 'done' || l.length !== 1 || !/^add /.test(l[0]) || t.aos().some((x) => /^start free-/.test(x)) || !j.aos?.id) return 'it was not added once and left waiting: ' + JSON.stringify([j.steps, l, j.aos])
+    } },
+  { name: 'agent os: a task with nothing said about it asks what it is, and makes nothing',
+    say: 'add an investigation task to agent os', fixed: true, form: F({ aos_task: { kind: 'investigation', title: 'Investigation', goal: '', context: '', done_when: '' } }), expect: { say: /What should be found out/ }, check: (t, r, since) => noWrite(since) },
+  { name: 'asking: an instruction the AI cannot place still gets its question, and a question of yours never does',
+    say: 'add an investigation task to agent os', fixed: true, form: F({ act: 'none', ask: 'What should the investigation task be about?' }), expect: { say: /What should the investigation task be about/ },
+    async check(t, r, since) { const q = await t.post({ do: 'plan', text: 'which tasks are in agent os?', ctx: {}, form: F({ act: 'none', ask: 'Which tasks do you mean?' }) }); return q.none ? noWrite(since) : 'a question was answered with a question: ' + JSON.stringify(q).slice(0, 200) } },
   { name: 'no AI: "cret agent os task for 37101" is handled by a rule, and marked so',
     say: 'cret agent os task for 37101', fixed: true, form: 'rules', expect: {},
     async check(t, r) { if (!r.job || r.how !== 'rules' || r.job.how !== 'rules') return 'not by rule: ' + (r.why || r.say); if (r.job.kind !== 'agent-os' || r.job.ticket !== '37101' || r.job.steps.length !== 2) return 'wrong job: ' + r.job.kind + ' ' + r.job.steps.map((s) => s.kind) } },
@@ -270,6 +284,11 @@ export default [
     form: F({ project: 'shop', branch: 'feature/nope', claude: true }), expect: { say: /could not find a branch called "feature\/nope"/ } },
   { name: 'code: no project can be told',
     say: 'check why the export is slow', fixed: true, form: F({ claude: true, brief: 'Find why the export is slow.' }), expect: { say: /Which project/ } },
+  { name: 'code: with no project named, the one whose code has the word is chosen, and the card says why',
+    say: 'find why invoiceExport returns an empty file', fixed: true, form: F({ claude: true, title: 'Empty invoice export', brief: 'Find why invoiceExport returns an empty file.' }), expect: {},
+    async check(t, r, since) { const j = r.job; if (!j || j.project?.name !== 'api' || !/I chose api: only its code has "invoiceExport"/.test(j.facts || '') || !j.steps.some((s) => s.kind === 'claude')) return 'the project was not worked out from the code: ' + JSON.stringify(r).slice(0, 300); await t.post({ do: 'cancel', id: j.id }); return noWrite(since) } },
+  { name: 'code: with no project named and two that fit equally, both are named with the reason and nothing starts',
+    say: 'check where sharedHelper is called', fixed: true, form: F({ claude: true, brief: 'Check where sharedHelper is called.' }), expect: { say: /not sure which project.*(api.*shop|shop.*api).*Which one/s }, check: (t, r, since) => noWrite(since) },
   { name: 'code: push, merge and the like wait for a press',
     say: 'fix 37101 in shop and push it',
     form: F({ ticket: '37101', project: 'shop', claude: true, change_code: true, new_branch: true, brief: 'Fix the login page that keeps spinning and push it.' }),
@@ -313,7 +332,13 @@ export default [
       const get = async (q = '') => (await fetch(t.B + '/api/setup' + q)).json(), conn = (s, id) => s.conns.find((c) => c.id === id)
       try {
         if ((await fetch(t.B + '/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":true}' })).status !== 403) return 'Setup can be changed without the header'
-        const s0 = await get(); if (!Array.isArray(s0.conns) || !['azure', 'tfs', 'cadence', 'aos', 'keka', 'teams', 'deskdive', 'phone'].every((id) => conn(s0, id))) return 'a connection is missing from Setup: ' + s0.conns?.map((c) => c.id)
+        const s0 = await get(); if (!Array.isArray(s0.conns) || !['azure', 'cadence', 'aos', 'keka', 'teams', 'deskdive', 'phone'].every((id) => conn(s0, id)) || conn(s0, 'tfs')) return 'a connection is missing from Setup, or tickets still have a card of their own: ' + s0.conns?.map((c) => c.id)
+        // Azure DevOps is one card: any pasted link is cut down to the project, the token never comes back, and the certificate switch is a tick box
+        { const f = (r, k) => conn(r, 'azure').fields.find((x) => x.k === k); let z = await t.bridge('/api/setup', { id: 'azure', values: { tfs: 'https://dev.azure.com/acme/Shop/_git/web/pullrequest/12?path=/a', token: 'AZ-SECRET-9', insecure: 'on' } })
+          if (!z.ok || z.restart || f(z, 'tfs').value !== 'https://dev.azure.com/acme/Shop' || !f(z, 'token').has || f(z, 'insecure').value !== 'on' || JSON.stringify(z).includes('AZ-SECRET-9')) return 'the Azure DevOps card did not keep what it was given: ' + JSON.stringify(conn(z, 'azure')).slice(0, 400)
+          if (conn(z, 'azure').open?.url !== 'https://dev.azure.com/acme/_usersSettings/tokens') return 'the token page is not the one of the organisation: ' + JSON.stringify(conn(z, 'azure').open)
+          z = await t.bridge('/api/setup', { id: 'azure', values: { tfs: 'https://tfs.acme.test/tfs/Main/Shop/_workitems/edit/5', insecure: '' } }); if (f(z, 'tfs').value !== 'https://tfs.acme.test/tfs/Main/Shop' || f(z, 'insecure').value || !f(z, 'token').has || conn(z, 'azure').open?.url !== 'https://tfs.acme.test/tfs/Main/_usersSettings/tokens') return 'an address of a server of your own was not understood: ' + JSON.stringify(conn(z, 'azure')).slice(0, 400)
+          z = await t.bridge('/api/setup', { id: 'azure', forget: true }); if (conn(z, 'azure').fields.some((x) => x.has || x.value)) return 'Disconnect left something of Azure DevOps behind' }
         let r = await t.bridge('/api/setup', { profile: { name: 'Asha Rao\n', org: 'Acme' } }); if (!r.ok || r.profile.name !== 'Asha Rao' || r.profile.org !== 'Acme') return 'the profile was not kept: ' + JSON.stringify(r.profile)
         r = await t.bridge('/api/setup', { id: 'cadence', values: { url: 'not a link' } }); if (r.ok || !/web address/.test(r.why)) return 'an address that is no address was taken: ' + JSON.stringify(r).slice(0, 160)
         r = await t.bridge('/api/setup', { id: 'keka', values: { subdomain: 'acme', clientId: 'cid', clientSecret: 'S3CRET-VALUE-1', apiKey: 'K3Y-VALUE-2' } }); const k = conn(r, 'keka')
@@ -486,8 +511,12 @@ export default [
           const p2 = await R({ do: 'post', rid: 5, keys: ['F1'], sure: true }), p3 = await R({ do: 'post', rid: 5, keys: ['F1'], vote: 7, sure: true }); if (p2.ok || p3.ok || hub().filter((l) => /reviews\/5\/post /.test(l)).length !== 1 || !(await look()).review.findings.find((f) => f.id === 'F1').posted) return 'a finding was posted twice, or a vote Azure does not know went out: ' + JSON.stringify([p2, p3])
           await R({ do: 'mark', rid: 5, fid: 'F2', state: '' }); await R({ do: 'mark', rid: 5, fid: 'F3', state: 'drop' })
           const a = await t.phone('/p/work/ask', { text: 'review pull request 722', auto: false }, t.token), j = a.job && (await t.state()).find((x) => x.id === a.job.id)
-          if (!j || j.how !== 'rules' || j.branch !== 'feature/pr-branch' || j.fresh || j.steps.map((s) => s.kind).join() !== 'folder,claude') return 'the review did not become a job by rule on the branch of the pull request: ' + JSON.stringify(j || a).slice(0, 300)
-          await t.phone('/p/work/do', { do: 'cancel', id: a.job.id }, t.token)
+          // with a review hub, "review pull request 722" is the hub's own review: one step, no terminal, followed until the verdict is in
+          if (!j || j.how !== 'rules' || j.kind !== 'pr-review' || j.pr?.id !== 722 || j.mode !== 'full' || j.steps.map((s) => s.kind).join() !== 'review') return 'the review did not become a review job by rule: ' + JSON.stringify(j || a).slice(0, 300)
+          const ran0 = hub().filter((l) => /POST \/hub\/api\/prs\/r1\/722\/review /.test(l)).length; await t.phone('/p/work/do', { do: 'start', id: a.job.id }, t.token)
+          let fin = null; for (let i = 0; i < 100 && !fin; i++) { await new Promise((r) => setTimeout(r, 300)); const x = (await (await fetch(t.B + '/api/jobs')).json()).jobs.find((q) => q.id === a.job.id); if (x?.state === 'done') fin = x }
+          if (!fin || !/approve/.test(fin.found?.words || '') || !/Finished: approve/.test(fin.steps[0].note || '') || hub().filter((l) => /POST \/hub\/api\/prs\/r1\/722\/review /.test(l)).length !== ran0 + 1 || hub().some((l) => /reviews\/6\/post /.test(l))) return 'the review was not run once and followed to its verdict, with nothing posted: ' + JSON.stringify(fin || a).slice(0, 400)
+          const res = await t.post({ do: 'plan', text: 'review result of pr 722', ctx: {}, form: 'rules' }); if (res.job || !/changes requested/.test(res.say || '') || !/BLOCKER: /.test(res.say) || /DROPPED-BY-THE-LEAD/.test(res.say)) return 'the result of the last review was not told: ' + JSON.stringify(res).slice(0, 400)
           const n9 = await t.post({ do: 'plan', text: 'review pull request 999', ctx: {}, form: 'rules' }); if (n9.ok || n9.job) return 'a pull request that is not open was planned by rule' }
         // the team. Without Cadence it is the people with open pull requests, and it says why days are missing
         { const T = () => t.phone('/p/work/page', { name: 'team' }, t.token), M = (name) => t.phone('/p/work/member', { name }, t.token), t0 = await T()
@@ -614,4 +643,20 @@ export default [
     say: 'how many tickets are open in 8.7.10', form: F({ act: 'none' }), expect: { none: true }, check: (t, r, since) => noWrite(since) },
   { name: 'not work: the AI asks when something essential is missing',
     say: 'fix the thing', fixed: true, form: F({ ask: 'Which thing do you mean?' }), expect: { say: /Which thing/ } },
+  { name: 'azure: with no review hub, pull requests are read straight from Azure DevOps with your token, and only read',
+    run: async (t) => {
+      const file = t.dir + '/az-direct.json', was = process.env.CORTEX_TFS_FILE; writeFileSync(file, '{"token":"pretend-token"}'); process.env.CORTEX_TFS_FILE = file
+      try {
+        const { tfsInit } = await import('../tfs.mjs'), az = await import('../azdirect.mjs'); let told = 0; tfsInit({ conn: async () => ({ tfs: { base: t.mock + '/Org/Proj/_workitems/edit/' } }) }); az.azInit({ changed: () => { told++ } })
+        const c = await az.azCheck(); if (!c.ok || !/Signed in as Test Lead\. 3 open pull requests/.test(c.text)) return 'the check did not say who you are and what can be read: ' + JSON.stringify(c)
+        let a = await az.azDirect(); if (!a.ok || a.me !== 'Test Lead' || a.drafts !== 1 || a.prs.length !== 2) return 'the list is not the two open pull requests and one draft: ' + JSON.stringify(a).slice(0, 300)
+        for (let i = 0; i < 40 && !told; i++) await new Promise((r) => setTimeout(r, 50)); if (!told) return 'nothing more was read about the pull requests'
+        a = await az.azDirect(); const p = a.prs.find((x) => x.id === 901), q = a.prs.find((x) => x.id === 903)
+        if (!p || p.repo !== 'web shop' || p.source !== 'feature/x901' || p.author !== 'Jay Shah' || !p.isMyReview || p.myVote !== 0 || p.mergeStatus !== 'conflicts' || p.reviewers.length !== 2 || !p.reviewers[0].required) return 'pull request 901 is not as Azure gave it: ' + JSON.stringify(p)
+        if (p.ci !== 'failed' || p.threads?.total !== 2 || p.threads.active !== 1 || p.threads.awaitingMe !== 1 || String(p.wi) !== '37101' || p.url !== t.mock + '/Org/Proj/_git/web%20shop/pullrequest/901') return 'its build, comments, ticket or link are wrong: ' + JSON.stringify(p)
+        if (q.ci !== 'passed' || q.isMyReview || q.threads?.total !== 0) return 'pull request 903 is wrong: ' + JSON.stringify(q)
+        const d = await az.azDirectDetail(p); if (d.description !== 'Fixes the cart total.' || d.threads.length !== 2 || !d.threads[0].open || d.threads[0].file !== 'src/cart/total.js' || d.threads[0].line !== 41 || d.threads[0].replies !== 1 || d.threads[0].last?.by !== 'Jay Shah') return 'the pull request in full is wrong: ' + JSON.stringify(d)
+        writeFileSync(file, '{"token":"some-old-token"}'); az.azFresh(); const bad = await az.azCheck(), l = await az.azDirect(); if (bad.ok || !/refused the token/.test(bad.text) || l.ok || !/refused the token/.test(l.error)) return 'a token that is refused was not named as the reason: ' + JSON.stringify([bad, l]).slice(0, 300)
+      } finally { if (was === undefined) delete process.env.CORTEX_TFS_FILE; else process.env.CORTEX_TFS_FILE = was }
+    } },
 ]

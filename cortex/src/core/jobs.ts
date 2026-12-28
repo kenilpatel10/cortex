@@ -4,11 +4,13 @@ import { onEvent } from './events'
 import { postJson } from './http'
 
 /** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (bridge/jobs.mjs) does the steps and follows them; this is its live state. */
-export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
+export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence' | 'review'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
 export interface Job {
   id: string; at: number; /** done: finished, with nothing left to follow (a sent message). */ state: 'ready' | 'running' | 'active' | 'done'; title: string; said: string; steps: JobStep[]; grave?: boolean; startsAt?: number; pending?: string
   ticket?: string; tfs?: { title: string; type: string; state: string }; project?: { name: string } | null; branch?: string; fresh?: boolean; change?: boolean; folder?: string; tile?: string; server?: { port: number; url: string }
   told?: { at: number; text: string }[]
+  /** A review on the review hub: the pull request, how it is reviewed, and when it is over what it found. */
+  pr?: { id: number; title: string; repo: string; url?: string }; mode?: string; found?: { verdict: string; words: string; lines: string[] }
   /** Which kind of job this is (bridge/jobs/kinds), and how long it counts down. */
   kind?: string; auto?: number
   /** A new TFS item: what will be created, the kinds TFS has, and the line of facts under it. */
@@ -17,7 +19,7 @@ export interface Job {
   to?: { id: string; name: string; direct: boolean }; note?: string; sent?: number
   /** by 'button': made by a press outside Ask, which shows the outcome itself. need: what a step waits for from you. result: what Cadence answered. */
   /** how the sentence was understood: 'rules' is without AI. */ how?: 'rules' | 'ai'; by?: string; need?: 'signin' | 'noshell'; aos?: { id: string; url?: string; status: string; existed?: boolean }; result?: unknown
-  live: { term?: { state: string; line?: string; since?: number }; reply?: string | null; files?: number; names?: string[]; commits?: number; server?: 'up' | 'busy' | 'down'; aos?: { id: string; status: string; awaiting?: boolean; live?: boolean } }
+  live: { term?: { state: string; line?: string; since?: number }; reply?: string | null; files?: number; names?: string[]; commits?: number; server?: 'up' | 'busy' | 'down'; aos?: { id: string; status: string; awaiting?: boolean; live?: boolean }; review?: { status: string; phase: string } }
 }
 let all: Job[] = [], got = false; const ls = new Set<() => void>(), was = new Map<string, string>(), mine = new Set<string>()
 export const jobs = () => all
@@ -43,7 +45,7 @@ function take(v: Job[]) {
       if (p === 'problem') { const s = j.steps.find((x) => x.state === 'failed'); pushLocal({ type: 'job.failed', tone: 'bad', title: j.title, body: s?.note ?? 'A step failed.', key: j.id }) }
     }
     // Agent OS wants your sign-in: its window opens once, on the screen where you asked, and the step goes on by itself after
-    if (mine.has(j.id) && j.ticket && j.steps.some((s) => s.kind === 'aos' && s.state === 'you')) { mine.delete(j.id); void signThenAdd(j.id) }
+    if (mine.has(j.id) && (j.ticket || j.kind === 'agent-os-task') && j.steps.some((s) => s.kind === 'aos' && s.state === 'you')) { mine.delete(j.id); void signThenAdd(j.id) }
   }
   got = true; ls.forEach((f) => f())
 }

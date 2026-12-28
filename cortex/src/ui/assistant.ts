@@ -180,7 +180,7 @@ function paint() {
   panel.querySelector<HTMLElement>('.askform')!.hidden = mode !== 'ask'
   if (mode === 'brief') {
     const secs = briefSections(o, store.get('activity'))
-    patch(body, `${briefTitle()}<p class="lead">${esc(headline(o))}</p>${remHero()}<div class="acts"><button class="act" data-speak>${speaking ? '■ Stop' : '▶ Read aloud'}</button><button class="act" data-copybrief>Copy as text</button></div>${kpiStrip(secs)}<div class="bgrid">${notesHtml()}${secs.map(secHtml).join('')}</div><p class="hint">${o.source === 'bridge' ? 'Live from Azure DevOps through Lead Review Hub' : 'Sample data'} · synced ${new Date(o.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Re-reads automatically when data refreshes.</p>`)
+    patch(body, `${briefTitle()}<p class="lead">${esc(headline(o))}</p>${remHero()}<div class="acts"><button class="act" data-speak>${speaking ? '■ Stop' : '▶ Read aloud'}</button><button class="act" data-copybrief>Copy as text</button></div>${kpiStrip(secs)}<div class="bgrid">${notesHtml()}${secs.map(secHtml).join('')}</div><p class="hint">${o.source === 'bridge' ? 'Live from Azure DevOps' : 'Sample data'} · synced ${new Date(o.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Re-reads automatically when data refreshes.</p>`)
   } else {
     const last = log[log.length - 1], asked = new Set(log.filter((m) => m.me).map((m) => m.me))
     const follow = last?.a && !busy ? STARTERS.filter((x) => !asked.has(x.q)).slice(0, 3) : []

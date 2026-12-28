@@ -2,6 +2,7 @@ import { settings } from '../../setup.mjs'
 import { REF, step, str } from '../core.mjs'
 import { add, hold, say } from '../run.mjs'
 import { numbers } from '../rules.mjs'
+import { whereIs } from '../where.mjs'
 export default {
   name: 'work', wait: { typed: 6000, spoken: 10000 },
   does: 'Work on code, or following a ticket: reads the ticket, gets the right branch (its own folder only when code changes or a server is needed), starts the local server if asked, and opens a Claude terminal with a briefing. Can also add the ticket to Agent OS.',
@@ -21,7 +22,7 @@ export default {
     if (op) return { act: 'new', ticket: '', project: op.name, claude: true, change_code: false, title: 'Claude in ' + op.name, brief: 'The lead opened this session from the phone and will tell you what to do next. Wait for the instruction.' }
     // one open pull request and one plain verb: a review that reads and changes nothing. One that is not open, or with more words, goes to the AI as before
     const rv = /^(?:please )?(?:review|check|look at) (?:the )?(?:pr|pull request) ?#?(\d{2,6})$/.exec(t)
-    if (rv && c.pr && String(c.pr.id) === rv[1]) return { act: 'new', ticket: '', project: c.pr.repo, claude: true, change_code: false, title: 'Review PR ' + c.pr.id, brief: `Review pull request ${c.pr.id}${c.pr.title ? ` "${String(c.pr.title).slice(0, 120)}"` : ''} in ${c.pr.repo}. Do not change any code: report what you find.` }
+    if (rv && c.pr && !c.hub && String(c.pr.id) === rv[1]) return { act: 'new', ticket: '', project: c.pr.repo, claude: true, change_code: false, title: 'Review PR ' + c.pr.id, brief: `Review pull request ${c.pr.id}${c.pr.title ? ` "${String(c.pr.title).slice(0, 120)}"` : ''} in ${c.pr.repo}. Do not change any code: report what you find.` }
     const n = numbers(t), m = /^(?:please )?(fix|solve|resolve|check|review|look at|look into|analyse|analyze|investigate)\b/.exec(t); if (!m || n.length !== 1 || c.prN) return null
     const words = t.split(/[^\w.-]+/), tk = c.cand.find((x) => String(x.id) === n[0]), ps = c.pj.filter((p) => words.includes(p.name.toLowerCase())); if (!tk || ps.length !== 1) return null
     // nothing else may be left in the sentence: an extra word is an extra wish, and that is for the AI
@@ -37,7 +38,14 @@ export default {
     if (pr) { const pp = pj.find((x) => x.name === pr.repo); if (!pp) return c.say(`Pull request ${pr.id} is in ${pr.repo}, and I do not have that project on this computer.`); p = pp; grp = null; b = { name: pr.source, project: pp.name, path: pp.path }; f.branch = pr.source }
     else if (prN && !b && wantsCode) return c.say(`I could not find pull request ${prN} among the open ones, so I do not know its branch. Tell me the branch name.`)
     if (f.branch && !b) return c.say(`I could not find a branch called "${str(f.branch, 80)}". Give me its exact name.`)
-    if (wantsCode && !p && !grp) return c.say(`Which project is this for? I know: ${[...c.names].slice(0, 12).join(', ')}${c.gs.length ? ', and the groups ' + c.gs.join(', ') : ''}.`)
+    // no project was named: it is worked out from the ticket, the branches, the pull requests, your words and the code. Chosen only when one clearly leads
+    let chose = ''
+    if (wantsCode && !p && !grp) {
+      const w = await whereIs(c, ticket, tk)
+      if (w.pick) { p = w.pick; chose = w.why; if (!b && w.branch) { const x = rf.find((y) => y.name === w.branch && y.path === p.path); if (x) b = x } }
+      else if (w.close) return c.say(`I am not sure which project this is in. It could be ${w.close.map((x) => `${x.p.name} (${x.why})`).join(', or ')}. Which one?`)
+      else return c.say(`Which project is this for? I know: ${[...c.names].slice(0, 12).join(', ')}${c.gs.length ? ', and the groups ' + c.gs.join(', ') : ''}.`)
+    }
     if (!wantsCode && !ticket) return c.say('Which ticket? Give me its number.')
     if (ticket && !tk && !(b && text.toLowerCase().includes(b.name.toLowerCase()))) return c.say(c.unread(ticket))
     // the same ticket again: its Claude gets the new instruction, a second job is not started
@@ -57,6 +65,6 @@ export default {
     if (f.server && p) steps.push(step('server', 'Start the local server'))
     if (f.claude) steps.push(step('claude', `Open a Claude terminal in ${branch && (fresh || f.change_code || f.server) ? 'that folder' : 'the ' + (p || grp).name + ' group'}`, brief))
     if (f.agent_os && ticket) steps.push(step('aos', 'Add it to Agent OS, waiting in the backlog'))
-    return { ok: true, job: add({ kind: this.name, title: ticket && !title.includes(ticket) ? `${ticket} ${title}` : title, said: text, brief, change: !!f.change_code, ticket, project: p || (grp ? { name: grp.name, group: grp.id } : null), branch, fresh, base, wantServer: !!f.server, steps, auto: c.wait(this), grave }) }
+    return { ok: true, job: add({ kind: this.name, title: ticket && !title.includes(ticket) ? `${ticket} ${title}` : title, said: text, brief, change: !!f.change_code, ticket, project: p || (grp ? { name: grp.name, group: grp.id } : null), branch, fresh, base, wantServer: !!f.server, steps, ...(chose ? { facts: chose + ' Cancel and name the project if that is wrong.' } : {}), auto: c.wait(this), grave }) }
   },
 }

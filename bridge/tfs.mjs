@@ -10,17 +10,17 @@ let conn = async () => null
 export const tfsInit = (d) => { conn = d.conn }
 const TFSQ = new Map(), CERT = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/
 /** TFS as you, with the token in ~/.cortex/tfs.json. */
-async function tfsApi() {
+export async function tfsApi() {
   // The server's certificate is checked, like any other site. A TFS with a certificate of your company's own: start Cortex with NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem.
-  // Only if that cannot be done: "insecure": true in tfs.json (or CORTEX_TFS_INSECURE=1) skips the check, and then anyone on the network between you and TFS can read the token.
+  // Only if that cannot be done: the switch “Trust this server’s own certificate” in Setup ("insecure": true in tfs.json, or CORTEX_TFS_INSECURE=1) skips the check, and then anyone on the network between you and TFS can read the token.
   let tok = '', insecure = process.env.CORTEX_TFS_INSECURE === '1'; try { const j = JSON.parse(await readFile(process.env.CORTEX_TFS_FILE || (process.env.CORTEX_DIR || (process.env.HOME || '') + '/.cortex') + '/tfs.json', 'utf8')); tok = String(j.token || '').trim(); insecure ||= j.insecure === true } catch {}
-  const base = ((await conn())?.tfs?.base || '').replace(/\/_workitems.*$/, '').replace(/\/$/, '')
+  const base = ((await conn())?.tfs?.base || '').replace(/\/_[A-Za-z][^/]*(\/.*)?$/, '').replace(/\/+$/, '')
   if (!tok) return { error: 'No TFS token set', configured: false }
   if (!base) return { error: 'No TFS address known yet', configured: true }
   const call = (method, path, body, type = 'application/json', root = base) => new Promise((resolve, reject) => {
     const x = new URL(root + path), data = body ? JSON.stringify(body) : null
     const r = (x.protocol === 'http:' ? http : https).request({ host: x.hostname, port: x.port || (x.protocol === 'http:' ? 80 : 443), path: x.pathname + x.search, method, rejectUnauthorized: !insecure, timeout: 20000, headers: { authorization: 'Basic ' + Buffer.from(':' + tok).toString('base64'), accept: 'application/json', ...(data ? { 'content-type': type, 'content-length': Buffer.byteLength(data) } : {}) } }, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => resolve({ status: rs.statusCode, body: b })) })
-    r.on('error', (e) => reject(CERT.test(e.code || '') ? Object.assign(new Error('its certificate is not trusted by this computer (' + e.code + '). See the top of bridge/tfs.mjs for how to trust it'), { code: '' }) : e)); r.on('timeout', () => r.destroy(new Error('timeout'))); if (data) r.write(data); r.end()
+    r.on('error', (e) => reject(CERT.test(e.code || '') ? Object.assign(new Error('its certificate is not trusted by this computer (' + e.code + '). See Setup, Connections, Azure DevOps: “Trust this server’s own certificate”'), { code: '' }) : e)); r.on('timeout', () => r.destroy(new Error('timeout'))); if (data) r.write(data); r.end()
   })
   return { base, call }
 }

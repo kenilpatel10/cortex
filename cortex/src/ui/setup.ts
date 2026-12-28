@@ -5,7 +5,7 @@ import { postJson } from '../core/http'
 
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
-interface Field { k: string; label: string; ph: string; help: string; secret: boolean; has?: boolean; value?: string }
+interface Field { k: string; label: string; ph: string; help: string; secret: boolean; check?: boolean; has?: boolean; value?: string }
 interface Conn { icon?: string; id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string; open?: { label: string; url?: string; hint?: string } | null; capture?: boolean }
 interface Area { who: string; area: string; words: string }
 interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
@@ -26,7 +26,7 @@ export function mountSetup(app: HTMLElement): void {
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
   const WIZ_META: Record<string, string> = { you: 'You', conn: 'Connect', repos: 'Projects', pc: 'This computer', finish: 'All set' }
-  const REC = ['azure', 'tfs', 'cadence', 'aos'] // the connections a lead sets up first; everything else is offered as optional
+  const REC = ['azure', 'cadence', 'aos'] // the connections a lead sets up first; everything else is offered as optional
   const wizard = () => !!st && !st.done
   const stepAt = () => Math.max(0, (WIZ as readonly string[]).indexOf(tab))
 
@@ -45,7 +45,7 @@ export function mountSetup(app: HTMLElement): void {
       ${isOpen ? `<div class="scb">
         ${c.text && !(c.sw && !c.on) ? `<p class="sst ${c.ok ? 'ok' : c.idle ? 'idle' : 'bad'}">${li(c.ok ? 'check-circle' : 'alert', 14)}<span>${esc(c.text)}</span></p>` : ''}
         ${c.note ? `<p class="snote">${esc(c.note)}</p>` : ''}
-        ${c.fields.map((f) => `<label class="sf"><span>${esc(f.label)}</span><input data-f="${f.k}" type="${f.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" placeholder="${esc(f.secret ? (f.has ? 'Saved. Type a new one to replace it' : 'Not set') : f.ph)}" value="${f.secret ? '' : esc(f.value)}">${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`).join('')}
+        ${c.fields.map((f) => f.check ? `<label class="sf sfc"><span><input data-f="${f.k}" type="checkbox" ${f.value ? 'checked' : ''}> ${esc(f.label)}</span>${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>` : `<label class="sf"><span>${esc(f.label)}</span><input data-f="${f.k}" type="${f.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" placeholder="${esc(f.secret ? (f.has ? 'Saved. Type a new one to replace it' : 'Not set') : f.ph)}" value="${f.secret ? '' : esc(f.value)}">${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`).join('')}
         <div class="sa">
           ${c.capture ? `<button class="act brow" data-capture="${c.id}" ${capId === c.id ? 'disabled' : ''}>${li('external', 14)} ${capId === c.id ? 'Waiting for sign-in…' : 'Connect in Chrome'}</button>` : c.open && c.open.url ? `<button class="act brow" data-weburl="${esc(c.open.url)}">${li('external', 14)} ${esc(c.open.label)}</button>` : ''}
           ${c.fields.length ? `<button class="act pri" data-save="${c.id}" ${busy === c.id ? 'disabled' : ''}>${busy === c.id ? 'Saving…' : 'Save and check'}</button>` : `<button class="act" data-check>Check again</button>`}
@@ -64,7 +64,7 @@ export function mountSetup(app: HTMLElement): void {
     const line = (cls: string, icon: string, title: string, sub: string) => `<div class="wri ${cls}"><i>${li(icon, 15)}</i><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></div>`
     return `<h3>You’re all set${st!.profile.name ? `, ${esc(st!.profile.name.trim().split(/\s+/)[0])}` : ''}</h3>
       <p class="slead">Here is what Cortex can reach on this computer. Change any of it later from the gear at the top right.</p>
-      ${restart ? `<div class="wri warn"><i>${li('refresh', 15)}</i><span><b>A restart will finish applying some changes</b><small>Addresses like TFS and Agent OS are read when Cortex starts. Restart now, or finish and restart later from the gear.</small></span><button class="act" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart now'}</button></div>` : ''}
+      ${restart ? `<div class="wri warn"><i>${li('refresh', 15)}</i><span><b>A restart will finish applying some changes</b><small>The Agent OS address and your project folders are read when Cortex starts. Restart now, or finish and restart later from the gear.</small></span><button class="act" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart now'}</button></div>` : ''}
       <div class="wrev">
         <div class="wrg"><h4 class="sh4">Connected</h4>${live.length ? live.map((c) => line('ok', 'check-circle', c.name, c.text || '')).join('') : '<p class="sempty">Nothing is connected yet. That is fine — connect things when you need them.</p>'}</div>
         ${need.length ? `<div class="wrg"><h4 class="sh4">Needs attention on this computer</h4>${need.map((t) => line('bad', 'alert', t.name, t.fix || t.text)).join('')}</div>` : ''}
@@ -82,7 +82,7 @@ export function mountSetup(app: HTMLElement): void {
     if (tab === 'conn') {
       const live = st.conns.filter((c) => c.ok === true).length
       const lead = `<h3>${wizard() ? 'Connect what your team uses' : 'Connections'}</h3><p class="slead">Connect only what you use. A part that is off is never contacted. ${checking ? 'Checking each one now…' : `${live} of ${st.conns.length} connected.`}${wizard() ? ' You can skip anything here and add it later.' : ''}</p>`
-      if (wizard()) { const rec = REC.flatMap((id) => st!.conns.filter((c) => c.id === id)), opt = st.conns.filter((c) => !REC.includes(c.id)); return `${lead}${connGroup('Recommended', 'The core of Cortex: pull requests and reviews, your tickets, your day, the task board.', rec)}${connGroup('Optional', 'Handy extras — add them whenever you want.', opt)}` }
+      if (wizard()) { const rec = REC.flatMap((id) => st!.conns.filter((c) => c.id === id)), opt = st.conns.filter((c) => !REC.includes(c.id)); return `${lead}${connGroup('Recommended', 'The core of Cortex: pull requests and tickets from Azure DevOps, your day, the task board.', rec)}${connGroup('Optional', 'Handy extras — add them whenever you want.', opt)}` }
       return `${lead}<div class="scl">${st.conns.map(connHtml).join('')}</div><div class="sa"><button class="act" data-check ${checking ? 'disabled' : ''}>${li('refresh', 14)} ${checking ? 'Checking…' : 'Check all again'}</button></div>` }
     if (tab === 'repos') return `<h3>Projects</h3><p class="slead">The folders of the code you work on. Cortex reads their branches and commits, and opens Claude terminals in them. Nothing in them is changed by adding them here.</p>
       <div class="srl">${st.repos.length ? st.repos.map((r) => `<div class="sr${r.ok ? '' : ' bad'}"><i>${li('folder', 16)}</i><code>${esc(r.path)}</code>${r.ok ? '' : '<em class="sp bad">Folder not found</em>'}<button class="sx" data-rm="${esc(r.path)}" aria-label="Remove ${esc(r.path)}">${li('x', 14)}</button></div>`).join('') : '<p class="sempty">No folder added yet.</p>'}</div>
@@ -190,7 +190,7 @@ export function mountSetup(app: HTMLElement): void {
     if (d.capture) { if (capId !== d.capture) void connect(d.capture); return }
     if ('check' in d) { if (st) void check(); else void show(); return }
     if ('prof' in d) { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; const first = !st?.done; void save({ profile: { name: v('name'), org: v('org') } }, 'prof').then((ok) => { if (ok && first) { tab = 'conn'; note = ''; draw() } }); return }
-    if (d.save) { const values: Record<string, string> = {}; box.querySelectorAll<HTMLInputElement>(`[data-c="${d.save}"] [data-f]`).forEach((i) => { values[i.dataset.f!] = i.value }); void save({ id: d.save, values }, d.save).then((ok) => { if (ok) void check() }); return }
+    if (d.save) { const values: Record<string, string> = {}; box.querySelectorAll<HTMLInputElement>(`[data-c="${d.save}"] [data-f]`).forEach((i) => { values[i.dataset.f!] = i.type === 'checkbox' ? (i.checked ? 'on' : '') : i.value }); void save({ id: d.save, values }, d.save).then((ok) => { if (ok) void check() }); return }
     if (d.sw) { const c = st?.conns.find((x) => x.id === d.sw); if (c) void save({ id: c.id, on: !c.on }, c.id, c.on ? `${c.name} is off` : `${c.name} is on`).then((ok) => { if (ok) { dispatchEvent(new CustomEvent('cortex:setup-changed')); void check() } }); return }
     if (d.forget) { if (sure !== d.forget) { sure = d.forget; return draw() } sure = ''; void save({ id: d.forget, forget: true }, d.forget, 'Disconnected').then((ok) => { if (ok) void check() }); return }
     if ('addrepo' in d) { const v = box.querySelector<HTMLInputElement>('[data-newrepo]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ repos: [...(st?.repos.map((r) => r.path) ?? []), v] }, 'repos', 'Folder added'); return }

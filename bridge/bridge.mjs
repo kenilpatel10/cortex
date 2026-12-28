@@ -16,10 +16,11 @@ import https from 'node:https'
 import net from 'node:net'
 import { driveDo, driveListen, driveState } from './drive.mjs'
 import { deskPeek, deskWhy } from './desk.mjs'
-import { aosCreate, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
+import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
 import { tfsInit, tfsKinds, tfsNew, tfsRoute } from './tfs.mjs'
+import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { statfs, readFile, stat, writeFile, readdir, open, mkdir } from 'node:fs/promises'
@@ -218,8 +219,8 @@ const AOS_DIR = process.env.AOS_DIR || path.join(os.homedir(), 'demo', 'agentic-
 const CDIR = process.env.CORTEX_DIR || (process.env.HOME || '') + '/.cortex' // sign-in files and saved days. The tests use an empty folder
 const AOS_URL = process.env.AOS_URL || '' // set in Setup, Connections, Agent OS
 const CAD_URL = process.env.CADENCE_URL || '' // set in Setup, Connections, Cadence
-const TFS_BASE_DEFAULT = process.env.TFS_BASE || ''
-async function hubStatus() { const cfg = await hubCfg(); if (!cfg.remote) return { up: await probeUp('http://127.0.0.1:4317'), url: cfg.url, remote: false }; const r = await hubReq('GET', '/api/sync'); return { up: r.ok, url: cfg.url, remote: true, signin: r.status === 401 } }
+const tfsBase0 = () => process.env.TFS_BASE || '' // set in Setup, Connections, Azure DevOps; read each time, so a change there needs no restart
+async function hubStatus() { const cfg = await hubCfg(); if (!cfg.remote && !existsSync(LRH_DB)) return { up: false, url: '', remote: false, direct: true }; if (!cfg.remote) return { up: await probeUp('http://127.0.0.1:4317'), url: cfg.url, remote: false }; const r = await hubReq('GET', '/api/sync'); return { up: r.ok, url: cfg.url, remote: true, signin: r.status === 401 } }
 const probeUp = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(900), redirect: 'manual' }); return r.status < 500 } catch { return false } }
 let aosCache = { at: 0, data: null }
 const AOS_IDX = { backlog: 0, pmg_running: 1, pmg_brief_review: 1, pmg_review: 1, feasibility_running: 2, feasibility_review: 2, arch_review: 2, arch_running: 2, dev_running: 3, dev_review: 3, qa_review: 4, qa_running: 4, critic_running: 5, critic_review: 5, done: 6 }
@@ -229,7 +230,7 @@ async function aos() {
   const [l, c] = await Promise.all([aosLive(), aosCopy()]); if (!l.ok) return { ...c, live: false, signin: !!l.signin, shell: !l.noshell, why: l.error }
   const runs = l.tasks.filter((t) => t.status !== 'cancelled').map((t) => aosRun(t, t.stages || [])).sort((a, b) => b.updated - a.updated)
   const fresh = runs.filter((r) => Date.now() - r.updated < (Number(process.env.AOS_FRESH_DAYS) || 21) * 864e5), added = {}; for (const r of runs) if (r.tfs && !added[r.tfs]) added[r.tfs] = { id: r.id, title: r.title, status: r.status, assignee: r.assignee, updated: r.updated, awaiting: r.awaiting }
-  return { ok: true, live: true, shell: true, src: 'aos', url: AOS_URL, tfsBase: c.tfsBase || TFS_BASE_DEFAULT, total: fresh.length, stale: runs.length - fresh.length, newest: runs[0]?.updated || 0, runs: fresh, added }
+  return { ok: true, live: true, shell: true, src: 'aos', url: AOS_URL, tfsBase: c.tfsBase || tfsBase0(), total: fresh.length, stale: runs.length - fresh.length, newest: runs[0]?.updated || 0, runs: fresh, added }
 }
 async function aosCopy() {
   if (aosCache.data && Date.now() - aosCache.at < 8000) return aosCache.data
@@ -243,7 +244,7 @@ async function aosCopy() {
     const stg = db.prepare('select task_id,stage,status,awaiting_input from squad_stages').all()
     const by = {}; for (const s of stg) (by[s.task_id] ||= []).push(s)
     const ref = db.prepare("select external_ref from tasks where external_ref like '%/_workitems/%' limit 1").get()
-    const tfsBase = TFS_BASE_DEFAULT || (ref ? ref.external_ref.replace(/\/_workitems.*$/, '/_workitems/edit/') : '')
+    const tfsBase = tfsBase0() || (ref ? ref.external_ref.replace(/\/_workitems.*$/, '/_workitems/edit/') : '')
     const runs = tasks.map((t) => aosRun(t, by[t.id] || []))
     const freshMs = (Number(process.env.AOS_FRESH_DAYS) || 21) * 864e5, live = runs.filter((r) => Date.now() - r.updated < freshMs)
     const newest = runs.reduce((m, r) => Math.max(m, r.updated || 0), 0)
@@ -254,9 +255,9 @@ async function aosCopy() {
   } catch (e) { return { ok: false, error: String(e.message || e), url: AOS_URL } } finally { try { db.close() } catch {} }
 }
 async function conn() {
-  const [aosUp, cadUp, tfs] = await Promise.all([probeUp(AOS_URL), probeUp(CAD_URL), (async () => { const a = await aos(); return a.tfsBase || TFS_BASE_DEFAULT })()])
+  const [aosUp, cadUp, tfs] = await Promise.all([probeUp(AOS_URL), probeUp(CAD_URL), (async () => { const a = await aos(); return a.tfsBase || tfsBase0() })()])
   let cadDocker = false; try { cadDocker = (await sh('docker', ['ps', '--format', '{{.Names}}'], undefined, 2500)).out.includes('cadence') } catch {}
-  return { name: profile().name, aos: { appUp: aosUp, url: AOS_URL, dir: AOS_DIR }, cadence: { up: cadUp, url: CAD_URL, docker: cadDocker }, tfs: { base: tfs } }
+  return { name: profile().name, aos: { appUp: aosUp, url: AOS_URL, dir: AOS_DIR }, cadence: { up: cadUp, url: CAD_URL, docker: cadDocker }, tfs: { base: tfs ? String(tfs).replace(/\/_[A-Za-z][^/]*(\/.*)?$/, '').replace(/\/+$/, '') + '/_workitems/edit/' : '' } } // the screens put a ticket number after it, whatever form of the address was saved
 }
 
 // ---- Azure data: read-only view of what Lead Review Hub already synced (no token is read here) ----
@@ -324,6 +325,7 @@ const cut = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n)
 export async function prDetail(id) {
   const az = await azure(); if (!az?.ok) return { ok: false, error: az?.error || 'Pull requests could not be read.' }
   const p = (az.prs || []).find((x) => String(x.id) === String(id)); if (!p) return { ok: false, error: `Pull request ${cut(id, 12)} is not among the open ones. It may be merged, closed or a draft.` }
+  if (az.src === 'azure') { const x = await azDirectDetail(p); return { ok: true, pr: { ...p, description: x.description, threadList: x.threads, review: null } } }
   const base = `/api/prs/${encodeURIComponent(p.rid)}/${p.id}`, none = { ok: false, json: null }
   const [d, th] = await Promise.all([hubReq('GET', base).catch(() => none), hubReq('GET', base + '/threads').catch(() => none)])
   // the hub's own answer for this one pull request is newer than the list, and is there also when the list is read from the hub's file
@@ -341,9 +343,9 @@ export async function prDetail(id) {
 }
 /** The hub's own review of one open pull request, from the phone: start one, stop it, keep or drop a finding, make a suggestion a comment, see what would be posted, and post it.
  *  Every call names the pull request, and a review that is not of that pull request is refused. Only post() writes to Azure, and only what the phone chose and pressed twice for. */
-const hubSay = (r, what) => r.status === 401 ? 'The review hub asks you to sign in. Check Setup, Connections, Pull requests and reviews.' : !r.status ? 'The review hub could not be reached from your computer.' : cut(r.json?.message || r.json?.error, 300) || `${what} did not work (${r.status}).`
+const hubSay = (r, what) => azCache.data?.src === 'azure' ? 'AI reviews run on Lead Review Hub, and none is connected. Add its address in Setup, Connections, Azure DevOps.' : r.status === 401 ? 'The review hub asks you to sign in. Check Setup, Connections, Pull requests and reviews.' : !r.status ? 'The review hub could not be reached from your computer.' : cut(r.json?.message || r.json?.error, 300) || `${what} did not work (${r.status}).`
 async function prFor(id) {
-  if (!isOn('azure')) return { why: 'Pull requests and reviews are switched off in Setup.' }
+  if (!isOn('azure')) return { why: 'Azure DevOps is switched off in Setup.' }
   const az = await azure(); if (!az?.ok) return { why: az?.error || 'Pull requests could not be read.' }
   const p = (az.prs || []).find((x) => String(x.id) === String(id)); return p ? { p } : { why: `Pull request ${cut(id, 12)} is not among the open ones.` }
 }
@@ -390,7 +392,8 @@ export async function azure() {
   const hc = await hubCfg(); if (hc.remote) return azureRemote(hc)
   let DatabaseSync
   try { ({ DatabaseSync } = await import('node:sqlite')) } catch { return { ok: false, error: 'This Node has no node:sqlite (needs Node 22.5 or newer).' } }
-  try { await stat(LRH_DB) } catch { return { ok: false, error: 'Lead Review Hub database not found at ' + LRH_DB } }
+  // no review hub on this computer: straight from Azure DevOps with your own token
+  try { await stat(LRH_DB) } catch { const d = await azDirect(); azCache = { at: Date.now(), data: d.ok ? d : null }; return d }
   const db = new DatabaseSync(LRH_DB, { readOnly: true })
   try {
     const set = Object.fromEntries(db.prepare('select key,value from settings').all().map((r) => [r.key, r.value]))
@@ -462,9 +465,10 @@ setInterval(async () => {
 setInterval(async () => {
   if (!clients.size) return
   try {
-    if ((await hubCfg()).remote) { if (Date.now() - lastHubAsk < 20000) return; lastHubAsk = Date.now() } else { const mt = (await Promise.all([LRH_DB, LRH_DB + '-wal'].map((f) => stat(f).then((x) => x.mtimeMs + ':' + x.size).catch(() => '')))).join('|'); if (mt === lastMt) return; lastMt = mt }
+    const far = (await hubCfg()).remote, direct = !far && !existsSync(LRH_DB)
+    if (far || direct) { if (Date.now() - lastHubAsk < (direct ? 90000 : 20000)) return; lastHubAsk = Date.now() } else { const mt = (await Promise.all([LRH_DB, LRH_DB + '-wal'].map((f) => stat(f).then((x) => x.mtimeMs + ':' + x.size).catch(() => '')))).join('|'); if (mt === lastMt) return; lastMt = mt }
     azCache.at = 0; const a = await azure(); if (!a?.ok) return
-    const h = a.syncedAt + '|' + a.prs.length + '|' + a.prs.map((p) => p.id + ':' + p.reviewers.map((r) => r.vote).join('')).join(',')
+    const h = (a.src === 'azure' ? '' : a.syncedAt) + '|' + a.prs.length + '|' + a.prs.map((p) => p.id + ':' + p.reviewers.map((r) => r.vote).join('') + (a.src === 'azure' ? `:${p.ci}:${p.mergeStatus}:${p.threads?.active ?? ''}:${p.threads?.total ?? ''}` : '')).join(',')
     if (h !== lastAz) { if (lastAz) emit('azure', { syncedAt: a.syncedAt, at: Date.now() }); lastAz = h }
   } catch {}
 }, 4000).unref()
@@ -557,7 +561,7 @@ async function aosAddTicket(id, more = {}) {
   const c = await aosCreate({ id, title: t.title, type: t.type, state: t.state, priority: t.priority, fixVersion: t.fixVersion, text, url: (await aos()).tfsBase, ...more }); aosCache.at = 0
   return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c
 }
-tfsInit({ conn })
+tfsInit({ conn }); azInit({ changed: () => { azCache.at = 0; lastHubAsk = 0 } }) // more was read about the pull requests: the next look shows it
 // the tests send to a file instead of Teams
 const TEAMS_FAKE = process.env.CORTEX_TEAMS_FAKE
 const teamsSend = (id, text) => TEAMS_FAKE ? (/FAILME/.test(text) ? Promise.resolve({ ok: false, why: 'notab' }) : writeFile(TEAMS_FAKE, JSON.stringify({ id, text }) + '\n', { flag: 'a' }).then(() => ({ ok: true }))) : helperDo('send', { id, text })
@@ -571,15 +575,30 @@ const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idl
   else if (j.do === 'stop') S = { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   return { ok: true, ...S } } } })() : null
 workInit({ review: hubReview, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
-void jobsInit({ sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
+/** Something a job wants you to know now: it joins the other notifications on the desktop, and rings a paired phone that has Work on. */
+async function noteNow(e) {
+  const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
+  st.events.unshift(ev); st.events.length = Math.min(st.events.length, 200); emit('notify', { events: [ev] }); await noteSave(); void phoneNotify({ title: e.title, body: e.body, tag: String(e.key) }, { work: true }).catch(() => {})
+}
+const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
+void jobsInit({ review: hubReview, reviewOn: async () => isOn('azure') && !(await hubStatus()).direct, prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
-const OFFABLE = { '/api/azure': ['azure', 'Pull requests and reviews'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
+const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
 const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
 /** A live look at each connection, for Setup's "Check". Each one only reads. */
 const SETUP = {
   check: {
-    azure: async () => { const h = await hubStatus(); return { ok: !!h.up, text: h.up ? 'Reachable at ' + h.url : h.signin ? 'The shared hub asks you to sign in. Check your work email here.' : 'Lead Review Hub does not answer at ' + h.url } },
-    tfs: async () => { const r = await selfGet('/api/tfs/mine'); return { ok: !!r?.ok, text: r?.ok ? `Signed in. ${(r.items || []).length} items are assigned to you` : r?.error || 'TFS did not answer.' } },
+    // one sign-in for pull requests and tickets: who you are, what can be read, and what the review hub says when one is used
+    azure: async () => {
+      const hc = await hubCfg(), h = hc.remote || existsSync(LRH_DB) ? await hubStatus() : null, d = await azCheck()
+      if (!d.set && !h) return { ok: false, idle: true, text: d.text }
+      const hub = !h ? '' : h.up ? ` Reviews run on the hub at ${h.url}.` : h.signin ? ' The review hub asks you to sign in: check your work email below.' : ` The review hub does not answer at ${h.url}.`
+      if (!d.set) return { ok: !!h.up, text: (h.up ? 'Pull requests come from the review hub. Add your address and token to see your tickets too.' : '') + hub }
+      if (!d.ok) return { ok: false, text: d.text + hub }
+      const t = isOn('tfs') ? await selfGet('/api/tfs/mine') : null, n = (t?.items || []).length
+      if (t && !t.ok) return { ok: false, text: `${d.text}, but your tickets could not be read: ${/rejected/.test(t.error || '') ? 'the token needs Work Items (read & write) ticked' : t.error || 'no answer'}.` + hub }
+      return { ok: !h || !!h.up, text: `${d.text}${t ? `, ${n} ticket${n === 1 ? '' : 's'} assigned to you` : ''}.` + hub }
+    },
     cadence: async () => { const r = await selfGet('/api/cadence/status'); if (!(await cadCfg()).url) return { ok: false, idle: true, text: '' }; return { ok: !!r?.ok, text: r?.ok ? 'Signed in' + (r.user ? ' as ' + String(r.user).slice(0, 60) : '') : r?.error || 'Cadence did not answer, or the sign-in ended.' } },
     aos: async () => { if (!AOS_URL) return { ok: false, idle: true, text: '' }; const up = await probeUp(AOS_URL); return { ok: up, text: up ? 'Reachable at ' + AOS_URL : 'Agent OS does not answer at ' + AOS_URL } },
     keka: async () => { const r = await selfGet('/api/keka'); return { ok: !!r?.ok, text: r?.ok ? (r.snapshot ? 'Using the leave list read from your Keka page' : 'Signed in') : r?.error || 'Keka did not answer.', idle: r?.configured === false } },
@@ -633,9 +652,12 @@ http.createServer(async (req, res) => {
     }
     if (pth === '/api/azure/sync') {
       // Ask Lead Review Hub (which owns the Azure token) to sync now. Cortex never sees the token.
+      const direct = (await hubStatus()).direct // no hub: Cortex reads Azure DevOps itself, so "sync now" is simply reading again
+      if (direct && req.method === 'GET') return send(res, 200, { hubUp: true, direct: true, status: { running: false, phase: null } })
       if (req.method === 'GET') { const r = await hubReq('GET', '/api/sync'); return send(res, 200, r.ok ? { hubUp: true, status: r.json } : { hubUp: false, signin: r.status === 401 }) }
       if (req.method === 'POST') {
         if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+        if (direct) { azCache.at = 0; lastHubAsk = 0; const a = await azure(); return send(res, 200, { hubUp: !!a?.ok, direct: true, started: false, why: a?.ok ? '' : a?.error }) }
         { const r = await hubReq('POST', '/api/sync'); return send(res, 200, { hubUp: r.status !== 0 && r.status !== 401, started: r.ok, signin: r.status === 401 }) }
       }
     }

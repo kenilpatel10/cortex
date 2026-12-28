@@ -1,9 +1,9 @@
 # Cortex
 
 Your team's work in one place: pull requests, tickets, day plans, Claude terminals and a board for driving bugs and
-improvements, on your desktop and on your Android phone. Everything runs on your own computer with your own sign-ins.
+improvements, on your desktop and on your phone. Everything runs on your own computer with your own sign-ins.
 
-Made for Ubuntu 24.04 with GNOME, and for macOS on Apple Silicon (see [macOS](#macos) below). Windows and iPhone are not supported.
+Made for Ubuntu 24.04 with GNOME, and for macOS on Apple Silicon (see [macOS](#macos) below). Windows is not supported. The phone app is made for Android; on iPhone it opens from the Home Screen but has not been tried on a device yet.
 
 ## Install
 
@@ -27,8 +27,8 @@ Later, to get the newest version: `./update.sh`, then quit Cortex from its tray 
 
 | Part | Needs | Where you set it |
 | --- | --- | --- |
-| Pull requests and reviews | Lead Review Hub address, your work email | Setup, Connections |
-| TFS work items | Server address, a personal access token | Setup, Connections |
+| Azure DevOps: pull requests, builds and your tickets | The address of your project (paste any link from it) and a personal access token with Code (read & write), Work Items (read & write) and Build (read). Works with dev.azure.com and with TFS on your own server | Setup, Connections |
+| AI reviews of pull requests | Optional: the address of a Lead Review Hub and your work email, in the same card. Without a hub, pull requests are read straight from Azure DevOps and reviews are not offered | Setup, Connections |
 | Cadence (day plan, time log) | Address, session cookie (Connect opens Cadence's sign-in in a window of Cortex and takes the cookie from there by itself) | Setup, Connections |
 | Agent OS | Address; you sign in once in a window Cortex opens | Setup, Connections |
 | Keka (leave) | Subdomain, client ID, client secret, API key | Setup, Connections |

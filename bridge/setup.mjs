@@ -1,7 +1,7 @@
 // Setup: who you are, what Cortex is connected to, which parts are on, and which project folders it knows.
 // Anyone can make Cortex their own here, without editing a file:
 //   ~/.cortex/settings.json   what is not secret: your name and company, addresses, switches, project folders
-//   ~/.cortex/tfs.json, hub.json, cadence.json, keka.json   the sign-in of each service, written here, read by the part that uses it
+//   ~/.cortex/tfs.json (Azure DevOps token), hub.json, cadence.json, keka.json   the sign-in of each service, written here, read by the part that uses it
 // A token or cookie typed in Setup is written to its file and never sent back: the page is only told that one is set.
 // An environment variable still wins over what is chosen here, so the tests and special setups are untouched.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -26,25 +26,25 @@ const DEF_ROOTS = ['demo', 'Develop', 'projects', 'code', 'dev', 'src', 'repos',
 const keep = () => write('settings.json', S)
 
 // what was chosen in Setup becomes the default before the bridge reads its addresses
+const ENV_TFS = process.env.TFS_BASE || ''; if (S.urls.tfs) S.urls.tfs = azAddress(S.urls.tfs) // an address saved by an older Cortex still had the page it was copied from at its end
 { const u = S.urls, set = (k, v) => { if (v && !process.env[k]) process.env[k] = v }
   set('CORTEX_ROOTS', (S.roots.length ? S.roots : DEF_ROOTS).join(':')); set('CORTEX_WORK', S.work)
   set('AOS_URL', u.aos); set('AOS_DIR', u.aosDir); set('CADENCE_URL', u.cadence); set('TFS_BASE', u.tfs)
   if (S.repos.length) process.env.LEAD_REPOS = [process.env.LEAD_REPOS, ...S.repos].filter(Boolean).join(':') }
 
 export const settings = () => S
-export const isOn = (id) => S.on[id] !== false
+export const isOn = (id) => S.on[id] !== false && (id !== 'tfs' || S.on.azure !== false) // tickets and pull requests are one connection now: its switch turns both off
 export const profile = () => S.profile
 
 /** Every connection: what it is for and what it needs. `at`: where a value is kept ("settings" or the file of that service). */
 const CONNS = [
-  { id: 'azure', name: 'Pull requests and reviews', what: 'Open pull requests, who reviews what, builds and merges. Read from Azure DevOps through Lead Review Hub', sw: true, fields: [
-    { k: 'url', at: 'hub.json', label: 'Lead Review Hub address', ph: 'http://server:4400', url: true, help: 'Leave empty when the hub runs on this computer' },
-    { k: 'email', at: 'hub.json', label: 'Your work email', ph: 'you@company.com', help: 'Picks your account on the company sign-in page of a shared hub' }],
-    open: () => { const u = read('hub.json', {}).url; return u ? { label: 'Open the hub to sign in', url: u } : { label: 'Open the hub to sign in', hint: 'Add the hub address above first, or leave it empty when the hub runs on this computer.' } } },
-  { id: 'tfs', name: 'TFS work items', what: 'Tickets assigned to you, lists by fix version, and creating bugs, tasks and stories', sw: true, fields: [
-    { k: 'tfs', at: 'settings', label: 'Server address', ph: 'https://tfs.company.com/tfs/Collection', url: true, restart: true, help: 'The address of your collection. Leave empty to take it from Agent OS' },
-    { k: 'token', at: 'tfs.json', secret: true, label: 'Personal access token', help: 'In TFS: your picture, Security, Personal access tokens. Give it Work Items (read and write)' }],
-    open: () => { const u = S.urls.tfs; return u ? { label: 'Open the token page', url: u.replace(/\/+$/, '') + '/_usersSettings/tokens' } : { label: 'Open the token page', hint: 'Enter the server address above first.' } } },
+  { id: 'azure', name: 'Azure DevOps', what: 'Pull requests, reviews and builds, and your tickets (work items). The same for TFS on your own server', sw: true, fields: [
+    { k: 'tfs', at: 'settings', label: 'Address of your project', ph: 'https://dev.azure.com/company/Project', url: true, fix: (v) => azAddress(v), help: 'Paste any link from Azure DevOps or TFS: the project page, a pull request or a ticket. Cortex keeps the part it needs' },
+    { k: 'token', at: 'tfs.json', secret: true, label: 'Personal access token', help: 'Press “Open the token page”, New Token, and tick Code (read & write), Work Items (read & write) and Build (read). Choose the longest expiry you are allowed: when it ends, Cortex tells you here' },
+    { k: 'insecure', at: 'tfs.json', check: true, label: 'Trust this server’s own certificate', help: 'Only for a server of your company whose certificate this computer does not know. With it on, the server is not checked, so use it on the company network only' },
+    { k: 'url', at: 'hub.json', label: 'Review hub address (optional)', ph: 'http://server:4400', url: true, help: 'Only when your team runs Lead Review Hub for AI reviews. Leave empty to read pull requests straight from Azure DevOps' },
+    { k: 'email', at: 'hub.json', label: 'Your work email, for the review hub (optional)', ph: 'you@company.com', help: 'Picks your account on the sign-in page of a shared hub' }],
+    open: () => { const u = azTokens(S.urls.tfs || ''); return u ? { label: 'Open the token page', url: u } : { label: 'Open the token page', hint: 'Enter the address above first.' } } },
   { id: 'cadence', name: 'Cadence', what: 'Your day plan and time log, and the team’s days', sw: true, fields: [
     { k: 'url', at: 'cadence.json', label: 'Cadence address', ph: 'http://server', url: true },
     { k: 'cookie', at: 'cadence.json', secret: true, label: 'Session cookie', help: 'Easiest: press “Connect in Chrome” above after signing in. Or copy the value of the Cookie header of any request to Cadence.' }],
@@ -56,9 +56,25 @@ const CONNS = [
     open: () => { const u = S.urls.aos; return u ? { label: 'Open Agent OS', url: u } : null } },
   ...connDefs(), // GitHub, Keka and any file you add
   { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', open: () => ({ label: 'Open Teams in Chrome', url: 'https://teams.microsoft.com' }), fields: [] },
-  { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
-  { id: 'phone', name: 'Phone', what: 'The Cortex app on your Android phone', note: 'Turn it on and pair a phone under Preferences, Phone.', fields: [] },
+  { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: process.platform === 'darwin' ? 'Needs the DeskDive program beside Cortex. macOS must allow Cortex under Screen & System Audio Recording and under Accessibility (System Settings, Privacy & Security).' : 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
+  { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Turn it on and pair a phone under Preferences, Phone.', fields: [] },
 ]
+/** Any link from Azure DevOps or TFS, cut down to the address of the project: what comes before the first part that starts with "_". */
+export function azAddress(v) {
+  try {
+    const u = new URL(v), seg = u.pathname.split('/').filter(Boolean), i = seg.findIndex((x) => x.startsWith('_')); let keep = i < 0 ? seg : seg.slice(0, i)
+    if (u.hostname === 'dev.azure.com') keep = keep.slice(0, 2); else if (/\.visualstudio\.com$/.test(u.hostname)) keep = keep.slice(0, keep[0] === 'DefaultCollection' ? 2 : 1)
+    return u.origin + (keep.length ? '/' + keep.join('/') : '')
+  } catch { return String(v || '') }
+}
+/** Where a token is made: at the organisation (or collection), one step above the project. */
+function azTokens(b) {
+  try {
+    const u = new URL(b), seg = u.pathname.split('/').filter(Boolean)
+    const keep = u.hostname === 'dev.azure.com' ? seg.slice(0, 1) : /\.visualstudio\.com$/.test(u.hostname) ? [] : seg.length > (seg[0] === 'tfs' ? 2 : 1) ? seg.slice(0, -1) : seg
+    return u.origin + (keep.length ? '/' + keep.join('/') : '') + '/_usersSettings/tokens'
+  } catch { return '' }
+}
 const clean = (v, n = 4000) => String(v ?? '').replace(/[\r\n\t]/g, '').trim().slice(0, n)
 const isUrl = (v) => { try { const u = new URL(v); return u.protocol === 'http:' || u.protocol === 'https:' } catch { return false } }
 const isDir = (p) => { try { return path.isAbsolute(p) && statSync(p).isDirectory() } catch { return false } }
@@ -67,7 +83,7 @@ const val = (f) => (f.at === 'settings' ? S.urls[f.k] : read(f.at, {})[f.k]) || 
 /** What the page shows. A secret is never in here, only whether one is set. */
 export async function setupState(deps, check = false) {
   const conns = await Promise.all(CONNS.map(async (c) => {
-    const fields = c.fields.map((f) => ({ k: f.k, label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, ...(f.secret ? { has: !!val(f) } : { value: String(val(f)) }) }))
+    const fields = c.fields.map((f) => ({ k: f.k, label: f.label, ph: f.ph || '', help: f.help || '', secret: !!f.secret, check: !!f.check, ...(f.secret ? { has: !!val(f) } : { value: f.check ? (val(f) ? 'on' : '') : String(val(f)) }) }))
     const on = isOn(c.id), st = check && on && deps.check[c.id] ? await Promise.race([deps.check[c.id]().catch((e) => ({ ok: false, text: String(e.message || e).slice(0, 160) })), new Promise((r) => setTimeout(() => r({ ok: false, text: 'It did not answer within 15 seconds.' }), 15000))]) : null
     const open = typeof c.open === 'function' ? c.open(read(c.id + '.json', {})) : (c.open ?? null)
     return { id: c.id, name: c.name, icon: c.icon || '', what: c.what, note: c.note || '', sw: !!c.sw, on, fields, open: open && (open.url || open.hint) ? { label: String(open.label || 'Open in browser'), ...(open.url ? { url: String(open.url) } : {}), ...(open.hint ? { hint: String(open.hint) } : {}) } : null, capture: !!c.capture, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
@@ -86,14 +102,16 @@ export function setupSave(j) {
   if (Array.isArray(j.areas)) S.areas = j.areas.map((a) => ({ who: clean(a?.who, 40), area: clean(a?.area, 60), words: clean(a?.words, 400) })).filter((a) => a.who && a.words).slice(0, 80) // who owns which part of the product, for the suggestions on new tickets
   if (j.id) {
     const c = CONNS.find((x) => x.id === j.id); if (!c) return { ok: false, why: 'That connection is not known.' }
-    if (j.on !== undefined) { if (!c.sw) return { ok: false, why: `${c.name} has no switch here.` }; S.on[c.id] = j.on === true }
+    if (j.on !== undefined) { if (!c.sw) return { ok: false, why: `${c.name} has no switch here.` }; S.on[c.id] = j.on === true; if (c.id === 'azure' && j.on === true) delete S.on.tfs }
     if (j.values && typeof j.values === 'object') {
       const files = {}
       for (const f of c.fields) {
-        if (!(f.k in j.values)) continue; const v = clean(j.values[f.k])
+        if (!(f.k in j.values)) continue; let v = clean(j.values[f.k])
+        if (f.check) { const o = files[f.at] ||= read(f.at, {}); if (v === 'on') o[f.k] = true; else delete o[f.k]; continue }
         if (f.secret && !v) continue // an empty secret box means: keep the one that is set
         if (v && f.url && !isUrl(v)) return { ok: false, why: `${f.label}: that is not a web address. It starts with http:// or https://.` }
         if (v && f.dir && !isDir(v)) return { ok: false, why: `${f.label}: that folder is not on this computer.` }
+        if (v && f.fix) v = f.fix(v)
         if (f.at === 'settings') { if (v) S.urls[f.k] = v.replace(/\/+$/, ''); else delete S.urls[f.k]; if (f.restart) restart = true }
         else { const o = files[f.at] ||= read(f.at, {}); if (v) o[f.k] = f.url ? v.replace(/\/+$/, '') : v; else delete o[f.k] }
       }
@@ -101,6 +119,7 @@ export function setupSave(j) {
     }
     if (j.forget === true) { for (const f of c.fields) if (f.at === 'settings') { delete S.urls[f.k]; if (f.restart) restart = true } ; for (const n of new Set(c.fields.filter((f) => f.at !== 'settings').map((f) => f.at))) { const o = read(n, {}); for (const f of c.fields) if (f.at === n) delete o[f.k]; write(n, o) } }
   }
+  if (!ENV_TFS) { if (S.urls.tfs) process.env.TFS_BASE = S.urls.tfs; else delete process.env.TFS_BASE } // the address is used from the next read on, with no restart
   keep(); return { ok: true, restart }
 }
 

@@ -15,8 +15,8 @@ export default {
   match: (f) => !!(f.tfs_new && typeof f.tfs_new === 'object' && str(f.tfs_new.title)),
   async plan(f, c) {
     // a number, version or priority the lead never said is not used
-    const mk = f.tfs_new, par = str(mk.parent), fv = str(mk.fix_version, 20)
-    const m = { type: str(mk.type, 40) || 'Task', title: str(mk.title, 250), description: str(mk.description, 8000), assign: /^(me|myself|i)$/i.test(str(mk.assign)) ? 'me' : str(mk.assign, 80), parent: /^\d{3,7}$/.test(par) && c.text.includes(par) ? par : '', fixVersion: fv && c.text.includes(fv) ? fv : '', priority: /^[1-4]$/.test(str(mk.priority)) ? str(mk.priority) : '' }
+    const mk = f.tfs_new, par = str(mk.parent), fv = str(mk.fix_version, 20), said = c.text + ' ' + String(c.ctx?.chat || '') // an answer to a question the app asked: what was said before it counts too
+    const m = { type: str(mk.type, 40) || 'Task', title: str(mk.title, 250), description: str(mk.description, 8000), assign: /^(me|myself|i)$/i.test(str(mk.assign)) ? 'me' : str(mk.assign, 80), parent: /^\d{3,7}$/.test(par) && said.includes(par) ? par : '', fixVersion: fv && said.includes(fv) ? fv : '', priority: /^[1-4]$/.test(str(mk.priority)) ? str(mk.priority) : '' }
     const v = await D.tfsNew(m, true); if (!v.ok) return c.say('I have not created anything. ' + v.error)
     const steps = [step('tfsnew', '')]; if (f.agent_os) steps.push(step('aos', 'Then add it to Agent OS, waiting in the backlog'))
     // a ticket with the same title waits for your press instead of counting down

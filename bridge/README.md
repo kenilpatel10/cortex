@@ -62,8 +62,13 @@ Bridge endpoints added: POST /api/agent (spawn an agent with a prompt) and POST 
 
 ## Real Azure data
 
-Mira reads the pull requests that Lead Review Hub already synced (read-only, from `~/.lead-review-hub/hub.db`; no token is read).
-Keep it fresh by running Lead Review Hub: `cd ~/Develop/lead-review-hub && pnpm start` (it syncs every 5 minutes). Mira re-reads every minute.
+Pull requests come from one of three places, the first that is set up:
+
+1. a shared Lead Review Hub (its address in Setup, Connections, Azure DevOps),
+2. a Lead Review Hub on this computer (read-only, from `~/.lead-review-hub/hub.db`),
+3. Azure DevOps itself, with the address and personal access token from the same card (`azdirect.mjs`, read-only).
+
+AI reviews exist only with a hub. Without one, the list, builds, comment threads and linked tickets are read straight from Azure DevOps.
 Drafts are hidden. Work items are taken from PR titles and branch names (TFS-12345 and similar) until work-item access works.
 
 ## Terminals workspace
@@ -82,7 +87,7 @@ Nobody edits a file to use Cortex. Open **Preferences, Setup and connections** (
 | Section | What you set |
 | --- | --- |
 | You | Your name and company. Used in the greeting and when Cortex writes for you |
-| Connections | Pull requests (Lead Review Hub), TFS, Cadence, Agent OS, Keka, Teams, screen control, phone. Each has a live check, and the first five have a switch |
+| Connections | Azure DevOps (pull requests and tickets, one card; a review hub is optional), Cadence, Agent OS, Keka, Teams, screen control, phone. Each has a live check, and the first five have a switch |
 | Projects | The folders of your code, and one line about them for the planner |
 | Team areas | Who owns which part of the product, for owner suggestions on new tickets |
 | This computer | Whether Node, Git, Claude Code and Hivemind are found |
@@ -100,7 +105,7 @@ How it is kept (`setup.mjs`):
 
 The pill at the top right shows each source and opens a panel with its state, a start command if it is down, and an Open link.
 
-- **Azure DevOps**: PRs and reviews, read from Lead Review Hub's database. Fresh only while Lead Review Hub runs.
+- **Azure DevOps**: PRs read from Lead Review Hub when one is set up, otherwise straight from Azure DevOps with your token. Reviews need the hub.
 - **Agentic-OS**: `GET /api/aos` reads `agentic-os-research/app/data/runs.db` read-only (squad tables only). Tasks waiting for approval or running become work items and squad runs on the map. An approval counts as yours only when you are the assignee. Set `AOS_DIR` / `AOS_URL` to change the location (default app port 3030).
 - **Cadence**: link and status only (`CADENCE_URL`, default http://localhost:3000). It needs a login, so standups are not read yet.
 - **TFS work items**: the on-prem server's pages open from item detail. Work-item data is not read.

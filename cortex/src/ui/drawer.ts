@@ -53,7 +53,7 @@ function links(o: OrgSnapshot, p?: PullRequest, itemId?: string): string {
   const hubBase = o.hubUp ? o.hubUrl?.replace(/\/$/, '') : undefined
   const hub = p?.rid && hubBase ? `${hubBase}/pr/${encodeURIComponent(p.rid)}/${p.id}` : undefined
   const reviewUrl = hub && p?.review && (p.review.active || p.review.last) ? hub + '?tab=review' : undefined
-  return `<div class="links">${p ? link('Azure PR', 'pr', p.url) + link(reviewUrl ? 'Open review' : 'Review Hub', 'search-check', reviewUrl ?? hub, o.hubUp ? 'No hub id for this PR' : 'Review Hub not reachable') : ''}${itemId ? link('TFS ' + itemId, 'items', o.tfsBase ? o.tfsBase + itemId : undefined, 'TFS address unknown') : ''}${link('Agentic-OS', 'zap', o.aosUrl ? o.aosUrl + '/squad' : undefined)}</div>`
+  return `<div class="links">${p ? link('Azure PR', 'pr', p.url) + (o.sources && !o.sources.some((x) => x.id === 'hub') ? '' : link(reviewUrl ? 'Open review' : 'Review Hub', 'search-check', reviewUrl ?? hub, o.hubUp ? 'No hub id for this PR' : 'Review Hub not reachable')) : ''}${itemId ? link('TFS ' + itemId, 'items', o.tfsBase ? o.tfsBase + itemId : undefined, 'TFS address unknown') : ''}${link('Agentic-OS', 'zap', o.aosUrl ? o.aosUrl + '/squad' : undefined)}</div>`
 }
 
 const glance = (o: OrgSnapshot, k: EntityKind, id: string) => `<dl class="kv glance">${entityBrief(o, k, id).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`

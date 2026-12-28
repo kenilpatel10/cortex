@@ -8,5 +8,5 @@
 //   follow    false: when its steps are done there is nothing to follow, so the job is finished and leaves the list of work in progress
 //   make(b)   for a kind the page makes directly, without the AI form (a Teams message)       edit(j, b)  a change made on the card before it starts
 import followUp from './follow-up.mjs'; import tfsNew from './tfs-new.mjs'; import agentOs from './agent-os.mjs'; import message from './message.mjs'; import work from './work.mjs'
-import agentOsStart from './agent-os-start.mjs'; import daySync from './day-sync.mjs'
-export const KINDS = [followUp, tfsNew, agentOs, agentOsStart, message, daySync, work]
+import agentOsStart from './agent-os-start.mjs'; import daySync from './day-sync.mjs'; import agentOsTask from './agent-os-task.mjs'; import prReview from './pr-review.mjs'
+export const KINDS = [followUp, tfsNew, agentOsTask, agentOs, agentOsStart, message, daySync, prReview, work]

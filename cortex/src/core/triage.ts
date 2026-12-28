@@ -56,7 +56,7 @@ export async function loadMine(force = false): Promise<void> {
   if (!force && mineAt && Date.now() - mineAt < 90000) return
   loading = (async () => {
     const r = await j<{ ok: boolean; configured?: boolean; error?: string; items: TItem[] }>('/api/tfs/mine')
-    mineAt = Date.now(); mineErr = r?.ok ? undefined : r?.configured === false ? 'TFS token is not set (~/.cortex/tfs.json).' : r?.error ?? 'TFS is not reachable.'
+    mineAt = Date.now(); mineErr = r?.ok ? undefined : r?.configured === false ? 'No token yet. Add one in Setup, Connections, Azure DevOps.' : r?.error ?? 'TFS is not reachable.'
     if (r?.ok) mine = r.items; loading = null; tell()
   })(); return loading
 }

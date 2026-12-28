@@ -34,8 +34,29 @@ export function mock(dir) {
     if (p === '/gh/user') return J(200, { login: 'asha' })
     if (p === '/gh/repos/acme/shop/pulls') return J(200, [{ number: 7, title: 'Fix the total', html_url: 'http://gh.example.test/acme/shop/pull/7', user: { login: 'jay' }, draft: true, updated_at: '2026-12-20T10:00:00Z' }])
     if (p === '/gh/repos/acme/shop/issues') return J(200, [{ number: 7, title: 'Fix the total', html_url: 'x', pull_request: {}, updated_at: '2026-12-20T10:00:00Z' }, { number: 9, title: 'Cart is slow', html_url: 'http://gh.example.test/acme/shop/issues/9', user: { login: 'mira' }, labels: [{ name: 'bug' }, { name: 'cart' }], updated_at: '2026-12-21T10:00:00Z' }])
+    // Azure DevOps read directly: three open pull requests (one a draft), with threads, a build rule and a linked ticket. A token that is not the pretend one is refused
+    if (p.startsWith('/Org/') && /\/_apis\/(git|policy)\//.test(p)) {
+      if (q.headers.authorization !== 'Basic ' + Buffer.from(':pretend-token').toString('base64')) return J(401, {})
+      const at = `http://${q.headers.host}/Org/pid-1/_apis/git/repositories/r9/pullRequests/`, who = (id, displayName, x) => ({ id, displayName, ...x })
+      const pr = (n, title, by, x) => ({ pullRequestId: n, title, status: 'active', createdBy: who(by, by === 'me-1' ? 'Test Lead' : 'Jay Shah'), creationDate: '2026-12-20T08:00:00Z', sourceRefName: 'refs/heads/feature/x' + n, targetRefName: 'refs/heads/master', mergeStatus: 'succeeded', isDraft: false, lastMergeSourceCommit: { commitId: 'c' + n }, reviewers: [], url: at + n, repository: { id: 'r9', name: 'web shop', project: { id: 'pid-1', name: 'Proj' } }, ...x })
+      if (p === '/Org/Proj/_apis/git/pullrequests') return J(200, { value: +u.searchParams.get('$skip') > 0 ? [] : [
+        pr(901, 'Cart total is wrong', 'jay-1', { mergeStatus: 'conflicts', reviewers: [who('me-1', 'Test Lead', { vote: 0, isRequired: true }), who('g-1', 'Dev Team', { vote: 0, isContainer: true }), who('asha-1', 'Asha Rao', { vote: 10 })] }),
+        pr(902, 'Draft: new header', 'jay-1', { isDraft: true }), pr(903, 'My own change', 'me-1', { reviewers: [who('asha-1', 'Asha Rao', { vote: -5 })] })] })
+      const c = (id, content, x) => ({ author: who(id, id === 'me-1' ? 'Test Lead' : 'Jay Shah'), content, commentType: 'text', ...x })
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/threads') return J(200, { value: [
+        { id: 1, status: 'active', lastUpdatedDate: '2026-12-22T10:00:00Z', threadContext: { filePath: '/src/cart/total.js', rightFileStart: { line: 41 } }, comments: [c('me-1', 'Rounding is done twice here.'), c('jay-1', 'Will fix.')] },
+        { id: 2, status: 'fixed', lastUpdatedDate: '2026-12-21T10:00:00Z', comments: [c('jay-1', 'Renamed the helper.')] },
+        { id: 3, lastUpdatedDate: '2026-12-20T10:00:00Z', comments: [c('jay-1', 'Jay Shah voted 10', { commentType: 'system' })] }] })
+      if (/pullRequests\/90[13]\/threads$/.test(p)) return J(200, { value: [] })
+      if (p === '/Org/pid-1/_apis/policy/evaluations') return J(200, { value: /%2F901(&|$)/.test(u.search) ? [{ status: 'rejected', configuration: { type: { displayName: 'Build' } } }, { status: 'approved', configuration: { type: { displayName: 'Comment requirements' } } }] : [{ status: 'approved', configuration: { type: { displayName: 'Build' } } }] })
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/workitems') return J(200, { value: [{ id: '37101' }] })
+      if (/pullRequests\/90[13]\/workitems$/.test(p)) return J(200, { value: [] })
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901') return J(200, pr(901, 'Cart total is wrong', 'jay-1', { description: 'Fixes the cart total.' }))
+      return J(404, {})
+    }
     // TFS
-    if (p === '/Org/_apis/connectionData') return J(200, { authenticatedUser: { providerDisplayName: 'Test Lead', properties: { Account: { $value: 'lead@example.test' } } } })
+    if (p === '/Org/_apis/connectionData' && q.headers.authorization !== 'Basic ' + Buffer.from(':pretend-token').toString('base64')) return J(401, {})
+    if (p === '/Org/_apis/connectionData') return J(200, { authenticatedUser: { id: 'me-1', providerDisplayName: 'Test Lead', properties: { Account: { $value: 'lead@example.test' } } } })
     if (p.endsWith('/_apis/wit/workitemtypes')) return J(200, { value: ['Bug', 'Task', 'User Story', 'Feature', 'Improvement', 'Epic', 'Test Case'].map((name) => ({ name })) })
     if (p.endsWith('/_apis/wit/wiql')) return J(200, { workItems: /Twin title/.test(b) ? [{ id: 59999 }] : /@Me|FixVersion/.test(b) ? [{ id: 37101 }, { id: 37200 }] : /AssignedTo\] = 'Jay Shah'/.test(b) ? [{ id: 37101 }] : [] })
     // a pretend Cadence: a manager who sees two members. Jay planned a day and wrote a standup; Mina planned nothing

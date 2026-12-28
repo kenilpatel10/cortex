@@ -6,6 +6,9 @@ import { g, self, send, terms } from './local.mjs'
 import { STEPS } from './steps/index.mjs'
 import { KINDS } from './kinds/index.mjs'
 import { answers, mine, serverOff } from './steps/server.mjs'
+import { reviewLines, reviewWords } from './kinds/pr-review.mjs'
+
+const OVER = ['done', 'failed', 'cancelled', 'interrupted'], stage = (s) => String(s || '').replace(/^pmg/, 'product').replace(/^arch/, 'architecture').replace(/^qa/, 'QA').replace(/_/g, ' ')
 
 /** A new job, waiting. With `auto` it starts by itself after that many milliseconds, unless you press Wait or Cancel. */
 export function add(x) {
@@ -58,7 +61,7 @@ let watching = false
 export async function watch() {
   const on = jobs.filter((j) => j.state === 'active' || j.state === 'running'); if (!on.length || watching) return; watching = true
   try {
-    const ts = on.some((j) => j.tile) ? await terms() : [], a = on.some((j) => j.ticket) ? await D.aos().catch(() => null) : null
+    const ts = on.some((j) => j.tile) ? await terms() : [], a = on.some((j) => j.ticket || j.aos) ? await D.aos().catch(() => null) : null
     for (const j of on) {
       const v = {}, s = j.tile && ts?.find((x) => x.tile === j.tile)
       if (j.tile) v.term = s ? { state: s.state, line: String(s.line || '').slice(0, 200), since: s.since } : { state: ts ? 'closed' : 'unknown' }
@@ -69,6 +72,21 @@ export async function watch() {
       }
       if (j.server && !j.steps.some((x) => x.kind === 'server' && x.state === 'run')) v.server = await mine(j) ? (await answers(j.server.port) ? 'up' : 'busy') : 'down'
       if (j.ticket && a?.ok) { const x = a.added?.[j.ticket]; if (x) { v.aos = { id: x.id, status: x.status, awaiting: !!x.awaiting, live: a.live }; const q = j.steps.find((y) => y.kind === 'aos'); if (q?.state === 'you') { q.state = 'done'; q.note = 'It is in Agent OS.' } } if (j.aos) v.aos ||= { id: j.aos.id, status: j.aos.status, live: false } }
+      // a task that is not a ticket is found by its own number on the board
+      if (!j.ticket && j.aos?.id) { const x = a?.ok ? (a.runs || []).find((r) => String(r.id) === String(j.aos.id)) : null; v.aos = x ? { id: x.id, status: x.status, awaiting: !!x.awaiting, live: !!a.live } : { id: j.aos.id, status: j.aos.status, live: false } }
+      // Agent OS moved it, or waits for you: said once, when it is seen on the live board both before and now
+      { const o = j.live?.aos, n = v.aos; if (o?.live && n?.live && D.note) {
+        if (n.awaiting && !o.awaiting) D.note({ type: 'aos.needs', key: j.id + ':ask', tone: 'warn', title: 'Agent OS is waiting for your answer', body: j.title, url: j.aos?.url })
+        else if (n.status !== o.status) D.note({ type: n.status === 'done' ? 'aos.done' : 'aos.stage', key: j.id + ':' + n.status, tone: n.status === 'done' ? 'good' : /_review$/.test(n.status) ? 'warn' : 'info', title: n.status === 'done' ? 'Agent OS finished it' : /_review$/.test(n.status) ? `Agent OS waits for your review: ${stage(n.status.replace(/_review$/, ''))}` : `Agent OS moved on: ${stage(n.status)}`, body: j.title, url: j.aos?.url }) } }
+      // a review on the hub: where it stands, and when it is over what it found
+      if (j.review?.id && !j.review.end && Date.now() - (j.review.at || 0) > (+process.env.CORTEX_REVIEW_TICK || 7000)) {
+        j.review.at = Date.now(); const s = await D.review.state(j.pr.id, j.review.id).catch(() => null)
+        if (s?.ok) { j.review.status = s.status; j.review.phase = s.phase || ''
+          if (OVER.includes(s.status)) { j.review.end = Date.now(); const d = s.status === 'done' ? await D.prDetail(j.pr.id).catch(() => null) : null, last = d?.ok ? d.pr.review?.last : null
+            j.found = s.status === 'done' ? { verdict: String(s.verdict || last?.verdict || 'done'), counts: s.counts || last?.counts || null, words: reviewWords({ verdict: s.verdict || last?.verdict, counts: s.counts || last?.counts }), lines: last && String(last.id) === String(j.review.id) ? reviewLines(last) : [] } : { verdict: s.status, counts: null, words: s.status === 'failed' ? 'the review failed on the hub' : 'the review was stopped', lines: [] }
+            const st = j.steps.find((x) => x.kind === 'review'); if (st) st.note = s.status === 'done' ? `Finished: ${j.found.words}.` : `It ended without a result: ${j.found.words}.`; j.state = 'done' } }
+      }
+      if (j.review?.id) v.review = { status: j.review.status, phase: j.review.phase }
       if (j.ticket && Date.now() - (j.tfsAt || 0) > 180000) { j.tfsAt = Date.now(); const r = await self('/api/tfs/item?id=' + j.ticket); if (r?.ok) j.tfs = { title: r.item.title, type: r.item.type, state: r.item.state, assignee: r.item.assignee, priority: r.item.priority } }
       j.live = v
     }
