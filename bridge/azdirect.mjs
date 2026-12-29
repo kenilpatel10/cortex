@@ -8,6 +8,8 @@ let ME = { at: 0, base: '', v: null }, filling = false, changed = () => {}
 /** The bridge is told when more is known about the pull requests it already showed. */
 export const azInit = (d) => { changed = d.changed }
 export const azFresh = () => { X.clear(); ME.at = 0 }
+/** Where one listed pull request lives on the server: { root, coll, pid }, or null when it was not listed. */
+export const azWhere = (p) => RAW.get(p.rid + '/' + p.id) || null
 const J = (r) => { try { return JSON.parse(r.body) } catch { return null } }
 const cut = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n)
 const pool = async (list, n, f) => { let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const x = list[i++]; await f(x).catch(() => {}) } })) }
@@ -96,7 +98,7 @@ export async function azDirectDetail(p) {
   const a = await tfsApi(), w = RAW.get(p.rid + '/' + p.id); if (a.error || !w?.root) return { description: '', threads: [] }
   const [d, th] = await Promise.all([get(a, '', '5.0', w.root).catch(() => null), get(a, '/threads', '5.0', w.root).catch(() => null)])
   const threads = th?.status === 200 ? (J(th)?.value || []).filter(real).map((t) => { const c = said(t), f = t.threadContext
-    return { status: cut(t.status, 20), open: OPEN.has(t.status), file: cut(f?.filePath, 200).replace(/^\//, ''), line: +(f?.rightFileStart?.line || f?.leftFileStart?.line) || 0, by: cut(c[0].author?.displayName, 60), text: cut(c[0].content, 600), at: Date.parse(t.lastUpdatedDate || t.publishedDate) || 0, replies: c.length - 1, last: c.length > 1 ? { by: cut(c.at(-1).author?.displayName, 60), text: cut(c.at(-1).content, 300) } : null } })
+    return { id: Number(t.id) || 0, status: cut(t.status, 20), open: OPEN.has(t.status), file: cut(f?.filePath, 200).replace(/^\//, ''), line: +(f?.rightFileStart?.line || f?.leftFileStart?.line) || 0, by: cut(c[0].author?.displayName, 60), text: cut(c[0].content, 600), at: Date.parse(t.lastUpdatedDate || t.publishedDate) || 0, replies: c.length - 1, last: c.length > 1 ? { by: cut(c.at(-1).author?.displayName, 60), text: cut(c.at(-1).content, 300) } : null } })
     .sort((x, y) => Number(y.open) - Number(x.open) || y.at - x.at).slice(0, 40) : []
   return { description: d?.status === 200 ? cut(J(d)?.description, 4000) : '', threads }
 }

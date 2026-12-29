@@ -1,4 +1,4 @@
-import { readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 // One case = one sentence typed in Ask, the form the AI is expected to fill for it, and what must come out.
 // To add a case: copy one, write the sentence the way it is really typed (typos included), and say what must happen.
 //   expect.say    the answer must match this            expect.steps  the job's steps, in order
@@ -667,6 +667,39 @@ export default [
         const d = await az.azDirectDetail(p); if (d.description !== 'Fixes the cart total.' || d.threads.length !== 2 || !d.threads[0].open || d.threads[0].file !== 'src/cart/total.js' || d.threads[0].line !== 41 || d.threads[0].replies !== 1 || d.threads[0].last?.by !== 'Jay Shah') return 'the pull request in full is wrong: ' + JSON.stringify(d)
         writeFileSync(file, '{"token":"some-old-token"}'); az.azFresh(); const bad = await az.azCheck(), l = await az.azDirect(); if (bad.ok || !/refused the token/.test(bad.text) || l.ok || !/refused the token/.test(l.error)) return 'a token that is refused was not named as the reason: ' + JSON.stringify([bad, l]).slice(0, 300)
       } finally { if (was === undefined) delete process.env.CORTEX_TFS_FILE; else process.env.CORTEX_TFS_FILE = was }
+    } },
+  { name: 'reviews: Cortex reviews a pull request itself with only the Azure token, and posts only what you chose, once',
+    run: async (t) => {
+      const file = t.dir + '/az-review.json', keep = { f: process.env.CORTEX_TFS_FILE, d: process.env.CORTEX_DIR, r: process.env.CORTEX_REVIEW_FAKE }; writeFileSync(file, '{"token":"pretend-token"}'); mkdirSync(t.dir + '/own-review', { recursive: true })
+      process.env.CORTEX_TFS_FILE = file; process.env.CORTEX_DIR = t.dir + '/own-review'
+      process.env.CORTEX_REVIEW_FAKE = JSON.stringify({ summary: 'Rounds the total.', findings: [{ severity: 'BLOCKER', title: 'The total is rounded twice', file: 'src/cart/total.js', line: 2, failure: 'A total of 10.005 becomes 10.01 and then 10.', fix: 'Round once.' }, { severity: 'minor', title: 'A helper nobody uses is added', file: 'b/src/cart/util.js', line: 1, failure: 'Dead code.', fix: 'Remove it.' }, { severity: 'MAJOR', title: 'Something in a file this change does not touch', file: 'src/other.js', line: 9, failure: 'x', fix: 'y' }], suggestions: [{ kind: 'test', title: 'Add a test for totals with half cents', file: 'src/cart/total.js', line: 0, existing: '', detail: 'One case with 10.005.', effort: 'S' }], resolved: [] })
+      try {
+        const { tfsInit } = await import('../tfs.mjs'), az = await import('../azdirect.mjs'), rv = await import('../review.mjs'); tfsInit({ conn: async () => ({ tfs: { base: t.mock + '/Org/Proj/_workitems/edit/' } }) }); az.azFresh()
+        const l = await az.azDirect(), p = l.prs?.find((x) => x.id === 901); if (!p) return 'the pull request was not listed: ' + JSON.stringify(l).slice(0, 200)
+        rv.reviewInit({ find: async (id) => { const x = l.prs.find((y) => String(y.id) === String(id)); return x ? { p: x } : { why: 'not open' } } })
+        const s = await rv.ownReview.start(901, 'full'); if (!s.ok) return 'it did not start: ' + JSON.stringify(s); const id = s.review.id
+        let st; for (let i = 0; i < 80; i++) { st = await rv.ownReview.state(901, id); if (st.status !== 'running' && st.status !== 'queued') break; await new Promise((r) => setTimeout(r, 100)) }
+        if (st.status !== 'done' || st.verdict !== 'CHANGES_REQUESTED' || st.counts.BLOCKER !== 1 || st.counts.MAJOR !== 1 || st.counts.MINOR !== 1) return 'the review did not finish as expected: ' + JSON.stringify(st)
+        const rec = (await rv.reviewLoad()).list[0], wr = () => fetch(t.mock + '/Org/_apis/git/az-written', { headers: { authorization: 'Basic ' + Buffer.from(':pretend-token').toString('base64') } }).then((x) => x.json())
+        if (rec.files.join() !== 'src/cart/total.js,src/cart/util.js' || !rec.left.includes('package-lock.json') || rec.lines.added !== 2 || rec.lines.removed !== 1) return 'the change was not read as it is: ' + JSON.stringify({ files: rec.files, left: rec.left, lines: rec.lines })
+        if ((await rv.ownReview.state(903, id)).ok) return 'a review was shown for another pull request'
+        await rv.ownReview.mark(901, id, 'f2', 'drop'); await rv.ownReview.adopt(901, id, 's1'); await rv.ownReview.adopt(901, id, 's1')
+        const pv = await rv.ownReview.preview(901, id), it = pv.plan?.items || []
+        if (it.map((i) => i.key).join() !== 'f1,f3,c1' || !it[0].inline || it[1].inline || pv.plan.suggested !== -5 || pv.plan.me !== 'Test Lead' || !/Round once/.test(it[0].text)) return 'what would be posted is wrong: ' + JSON.stringify(pv).slice(0, 400)
+        if ((await wr()).threads.length) return 'something was written to Azure before anything was posted'
+        const po = await rv.ownReview.post(901, id, ['f1', 'f2', 'nope'], -5), w = await wr()
+        if (!po.ok || po.results.map((x) => x.key + x.ok).join() !== 'f1true,votetrue' || w.threads.length !== 1 || w.threads[0].threadContext?.filePath !== '/src/cart/total.js' || w.threads[0].threadContext.rightFileStart.line !== 2 || w.votes.join() !== '-5') return 'posting did not write exactly the chosen finding and the vote: ' + JSON.stringify({ po, w }).slice(0, 500)
+        const again = await rv.ownReview.post(901, id, ['f1'], null); if (again.ok || (await wr()).threads.length !== 1) return 'a finding was posted twice'
+        // by hand: the change to read, a comment of your own on a line (a draft until posted), a reply and a resolve in a thread that is there
+        const ch = await rv.ownReview.changes(901), tf = ch.files?.find((f) => f.path === 'src/cart/total.js'); if (!ch.ok || ch.files.length !== 2 || tf.added !== 1 || tf.removed !== 1 || !tf.lines.some((x) => x.t === '+' && x.n === 2 && /round\(round/.test(x.s)) || ch.files[1].kind !== 'added') return 'the change to read is wrong: ' + JSON.stringify(ch).slice(0, 400)
+        const nt = await rv.ownReview.note(901, { file: 'src/cart/util.js', line: 1, text: 'Why is this exported?' }), n2 = await rv.ownReview.note(901, { text: 'A draft I take back.' }); if (!nt.ok || nt.rid !== id || (await wr()).threads.length !== 1) return 'a comment of your own was not kept as a draft: ' + JSON.stringify(nt)
+        if (!(await rv.ownReview.unnote(901, id, n2.fid)).ok || (await rv.ownReview.unnote(901, id, 'f1')).ok) return 'taking back a draft is wrong'
+        const p2 = await rv.ownReview.post(901, id, [nt.fid], null), w2 = await wr(); if (!p2.ok || w2.threads.length !== 2 || w2.threads[1].comments[0].content !== 'Why is this exported?' || w2.threads[1].threadContext?.filePath !== '/src/cart/util.js') return 'your own comment was not posted as written: ' + JSON.stringify(w2.threads[1])
+        if (!(await rv.ownReview.reply(901, 1, 'Fixed in the next commit?')).ok || !(await rv.ownReview.resolve(901, 1, false)).ok || (await rv.ownReview.reply(901, 1, '')).ok) return 'replying and resolving did not work'
+        const w3 = await wr(); if (w3.replies.join() !== 'Fixed in the next commit?' || w3.status.join() !== '2') return 'the thread was not written as asked: ' + JSON.stringify(w3)
+        const m3 = await rv.ownReview.manual(903); if (!m3.ok || m3.rid === id || rv.reviewBrief(l.prs.find((x) => x.id === 903)) !== null) return 'a pull request with only your own notes shows as reviewed by AI'
+        const d = await rv.reviewDetail(p); if (!d.last.findings.find((f) => f.id === 'f1')?.posted || d.last.findings.find((f) => f.id === 'f2')?.state !== 'drop' || d.last.verdict !== 'CHANGES_REQUESTED') return 'the review does not show what was posted and dropped: ' + JSON.stringify(d).slice(0, 300)
+      } finally { for (const [k, v] of [['CORTEX_TFS_FILE', keep.f], ['CORTEX_DIR', keep.d], ['CORTEX_REVIEW_FAKE', keep.r]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
     } },
   { name: 'one way in: a request for the screen that reaches the planner is handed to screen control, and no job is made',
     say: 'open the downloads page in the browser and scroll to the end', fixed: true, form: F({ act: 'none', screen: 'open the downloads page in the browser and scroll to the end' }), expect: { say: /Doing that on your screen/ },

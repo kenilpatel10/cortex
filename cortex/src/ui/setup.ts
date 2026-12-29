@@ -9,7 +9,8 @@ import { onLine } from '../core/events'
 interface Field { k: string; label: string; ph: string; help: string; secret: boolean; check?: boolean; has?: boolean; value?: string }
 interface Conn { icon?: string; id: string; name: string; what: string; note: string; sw: boolean; on: boolean; fields: Field[]; ok?: boolean; idle?: boolean; text?: string; open?: { label: string; url?: string; hint?: string } | null; capture?: boolean }
 interface Area { who: string; area: string; words: string }
-interface State { ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
+type Ai = { review: string; quick: string; names: string }
+interface State { ai?: Ai; ok: boolean; fresh: boolean; done: boolean; profile: { name: string; org: string }; conns: Conn[]; repos: { path: string; ok: boolean }[]; areas: Area[]; notes?: string; folders?: { roots: { path: string; ok: boolean }[]; work: string; own: boolean; fixed: boolean }; tools?: { name: string; what: string; ok: boolean; text: string; optional?: boolean; fix?: string }[]; why?: string; restart?: boolean }
 
 const esc = (s: unknown) => escText(String(s ?? ''))
 /** Where a home folder is on this kind of computer, for the examples in the path boxes. */
@@ -29,7 +30,8 @@ export function mountSetup(app: HTMLElement): void {
   let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
   let hl: Health | null = null, hlBad = false, hlTimer = 0, connected = true // the health view: what the service said last, and whether this page's own event line is open
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
-  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['pc', 'This computer', 'term']] as const
+  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['pc', 'This computer', 'term']] as const
+  let ai: Ai | null = null // what you changed on the Reviews and voice tab and did not save yet
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
   const WIZ_META: Record<string, string> = { you: 'You', conn: 'Connect', repos: 'Projects', pc: 'This computer', finish: 'All set' }
@@ -102,6 +104,14 @@ export function mountSetup(app: HTMLElement): void {
     if (tab === 'areas') return `<h3>Team areas</h3><p class="slead">Who owns which part of the product. When a new ticket comes in, Cortex suggests the owner whose words appear in it, and shows that as the reason. Leave it empty and suggestions use code history and past tickets only. A word that should count less gets a number after it, like widget:0.6.</p>
       <div class="sal">${areas.length ? `<div class="sar head"><span>Person</span><span>Area</span><span>Words in a ticket, with commas</span><span></span></div>` : '<p class="sempty">No area added yet.</p>'}${areas.map((a, i) => `<div class="sar" data-i="${i}"><input data-a="who" aria-label="Person" placeholder="Name" value="${esc(a.who)}"><input data-a="area" aria-label="Area" placeholder="Reports" value="${esc(a.area)}"><input data-a="words" aria-label="Words" placeholder="report, dashboard, widget" value="${esc(a.words)}"><button class="sx" data-rma="${i}" aria-label="Remove this row">${li('x', 14)}</button></div>`).join('')}</div>
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+    if (tab === 'ai') {
+      const a = ai ?? st.ai ?? { review: 'opus', quick: 'sonnet', names: '' }, pick = (k: 'review' | 'quick') => `<select data-ai="${k}">${[['opus', 'Opus: the most careful, slower'], ['sonnet', 'Sonnet: fast, good for most changes'], ['haiku', 'Haiku: the fastest, for a first look']].map(([v, t]) => `<option value="${v}"${a[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
+      return `<h3>Reviews and voice</h3><p class="slead">How Cortex reviews pull requests, and the names it should get right when you speak. Reviews are done by Claude on this computer with your Azure DevOps token; nothing is posted until you choose what and press Post.</p>
+        <label class="sf"><span>A full review is done by</span>${pick('review')}<small>Used for “Review this pull request” and for a recheck.</small></label>
+        <label class="sf"><span>A quick review is done by</span>${pick('quick')}<small>Blockers and major problems only.</small></label>
+        <label class="sf"><span>Names to get right when you speak</span><textarea data-ainames rows="7" spellcheck="false" placeholder="One per line, for example:&#10;ServiceNow&#10;CMDB">${esc(a.names)}</textarea><small>Products, projects and people whose names the speech engine gets wrong. A word that sounds like one of these becomes it (“cmdv” becomes CMDB).</small></label>
+        <div class="sa"><button class="act pri" data-saveai ${ai ? '' : 'disabled'}>${busy === 'ai' ? 'Saving…' : 'Save'}</button></div>`
+    }
     const tool = (n: string) => st!.tools?.find((t) => t.name === n), limits: string[] = []
     if (st.tools && tool('Hivemind') && !tool('Hivemind')!.ok) limits.push('Terminals and Works are hidden')
     if (st.tools && tool('Claude Code') && !tool('Claude Code')!.ok) limits.push('Ask cannot answer with AI')
@@ -219,6 +229,7 @@ export function mountSetup(app: HTMLElement): void {
     if ('addroot' in d) { const v = box.querySelector<HTMLInputElement>('[data-newroot]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ roots: [...(st?.folders?.roots.map((r) => r.path) ?? []), v] }, 'roots', 'Folder added'); return }
     if (d.rmroot) { void save({ roots: (st?.folders?.roots ?? []).map((r) => r.path).filter((p) => p !== d.rmroot) }, 'roots', 'Folder removed'); return }
     if ('savework' in d) { void save({ work: box.querySelector<HTMLInputElement>('[data-work]')?.value ?? '' }, 'work'); return }
+    if ('saveai' in d) { if (ai) void save({ ai }, 'ai').then((ok) => { if (ok) { ai = null; draw() } }); return }
     if ('savenotes' in d) { void save({ notes: box.querySelector<HTMLInputElement>('[data-notes]')?.value ?? '' }, 'notes'); return }
     if (d.rm) { void save({ repos: (st?.repos ?? []).map((r) => r.path).filter((p) => p !== d.rm) }, 'repos', 'Folder removed'); return }
     if ('adda' in d) { areas.push({ who: '', area: '', words: '' }); dirtyAreas = true; draw(); box.querySelector<HTMLInputElement>('.sar:last-child input')?.focus(); return }
@@ -231,6 +242,9 @@ export function mountSetup(app: HTMLElement): void {
   const pulse = async () => { if (box.hidden || tab !== 'pc') return; try { const r = await fetch('/api/health', { cache: 'no-store' }); hl = r.ok ? ((await r.json()) as Health) : null; hlBad = !r.ok } catch { hl = null; hlBad = true } if (!box.hidden && tab === 'pc' && !box.querySelector('input:focus')) draw() }
   hlTimer = window.setInterval(() => void pulse(), 5000); void hlTimer
   onLine(() => { connected = true }, () => { connected = false })
+  // the Reviews and voice tab keeps what you change until you save it, so a redraw never loses it
+  const aiEdit = (e: Event) => { const t = e.target as HTMLElement; if (t.dataset.ai === undefined && t.dataset.ainames === undefined) return; const was = !!ai; ai ??= { ...(st?.ai ?? { review: 'opus', quick: 'sonnet', names: '' }) }; if (t.dataset.ai) ai[t.dataset.ai as 'review' | 'quick'] = (t as HTMLSelectElement).value; else ai.names = (t as HTMLTextAreaElement).value; if (!was) box.querySelector<HTMLButtonElement>('[data-saveai]')?.removeAttribute('disabled') }
+  box.addEventListener('input', aiEdit); box.addEventListener('change', aiEdit)
   addEventListener('cortex:health', () => void pulse())
   // a link can open Setup at one tab: /?setup=pc is the health view
   { const q = new URLSearchParams(location.search).get('setup'); if (q !== null) { void show(TABS.some((t) => t[0] === q) ? q : undefined).then(pulse); setTimeout(() => void pulse(), 300) } }

@@ -7,6 +7,7 @@ import { li } from './lucide'
 import { mountCadCard, mountTeamDay } from './cadcard'
 import { esc, h } from './dom'
 import { aosSlot, fillAos, openAosAdd } from './aosadd'
+import { fillReview, reviewSlot } from './review'
 import { myItems, openTicket } from '../core/triage'
 import { agents, copy, focusTerminal, nudgeText, openUrl, reviewPrompt, sendToTerminal, spawnAgent } from '../core/actions'
 import { presenceText } from '../core/metrics'
@@ -23,6 +24,8 @@ export function mountDrawer(parent: HTMLElement) {
   el.addEventListener('click', onClick)
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) closeDrawer() })
   store.on('org', () => { if (cur && !composing) render() })
+  // a link can open one pull request: /?pr=1649 (the first time it is in the list)
+  { const q = new URLSearchParams(location.search).get('pr'); if (q && /^\d{1,9}$/.test(q)) { const off = store.on('org', (o) => { if (o?.prs.some((x) => x.id === q)) { off?.(); openEntity('pr', q) } }) } }
 }
 export function openEntity(kind: EntityKind, id: string, then?: 'review') {
   if (kind === 'item' && !store.get('org')?.items.some((i) => i.id === id) && myItems().some((i) => i.id === id)) return openTicket(id) // assigned to you in TFS but with no PR yet: it lives in Triage
@@ -79,6 +82,7 @@ function prView(o: OrgSnapshot, p: PullRequest): string {
   ${glance(o, 'pr', p.id)}<dl class="kv"><dt>Author</dt><dd>${esc(au)}</dd><dt>Repo</dt><dd>${esc(p.repo)}</dd><dt>Branch</dt><dd>${esc(p.source ?? '—')} → ${esc(p.target ?? '—')}</dd><dt>Open for</dt><dd>${p.ageDays} d</dd>${p.files ? `<dt>Size</dt><dd>${p.files} files${p.add != null ? ` · +${p.add} −${p.del}` : ''}${p.behind ? ` · ${p.behind} behind` : ''}</dd>` : ''}</dl>
   <h3>Reviewers</h3><ul class="rv">${(p.votes ?? []).filter((v) => !v.name.includes('[')).map((v) => `<li><span class="dot ${voteCls(v.vote)}"></span>${esc(v.name)}${v.required ? ' <small>required</small>' : ''}<em class="${voteCls(v.vote)}">${voteTxt(v.vote)}</em>${v.vote === 0 && v.name !== o.me ? `<button class="mini" data-nudge="${esc(v.name)}" title="Send a polite nudge on Teams">Nudge</button>` : ''}</li>`).join('') || '<li class="none">No reviewers</li>'}</ul>
   ${links(o, p, p.workItemId)}
+  ${p.rid ? reviewSlot(p.id) : ''}
   ${au !== '?' ? `<h3>${esc(au.split(' ')[0] ?? au)}'s day · Cadence</h3><div class="cadhost" data-cad="${esc(au)}"></div>` : ''}
   <div class="acts"><button class="act pri" data-review ${p.repoPath ? '' : 'disabled title="This repo is not checked out locally"'}>Ask Claude to review…</button><button class="act" data-reqrev>Request a review…</button>${askBtn(o)}${pend.length ? `<button class="act" data-nudgeall>Nudge all ${pend.length} pending</button>` : ''}${au !== '?' && au !== o.me && fixes(p).length ? `<button class="act" data-nudgeau>Tell ${esc(au.split(' ')[0] ?? au)} what to fix</button>` : ''}</div><div class="composer" hidden></div>`
 }
@@ -127,7 +131,7 @@ function render() {
   else { const it = o.items.find((x) => x.id === cur!.id); if (it) body = itemView(o, it) }
   const html = `<button class="x" data-close aria-label="Close">${li('x', 16)}</button>${body}<div class="toast" role="status"></div>`, key = cur.kind + ':' + cur.id
   if (key !== shown || el.hidden) { shown = key; el.replaceChildren(); el.scrollTop = 0 }
-  patch(el, html); fillAos(el)
+  patch(el, html); fillAos(el); fillReview(el)
   el.querySelectorAll<HTMLElement>('[data-cad]').forEach((h) => { if (!h.firstChild) mountCadCard(h, h.dataset.cad!) })
   el.querySelectorAll<HTMLElement>('[data-cadteam]').forEach((h) => { if (!h.firstChild) mountTeamDay(h, h.dataset.cadteam!.split('|').filter(Boolean)) })
 }

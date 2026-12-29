@@ -42,7 +42,8 @@ const CONNS = [
     { k: 'tfs', at: 'settings', label: 'Address of your project', ph: 'https://dev.azure.com/company/Project', url: true, fix: (v) => azAddress(v), help: 'Paste any link from Azure DevOps or TFS: the project page, a pull request or a ticket. Cortex keeps the part it needs' },
     { k: 'token', at: 'tfs.json', secret: true, label: 'Personal access token', help: 'Press “Open the token page”, New Token, and tick Code (read & write), Work Items (read & write) and Build (read). Choose the longest expiry you are allowed: when it ends, Cortex tells you here' },
     { k: 'insecure', at: 'tfs.json', check: true, label: 'Trust this server’s own certificate', help: 'Only for a server of your company whose certificate this computer does not know. With it on, the server is not checked, so use it on the company network only' },
-    { k: 'url', at: 'hub.json', label: 'Review hub address (optional)', ph: 'http://server:4400', url: true, help: 'Only when your team runs Lead Review Hub for AI reviews. Leave empty to read pull requests straight from Azure DevOps' },
+    { k: 'use', at: 'hub.json', check: true, label: 'Use a Lead Review Hub instead', help: 'Off: Cortex reads pull requests straight from Azure DevOps and reviews them itself with Claude on this computer; nothing else is needed. On: both come from the hub below' },
+    { k: 'url', at: 'hub.json', label: 'Review hub address (only with the switch above)', ph: 'http://server:4400', url: true, help: 'Only when your team runs Lead Review Hub and you switched it on above' },
     { k: 'email', at: 'hub.json', label: 'Your work email, for the review hub (optional)', ph: 'you@company.com', help: 'Picks your account on the sign-in page of a shared hub' }],
     open: () => { const u = azTokens(S.urls.tfs || ''); return u ? { label: 'Open the token page', url: u } : { label: 'Open the token page', hint: 'Enter the address above first.' } } },
   { id: 'cadence', name: 'Cadence', what: 'Your day plan and time log, and the team’s days', sw: true, fields: [
@@ -88,12 +89,15 @@ export async function setupState(deps, check = false) {
     const open = typeof c.open === 'function' ? c.open(read(c.id + '.json', {})) : (c.open ?? null)
     return { id: c.id, name: c.name, icon: c.icon || '', what: c.what, note: c.note || '', sw: !!c.sw, on, fields, open: open && (open.url || open.hint) ? { label: String(open.label || 'Open in browser'), ...(open.url ? { url: String(open.url) } : {}), ...(open.hint ? { hint: String(open.hint) } : {}) } : null, capture: !!c.capture, ...(st ? { ok: !!st.ok, idle: !!st.idle && !st.ok, text: String(st.text || '').slice(0, 220) } : {}) }
   }))
-  return { ok: true, fresh, done: !!S.done, profile: S.profile, conns, repos: S.repos.map((p) => ({ path: p, ok: isDir(p) })), areas: Array.isArray(S.areas) ? S.areas : [], notes: String(S.notes || ''), folders: { roots: (ENV_ROOTS ? ENV_ROOTS.split(':').filter(Boolean) : S.roots.length ? S.roots : DEF_ROOTS).map((p) => ({ path: p, ok: isDir(p) })), work: ENV_WORK || S.work || DEF_WORK, own: S.roots.length > 0, fixed: !!(ENV_ROOTS || ENV_WORK) }, tools: check ? await deps.tools() : undefined, dir: DIR }
+  let names = ''; try { names = readFileSync(path.join(DIR, 'drive', 'words.txt'), 'utf8').trim() } catch { /* no list yet */ }
+  return { ok: true, fresh, done: !!S.done, profile: S.profile, ai: { review: S.ai?.review || 'opus', quick: S.ai?.quick || 'sonnet', names }, conns, repos: S.repos.map((p) => ({ path: p, ok: isDir(p) })), areas: Array.isArray(S.areas) ? S.areas : [], notes: String(S.notes || ''), folders: { roots: (ENV_ROOTS ? ENV_ROOTS.split(':').filter(Boolean) : S.roots.length ? S.roots : DEF_ROOTS).map((p) => ({ path: p, ok: isDir(p) })), work: ENV_WORK || S.work || DEF_WORK, own: S.roots.length > 0, fixed: !!(ENV_ROOTS || ENV_WORK) }, tools: check ? await deps.tools() : undefined, dir: DIR }
 }
 /** One change from the page. Returns { ok, why?, restart? }: restart when the bridge reads that value only at its start. */
 export function setupSave(j) {
   let restart = false
   if (j.profile) S.profile = { name: clean(j.profile.name, 60), org: clean(j.profile.org, 60) }
+  // who does the reviews, and the names voice should get right (kept one per line in drive/words.txt, where the listening part reads them)
+  if (j.ai && typeof j.ai === 'object') { const m = (v, d) => ['opus', 'sonnet', 'haiku'].includes(v) ? v : d; S.ai = { review: m(j.ai.review, 'opus'), quick: m(j.ai.quick, 'sonnet') }; if (typeof j.ai.names === 'string') { try { mkdirSync(path.join(DIR, 'drive'), { recursive: true }); writeFileSync(path.join(DIR, 'drive', 'words.txt'), [...new Set(j.ai.names.split('\n').map((x) => clean(x, 40)).filter(Boolean))].slice(0, 200).join('\n') + '\n') } catch { return { ok: false, why: 'The list of names could not be saved.' } } } }
   if (j.notes !== undefined) S.notes = clean(j.notes, 600) // what the planner should know about your projects, in your words
   if (j.done !== undefined) S.done = j.done === true
   if (Array.isArray(j.repos)) { const l = [...new Set(j.repos.map((p) => clean(p, 400).replace(/\/+$/, '')))].filter(Boolean).slice(0, 40), bad = l.find((p) => !isDir(p)); if (bad) return { ok: false, why: `“${bad}” is not a folder on this computer. Give the full path, for example /home/you/projects/app.` }; S.repos = l; restart = true }

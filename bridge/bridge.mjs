@@ -10,7 +10,7 @@
 // Binds 127.0.0.1 only. Nothing is sent anywhere. Commit subjects and file names stay on this machine.
 import { connAbout, connCheck, connDefs, connForget, connRows } from './connections/index.mjs'
 import { kekaLeave, kekaForget } from './connections/keka.mjs'
-import { connectConfirm, connectCookie, connectPending, connectStart, connectStatus, isOn, profile, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
+import { connectConfirm, connectCookie, connectPending, connectStart, connectStatus, isOn, profile, settings, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -21,6 +21,7 @@ import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
 import { tfsInit, tfsKinds, tfsNew, tfsRoute } from './tfs.mjs'
 import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
+import { ownReview, reviewBrief, reviewDetail, reviewInit, reviewLoad } from './review.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { statfs, readFile, stat, writeFile, readdir, open, mkdir } from 'node:fs/promises'
@@ -269,7 +270,8 @@ const LRH_DB = process.env.LRH_DB || path.join(os.homedir(), '.lead-review-hub',
 // Shared hub: ~/.cortex/hub.json = {"url": "http://server:4400", "cookie": "<your session cookie after signing in there>"}  (or env LRH_URL / LRH_COOKIE)
 async function hubCfg() {
   if (process.env.LRH_URL) return { url: process.env.LRH_URL.replace(/\/$/, ''), cookie: process.env.LRH_COOKIE || '', remote: true }
-  try { const j = JSON.parse(await readFile(CDIR + '/hub.json', 'utf8')); if (j.url) return { url: String(j.url).replace(/\/$/, ''), cookie: String(j.cookie || '').trim(), email: String(j.email || '').trim(), remote: true } } catch {}
+  // a hub is used only when its address is there AND its switch is on: without the switch, Cortex reads Azure DevOps and reviews by itself
+  try { const j = JSON.parse(await readFile(CDIR + '/hub.json', 'utf8')); if (j.url && j.use === true) return { url: String(j.url).replace(/\/$/, ''), cookie: String(j.cookie || '').trim(), email: String(j.email || '').trim(), remote: true } } catch {}
   return { url: 'http://127.0.0.1:4317', cookie: '', remote: false }
 }
 // Signing in to the shared hub: it uses a company sign-in page that only asks you to pick an account (no password). With {"email": "..."} in hub.json the bridge picks it by itself, and again whenever the session ends.
@@ -334,7 +336,7 @@ const cut = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n)
 export async function prDetail(id) {
   const az = await azure(); if (!az?.ok) return { ok: false, error: az?.error || 'Pull requests could not be read.' }
   const p = (az.prs || []).find((x) => String(x.id) === String(id)); if (!p) return { ok: false, error: `Pull request ${cut(id, 12)} is not among the open ones. It may be merged, closed or a draft.` }
-  if (az.src === 'azure') { const x = await azDirectDetail(p); return { ok: true, pr: { ...p, description: x.description, threadList: x.threads, review: null } } }
+  if (az.src === 'azure') { const x = await azDirectDetail(p); return { ok: true, pr: { ...p, description: x.description, threadList: x.threads, review: (await usesHub()) ? null : await reviewDetail(p) } } }
   const base = `/api/prs/${encodeURIComponent(p.rid)}/${p.id}`, none = { ok: false, json: null }
   const [d, th] = await Promise.all([hubReq('GET', base).catch(() => none), hubReq('GET', base + '/threads').catch(() => none)])
   // the hub's own answer for this one pull request is newer than the list, and is there also when the list is read from the hub's file
@@ -366,6 +368,8 @@ async function reviewFor(id, rid) {
 const planOf = (j) => ({ stale: !!j.stale, vote: [10, 5, 0, -5, -10].includes(j.currentVote) ? j.currentVote : 0, suggested: [10, 5, 0, -5, -10].includes(j.suggestedVote) ? j.suggestedVote : null, me: cut(j.me?.name, 80),
   items: (j.items || []).map((i) => ({ key: cut(i.key, 40), sev: cut(i.severity, 12).toUpperCase(), title: cut(i.title, 240), where: i.file ? cut(i.file, 200) + (i.line ? ':' + i.line : '') : '', inline: !!i.inline, outdated: !!i.outdated, posted: !!i.alreadyPosted, state: i.state === 'keep' ? 'keep' : '', text: cut(i.content, 3000) })),
   resolve: (j.resolve || []).map((x) => ({ key: cut(x.key, 60), kind: cut(x.kind, 12), title: cut(x.title, 240), text: cut(x.content, 3000), done: !!x.alreadyResolved })) })
+/** Who reviews: the hub when one is switched on (or runs on this computer), otherwise Cortex itself (review.mjs). */
+const usesHub = async () => (await hubCfg()).remote || existsSync(LRH_DB)
 export const hubReview = {
   async start(id, mode) {
     const a = await prFor(id); if (!a.p) return { ok: false, why: a.why }
@@ -396,13 +400,16 @@ export const hubReview = {
     return { ok: true, results: r.json.results.map((x) => ({ key: cut(x.key, 60), ok: !!x.ok, why: cut(x.error || x.skipped, 300) })), url: pv.url }
   },
 }
+/** The review of a pull request, whoever does it: the same seven things either way. */
+export const review = Object.fromEntries(['start', 'state', 'cancel', 'mark', 'adopt', 'preview', 'post'].map((k) => [k, async (...a) => ((await usesHub()) ? hubReview : ownReview)[k](...a)]))
+reviewInit({ find: (id) => prFor(id), changed: () => { azCache.at = 0 }, model: (mode) => settings().ai?.[mode === 'quick' ? 'quick' : 'review'] })
 export async function azure() {
   if (azCache.data && Date.now() - azCache.at < 20000) return azCache.data
   const hc = await hubCfg(); if (hc.remote) return azureRemote(hc)
   let DatabaseSync
   try { ({ DatabaseSync } = await import('node:sqlite')) } catch { return { ok: false, error: 'This Node has no node:sqlite (needs Node 22.5 or newer).' } }
   // no review hub on this computer: straight from Azure DevOps with your own token
-  try { await stat(LRH_DB) } catch { const d = await azDirect(); azCache = { at: Date.now(), data: d.ok ? d : null }; return d }
+  try { await stat(LRH_DB) } catch { const d = await azDirect(); if (d.ok) { await reviewLoad(); for (const p of d.prs) p.review = reviewBrief(p) } azCache = { at: Date.now(), data: d.ok ? d : null }; return d }
   const db = new DatabaseSync(LRH_DB, { readOnly: true })
   try {
     const set = Object.fromEntries(db.prepare('select key,value from settings').all().map((r) => [r.key, r.value]))
@@ -590,7 +597,7 @@ const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idl
   else if (j.do === 'answer' && S.ask?.id === j.id) S = j.yes ? { ...S, phase: 'done', ask: null, say: 'Done', steps: [...S.steps, { text: S.ask.text, state: 'done' }] } : { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   else if (j.do === 'stop') S = { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   return { ok: true, ...S } } } })() : null
-workInit({ review: hubReview, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
+workInit({ review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
 /** Something a job wants you to know now: it joins the other notifications on the desktop, and rings a paired phone that has Work on. */
 async function noteNow(e) {
   const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
@@ -599,7 +606,7 @@ async function noteNow(e) {
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
 // one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
 driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
-void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review: hubReview, reviewOn: async () => isOn('azure') && !(await hubStatus()).direct, prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
+void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
 const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
@@ -827,6 +834,18 @@ http.createServer(async (req, res) => {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 16000) break }
       return send(res, 200, await jobsDo(JSON.parse(body || '{}')))
+    }
+    // the review of a pull request from the desktop: start, stop, keep or drop a finding, see what would be posted, and post. Only pages of this app can send the header,
+    // and posting (the one thing that writes to Azure) also needs confirm: true, which the page sends only from the button on the screen that lists what will be posted
+    if (pth === '/api/review' && req.method === 'POST') {
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+      let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break } let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, why: 'Not understood.' }) }
+      const pr = String(j.pr ?? ''), rid = j.rid; if (!/^\d{1,9}$/.test(pr)) return send(res, 200, { ok: false, why: 'Which pull request?' })
+      const r = j.do === 'start' ? await review.start(pr, j.mode) : j.do === 'cancel' ? await review.cancel(pr, rid) : j.do === 'mark' ? await review.mark(pr, rid, j.fid, j.state || '') : j.do === 'adopt' ? await review.adopt(pr, rid, j.sid) : j.do === 'preview' ? await review.preview(pr, rid)
+        // reading the change and reviewing by hand is Cortex's own; with a review hub switched on, that is done on the hub's page
+        : ['changes', 'manual', 'note', 'unnote', 'reply', 'resolve'].includes(j.do) ? ((await usesHub()) ? { ok: false, why: 'With a review hub switched on, read and comment on its page. Switch it off in Setup, Connections, Azure DevOps to do it here.' } : j.do === 'changes' ? await ownReview.changes(pr) : j.do === 'manual' ? await ownReview.manual(pr) : j.do === 'note' ? await ownReview.note(pr, j) : j.do === 'unnote' ? await ownReview.unnote(pr, rid, j.fid) : j.do === 'reply' ? await ownReview.reply(pr, j.tid, j.text) : await ownReview.resolve(pr, j.tid, j.open === true))
+        : j.do === 'post' ? (j.confirm === true ? await review.post(pr, rid, j.keys, j.vote ?? null) : { ok: false, why: 'Posting needs your press on the screen that shows what will be posted.' }) : { ok: false, why: 'Not something a review can do.' }
+      return send(res, 200, r)
     }
     // is everything that has to run, running? Read only: the service itself, the pages connected to it, the eyes and hands, live control and the AI program
     if (pth === '/api/health' && req.method === 'GET') {

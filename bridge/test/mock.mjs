@@ -4,7 +4,7 @@ export function mock(dir) {
   let next = 60001; const made = [], log = (x) => appendFileSync(dir + '/requests.log', x + '\n')
   const KNOWN = { 37101: { 'System.Title': 'Login page keeps spinning', 'System.WorkItemType': 'Bug', 'System.State': 'Active', 'System.AreaPath': 'Proj\\Frontend', 'System.IterationPath': 'Proj\\Sprint 42', 'System.Description': '<div>It spins after the second try</div>' }, 37200: { 'System.Title': 'Export report as PDF', 'System.WorkItemType': 'User Story', 'System.State': 'New', 'System.AreaPath': 'Proj\\Reports', 'System.IterationPath': 'Proj\\Sprint 43' } }
   // the pretend hub's reviews: review 5 of pull request 722 is done; one started here is review 6, working until it is read three times; review 77 is of another pull request
-  const H = { tri: { F3: { state: 'drop' } }, mine: [], active: null, reads: 0, posts: [] }
+  const H = { tri: { F3: { state: 'drop' } }, mine: [], active: null, reads: 0, posts: [], az: { reads: [], threads: [], votes: [], replies: [], status: [] } }
   const F5 = [{ id: 'F2', severity: 'MINOR', title: 'Unused import', file: 'src/cart/a.js', line: 2 }, { id: 'F3', severity: 'MAJOR', title: 'DROPPED-BY-THE-LEAD' }, { id: 'F1', severity: 'BLOCKER', title: 'Total is wrong with two coupons', file: 'src/cart/total.js', line: 41, failure: 'Two coupons give a negative total.', fix: 'Clamp at zero.' }]
   const findings = () => [...F5, ...H.mine].map((f) => ({ ...f, triage: { state: H.tri[f.id]?.state || null, azureThreadId: H.tri[f.id]?.thread || null, custom: !!f.custom }, anchor: { state: f.id === 'F2' ? 'changed' : 'ok' } }))
   const rev = () => ({ active: H.active && ['queued', 'running'].includes(H.active.status) ? { id: 6, status: H.active.status, phase: H.active.phase, mode: H.active.mode } : null, last: { id: 5, status: 'done', verdict: 'CHANGES_REQUESTED', counts: { BLOCKER: 1, MAJOR: 0, MINOR: 1 } } })
@@ -43,6 +43,16 @@ export function mock(dir) {
         pr(901, 'Cart total is wrong', 'jay-1', { mergeStatus: 'conflicts', reviewers: [who('me-1', 'Test Lead', { vote: 0, isRequired: true }), who('g-1', 'Dev Team', { vote: 0, isContainer: true }), who('asha-1', 'Asha Rao', { vote: 10 })] }),
         pr(902, 'Draft: new header', 'jay-1', { isDraft: true }), pr(903, 'My own change', 'me-1', { reviewers: [who('asha-1', 'Asha Rao', { vote: -5 })] })] })
       const c = (id, content, x) => ({ author: who(id, id === 'me-1' ? 'Test Lead' : 'Jay Shah'), content, commentType: 'text', ...x })
+      // what a review of 901 reads (the commits it compares, the files, their text before and after) and what it may write (a comment thread, your vote): both are kept to be asked about
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/iterations') return J(200, { value: [{ id: 1, commonRefCommit: { commitId: 'base1' }, sourceRefCommit: { commitId: 'c901' } }] })
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/iterations/1/changes') return J(200, { changeEntries: [{ changeType: 'edit', item: { path: '/src/cart/total.js' } }, { changeType: 'add', item: { path: '/src/cart/util.js' } }, { changeType: 'edit', item: { path: '/package-lock.json' } }, { changeType: 'edit', item: { path: '/src', isFolder: true } }] })
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/items') { const f = u.searchParams.get('path'), v = u.searchParams.get('versionDescriptor.version'); H.az.reads.push(f + '@' + v)
+        return f === '/src/cart/total.js' ? J(200, { path: f, content: v === 'base1' ? 'export const total = (l) =>\n  round(sum(l))\n' : 'export const total = (l) =>\n  round(round(sum(l)))\n' }) : f === '/src/cart/util.js' && v === 'c901' ? J(200, { path: f, content: 'export const unused = 1\n' }) : J(404, {}) }
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/threads' && q.method === 'POST') { const x = JSON.parse(b); H.az.threads.push(x); return J(200, { id: 500 + H.az.threads.length }) }
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/reviewers/me-1' && q.method === 'PUT') { H.az.votes.push(JSON.parse(b).vote); return J(200, { id: 'me-1', vote: JSON.parse(b).vote }) }
+      if (p === '/Org/_apis/git/az-written') return J(200, H.az)
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/threads/1/comments' && q.method === 'POST') { H.az.replies.push(JSON.parse(b).content); return J(200, { id: 3 }) }
+      if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/threads/1' && q.method === 'PATCH') { H.az.status.push(JSON.parse(b).status); return J(200, { id: 1 }) }
       if (p === '/Org/pid-1/_apis/git/repositories/r9/pullRequests/901/threads') return J(200, { value: [
         { id: 1, status: 'active', lastUpdatedDate: '2026-12-22T10:00:00Z', threadContext: { filePath: '/src/cart/total.js', rightFileStart: { line: 41 } }, comments: [c('me-1', 'Rounding is done twice here.'), c('jay-1', 'Will fix.')] },
         { id: 2, status: 'fixed', lastUpdatedDate: '2026-12-21T10:00:00Z', comments: [c('jay-1', 'Renamed the helper.')] },
