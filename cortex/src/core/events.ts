@@ -15,7 +15,10 @@ function wire(type: string): void {
 function start(): void {
   if (es || failed) return
   try { es = new EventSource('/api/events') } catch { failed = true; errors.forEach((f) => f()); return }
-  es.onopen = () => opens.forEach((f) => f()); es.onerror = () => errors.forEach((f) => f())
+  // The browser reconnects by itself only after a line that was open broke. When the answer was not a stream at all (the app says 502 while the bridge restarts),
+  // it closes the line for good: this page then heard nothing more, and the microphone never opened again. So a line that is closed is opened anew, every 3 s until it holds.
+  const mine = es; es.onopen = () => opens.forEach((f) => f())
+  es.onerror = () => { errors.forEach((f) => f()); if (mine.readyState === 2 && es === mine) { es = null; wired.clear(); setTimeout(start, 3000) } }
   for (const t of subs.keys()) wire(t)
 }
 /** Hear one kind of event from the bridge. Returns a function that stops listening. */

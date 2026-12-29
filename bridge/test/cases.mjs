@@ -668,4 +668,7 @@ export default [
         writeFileSync(file, '{"token":"some-old-token"}'); az.azFresh(); const bad = await az.azCheck(), l = await az.azDirect(); if (bad.ok || !/refused the token/.test(bad.text) || l.ok || !/refused the token/.test(l.error)) return 'a token that is refused was not named as the reason: ' + JSON.stringify([bad, l]).slice(0, 300)
       } finally { if (was === undefined) delete process.env.CORTEX_TFS_FILE; else process.env.CORTEX_TFS_FILE = was }
     } },
+  { name: 'one way in: a request for the screen that reaches the planner is handed to screen control, and no job is made',
+    say: 'open the downloads page in the browser and scroll to the end', fixed: true, form: F({ act: 'none', screen: 'open the downloads page in the browser and scroll to the end' }), expect: { say: /Doing that on your screen/ },
+    async check(t, r) { const d = await fetch(t.url + '/api/drive').then((x) => x.json()); await t.bridge('/api/drive', { do: 'stop' }); const e = await fetch(t.url + '/api/drive').then((x) => x.json()); if (r.job || !r.screen || d.task !== 'open the downloads page in the browser and scroll to the end') return 'it did not reach screen control: ' + JSON.stringify({ r, task: d.task }).slice(0, 300); if (e.phase === 'waiting' || e.phase === 'running') return 'it could not be stopped again' } },
 ]

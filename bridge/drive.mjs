@@ -149,7 +149,8 @@ async function judge(c, r, el) {
   // holds no word for sending, deleting, paying, signing in or going on with something is an ordinary click, and no model is asked. Everything else is judged from the picture
   const h = el?.here; if (h?.secure || h && SECRET.test(h.text || '')) return { v: 'NEVER', why: 'that is for a password or code' }
   // only when that real name agrees with what the click was meant for: a page can have things lying unseen over what you see, and those say nothing about the visible target
-  const plain = h && (h.text || '').trim().length > 1 && !GUARDED.test(h.app || '') && !RISK.test(h.text) && !CONFIRM.test(h.text)
+  // and only for one control, not for a whole bar, list or page that merely holds the words somewhere (its text is cut short, so a word that matters may be missing from it)
+  const plain = h && (h.text || '').trim().length > 1 && h.text.length <= 90 && !/^AX(Group|MenuBar|Menu|WebArea|Window|ScrollArea|List|Table|Outline|Toolbar|SplitGroup|TabGroup|Browser|Application|Unknown)$/.test(h.role) && !GUARDED.test(h.app || '') && !RISK.test(h.text) && !CONFIRM.test(h.text)
   if (plain && c.do === 'click' && c.button !== 'right' && !strong && h.match >= 0.5) return { v: 'OK', by: 'control' }
   // typing (without Enter) into a field that macOS names, that is not for a password or a code, in an ordinary app: a draft, which is not sent by typing it
   if (plain && c.do === 'type' && !enterish(c) && /^AX(TextField|TextArea|ComboBox|SearchField)$/.test(h.role)) return { v: 'OK', by: 'control' }
@@ -365,6 +366,23 @@ export function fixNames(text) {
   }
   return w.join('')
 }
+// ---- one way in ----
+// What you say in live control is not always for the screen: "what is the update on 37101", "review pr 722", "create a bug for this" are work for the same planner Ask uses.
+// A sentence that names such work goes there first; the planner starts the job, answers, or hands it back to the screen. Everything else goes straight to the screen, with no wait.
+let router = null
+/** The bridge hands in the planner: (text, { spoken }) => what Ask's planner answers. */
+export const driveRouter = (f) => { router = f }
+const WORKISH = /\b(\d{4,6}|prs?|pull requests?|reviews?|recheck|tfs|tickets?|work ?items?|bugs?|user stor(?:y|ies)|agents? ?os|squad|investigat\w+|update (?:on|for|of)|status (?:of|on)|progress (?:on|of)|analysis|branch(?:es)?|claude|dev server|works|day sync|stand ?up|asking for|message (?:to|for)|tell (?!me\b)[a-z]+ (?:that|to))\b/i
+async function routed(t, typed) {
+  const me = live, t0 = Date.now(); me.busy = true; S = { ...fresh(), phase: 'running', task: t, mode: 'drive', from: typed ? 'you' : 'voice', started: t0, thinking: true }; tell(now()); let r
+  try { r = await router(t, { spoken: !typed }) } catch (e) { r = { ok: false, why: String(e?.message || e).slice(0, 200) } } finally { me.busy = false }
+  if (live !== me) return; log('routed', { text: t.slice(0, 160), to: r?.screen ? 'screen' : r?.none ? 'screen (not work)' : r?.job ? 'job' : 'answer', ms: Date.now() - t0 })
+  // not work after all: it is for the screen, as it would have been without the detour. When the planner chose the screen itself, it has started there already
+  if (r?.screen) return; if (!r || r.none) { S = fresh(); return void startDrive({ task: t, from: typed ? 'you' : 'voice' }) }
+  const text = String(r.job ? `${r.say || 'Here is what I will do'} ${r.job.title}` : r.say || r.why || 'I could not work that out.').slice(0, 900)
+  me.last = me.spoke = Date.now(); me.log.push(t.slice(0, 120)); push({ phase: 'done', thinking: false, say: text, took: Date.now() - t0 }); voice(text)
+  write('history.json', [{ at: t0, task: t, mode: 'ask', from: typed ? 'you' : 'voice', phase: 'done', say: text, took: Date.now() - t0, looks: 0, ms: 0, steps: [] }, ...read('history.json', [])].slice(0, 50))
+}
 /** One thing you said or typed while live control is on. */
 export function say(text, by = 'voice') {
   if (!live) return log('heard', { by, text: String(text || '').slice(0, 200), did: 'dropped: live control is off' }); const raw = (by === 'voice' ? fixNames(String(text || '').replace(/["“”]/g, '')) : String(text || '')).trim().slice(0, 500), bare = raw.replace(WAKE, '').replace(LEAD, '').replace(/[.!,?\s]+$/, '').trim(), typed = by !== 'voice'; let t = typed ? raw : forMe(raw); live.ear = 'on'
@@ -384,8 +402,12 @@ export function say(text, by = 'voice') {
   if (!t) { live.used = false; return tell(now()) }
   if (a) return a.done(k === 'allow' ? 'no' : 'yes', t)
   if (run) { run.note = run.note ? `${run.note}. Then: ${t}` : t; return tell(now()) }
+  // a sentence that starts with a plain screen verb is for the screen even when it names a review or a ticket ("click the review tab")
+  if (router && WORKISH.test(t) && !/^(?:please )?(?:click|tap|press|scroll|type|play|pause|close|switch|go back|select|hover|drag|zoom)\b/i.test(t) && !instant(t)) return void routed(t, typed)
   void startDrive({ task: t, from: typed ? 'you' : 'voice' })
 }
+/** For the health view: is live control on, what the microphone is doing, and what was heard last. */
+export const driveHealth = () => ({ live: live ? { ear: live.ear, why: live.why, heard: live.heard, mute: live.mute, last: live.last } : null, busy: !!run, last: read('history.json', [])[0] || null, speak: opt.speak, model: opt.model })
 export async function liveOn() {
   if (live) return driveState(); if (run) stopDrive('Live control started.'); const o = await deskOpen(); if (!o.ok) { log('live refused', { why: o.why }); return { ok: false, why: WHY[o.why] || 'DeskDive did not start: ' + o.why } }
   log('live on'); write('live.json', { on: true, at: Date.now() }); clearTimeout(idle); const me = live = { mute: false, ear: 'off', why: '', heard: '', used: true, log: [], looks: 0, last: Date.now(), brain: null, check: claude(MODELS.fast, CHECK), how: '', busy: false }

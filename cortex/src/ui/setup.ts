@@ -2,6 +2,7 @@ import { esc as escText, h } from './dom'
 import { li } from './lucide'
 import { setModules } from '../core/triage'
 import { postJson } from '../core/http'
+import { onLine } from '../core/events'
 
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
@@ -18,9 +19,15 @@ const ICON: Record<string, string> = { azure: 'pr', tfs: 'items', cadence: 'cale
 /** "asset, ci:0.7" to the words the suggestions use. */
 const toModules = (l: Area[]) => l.map((a) => ({ owner: a.who, name: a.area || a.who, kw: a.words.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(.*?):\s*(0?\.\d+|1)$/.exec(x); return m ? { w: m[1]!.trim().toLowerCase(), wt: Number(m[2]) } : { w: x.toLowerCase(), wt: 1 } }) }))
 
+/** What /api/health says: is everything that has to run, running. */
+type Health = { now: number; service: { pid: number; started: number; code: number; stale: boolean; node: string }; pages: number; screen: { engine: string; running: boolean; built: boolean; ready: string; why: string; shot: { at: number; ms: number; ok: boolean; why: string } | null }; voice: { ear: string; why: string; heard: string; mute: boolean; last: number } | null; busy: boolean; last: { at: number; task: string; phase: string; say: string; took: number } | null; ai: { ok: boolean; version?: string; why?: string } | null }
+const ago = (t: number, now: number) => { const s = Math.max(0, Math.round((now - t) / 1000)); return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago` }
+const EAR: Record<string, string> = { on: 'Listening', hear: 'Hearing you', text: 'Writing what it heard', off: 'Microphone is closed', load: 'Loading the speech engine' }
+
 export function mountSetup(app: HTMLElement): void {
   const box = h('section', 'setov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Setup'); app.append(box)
   let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
+  let hl: Health | null = null, hlBad = false, hlTimer = 0, connected = true // the health view: what the service said last, and whether this page's own event line is open
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
   const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['pc', 'This computer', 'term']] as const
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
@@ -98,7 +105,22 @@ export function mountSetup(app: HTMLElement): void {
     const tool = (n: string) => st!.tools?.find((t) => t.name === n), limits: string[] = []
     if (st.tools && tool('Hivemind') && !tool('Hivemind')!.ok) limits.push('Terminals and Works are hidden')
     if (st.tools && tool('Claude Code') && !tool('Claude Code')!.ok) limits.push('Ask cannot answer with AI')
-    return `<h3>This computer</h3><p class="slead">The programs Cortex uses here. One that is missing only switches off the part that needs it.</p>
+    // one row of the health view: a name, what is true now in plain words, and a short state
+    const row = (ok: boolean | null, name: string, text: string, pill: string, extra = '') => `<div class="sr${ok === false ? ' bad' : ''}"><i>${li(ok === false ? 'alert' : ok === null ? 'circle' : 'check-circle', 16)}</i><span class="st"><b>${esc(name)}</b><small>${esc(text)}</small></span>${extra}<em class="sp ${ok === false ? 'bad' : ok ? 'ok' : ''}">${esc(pill)}</em></div>`
+    const health = () => {
+      if (!hl) return hlBad ? row(false, 'Cortex service', 'The helper program on this computer does not answer. Close Cortex and open it again.', 'Not answering') : '<p class="sempty">Checking…</p>'
+      const v = hl.service, sc = hl.screen, sh = sc.shot, vo = hl.voice, n = hl.now
+      return [
+        v.stale ? row(false, 'Cortex service', `It started ${ago(v.started, n)}, and its code was changed ${ago(v.code, n)}: it is still running the older code. Restart it to load the changes.`, 'Old code', `<button class="act" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart'}</button>`) : row(true, 'Cortex service', `Started ${ago(v.started, n)}, running the current code.`, 'Running'),
+        row(connected && hl.pages > 0, 'Live updates to this window', connected ? `Connected. ${hl.pages === 1 ? 'This is the only window' : hl.pages + ' windows are'} listening.` : 'This window lost its line to the service, so it does not hear about changes, and the microphone will not open. Close Cortex and open it again.', connected ? 'Connected' : 'Lost'),
+        row(sc.ready === 'ok' ? true : sc.ready === 'off' ? null : false, 'Seeing and working the screen', sc.ready === 'ok' ? `${sc.engine}.${sh ? sh.ok ? ` The last picture of the screen took ${sh.ms < 1000 ? sh.ms + ' ms' : (sh.ms / 1000).toFixed(1) + ' s'}, ${ago(sh.at, n)}.` : ` The last picture failed ${ago(sh.at, n)}: ${sh.why}` : ' No picture taken since the service started.'}` : sc.why || 'Screen control is switched off.', sc.ready === 'ok' ? sh && !sh.ok ? 'Picture failed' : sh && sh.ms > 1500 ? 'Slow' : 'Ready' : sc.ready === 'off' ? 'Off' : 'Needs attention'),
+        row(vo ? vo.ear !== 'off' || vo.mute : null, 'Voice control', vo ? `${vo.mute ? 'Paused by you' : EAR[vo.ear] || vo.ear}${vo.ear === 'off' && vo.why ? ': ' + vo.why : ''}.${vo.heard ? ` Last heard: “${vo.heard.slice(0, 80)}”.` : ''}` : 'Live control is off. Turn it on from the screen button to speak to Cortex.', vo ? vo.mute ? 'Paused' : vo.ear === 'off' ? 'Mic closed' : 'On' : 'Off'),
+        row(hl.ai ? hl.ai.ok : null, 'Claude on this computer', hl.ai ? hl.ai.ok ? `Claude Code ${hl.ai.version || ''} answers.` : hl.ai.why || 'It did not answer.' : 'Not checked yet.', hl.ai ? hl.ai.ok ? 'Ready' : 'Missing' : '…'),
+        hl.last ? row(/^(done|idle)$/.test(hl.last.phase) ? true : hl.last.phase === 'failed' ? false : null, 'Last request on the screen', `“${hl.last.task}” ${ago(hl.last.at, n)}: ${hl.last.phase}${hl.last.took ? ` in ${(hl.last.took / 1000).toFixed(1)} s` : ''}.`, hl.busy ? 'Working now' : hl.last.phase) : '',
+      ].join('')
+    }
+    return `<h3>This computer</h3><h4 class="sh4">Is everything running</h4><p class="slead">What Cortex needs to be running right now, checked every few seconds while this is open.</p><div class="srl" data-health>${health()}</div>
+      <h4 class="sh4">Programs</h4><p class="slead">The programs Cortex uses here. One that is missing only switches off the part that needs it.</p>
       ${limits.length ? `<p class="snote">${li('alert', 14)} Without them on this computer: ${esc(limits.join('; '))}. Everything else — pull requests and reviews, tickets, the team, your day — works as usual.</p>` : ''}
       <div class="srl">${st.tools ? st.tools.map((t) => `<div class="sr${t.ok || t.optional ? '' : ' bad'}"><i>${li(t.ok ? 'check-circle' : t.optional ? 'circle' : 'alert', 16)}</i><span class="st"><b>${esc(t.name)}${t.optional && !t.ok ? ' <u class="sopt">optional</u>' : ''}</b><small>${esc(t.fix || t.what)}</small></span><em class="sp ${t.ok ? 'ok' : t.optional ? '' : 'bad'}">${esc(t.text)}</em></div>`).join('') : '<p class="sempty">Checking…</p>'}</div>`
   }
@@ -184,7 +206,7 @@ export function mountSetup(app: HTMLElement): void {
       tab = WIZ[Math.min(stepAt() + 1, WIZ.length - 1)]!; bad = ''; note = ''; sure = ''; return draw()
     }
     if ('back' in d) { tab = WIZ[Math.max(stepAt() - 1, 0)]!; bad = ''; note = ''; sure = ''; return draw() }
-    if (d.tab) { tab = d.tab; bad = ''; note = ''; sure = ''; return draw() }
+    if (d.tab) { tab = d.tab; bad = ''; note = ''; sure = ''; draw(); return void pulse() }
     if (d.open) { open = open === d.open ? '' : d.open; bad = ''; sure = ''; return draw() }
     if (d.weburl) { window.open(d.weburl, '_blank', 'noopener'); return }
     if (d.capture) { if (capId !== d.capture) void connect(d.capture); return }
@@ -205,7 +227,14 @@ export function mountSetup(app: HTMLElement): void {
     if ('done' in d) { void save({ done: true }, 'done', 'Setup is finished').then((ok) => { if (ok && !restart) hide() }); return }
     if ('restart' in d) { busy = 'restart'; draw(); void call({ restart: true }).then(async () => { for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1000)); const s = i > 1 ? await call() : null; if (s) { restart = false; busy = ''; take(s, false); note = 'Restarted'; draw(); dispatchEvent(new CustomEvent('cortex:setup-changed')); void check(); return } } busy = ''; bad = 'It has not come back yet. Close Cortex and open it again.'; draw() }); return }
   })
-  addEventListener('cortex:setup', (e) => void show((e as CustomEvent<string | undefined>).detail || undefined))
+  // the health view asks while it is on screen, and only then
+  const pulse = async () => { if (box.hidden || tab !== 'pc') return; try { const r = await fetch('/api/health', { cache: 'no-store' }); hl = r.ok ? ((await r.json()) as Health) : null; hlBad = !r.ok } catch { hl = null; hlBad = true } if (!box.hidden && tab === 'pc' && !box.querySelector('input:focus')) draw() }
+  hlTimer = window.setInterval(() => void pulse(), 5000); void hlTimer
+  onLine(() => { connected = true }, () => { connected = false })
+  addEventListener('cortex:health', () => void pulse())
+  // a link can open Setup at one tab: /?setup=pc is the health view
+  { const q = new URLSearchParams(location.search).get('setup'); if (q !== null) { void show(TABS.some((t) => t[0] === q) ? q : undefined).then(pulse); setTimeout(() => void pulse(), 300) } }
+  addEventListener('cortex:setup', (e) => { void show((e as CustomEvent<string | undefined>).detail || undefined).then(pulse); void pulse() })
   // at the start: the team areas for suggestions, and the welcome on a computer that was never set up
   void call().then((s) => { if (!s) return; setModules(toModules(s.areas ?? [])); if (!s.done) void show('you') })
 }

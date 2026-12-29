@@ -14,8 +14,8 @@ import { connectConfirm, connectCookie, connectPending, connectStart, connectSta
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
-import { driveDo, driveListen, driveState } from './drive.mjs'
-import { deskPeek, deskWhy } from './desk.mjs'
+import { driveDo, driveHealth, driveListen, driveRouter, driveState } from './drive.mjs'
+import { deskHealth, deskPeek, deskReady, deskWhy } from './desk.mjs'
 import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
@@ -36,6 +36,9 @@ import { cleanName, termArgs, termNew, termOptions, termSessions } from './terms
 
 const run = promisify(execFile)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// Cortex reads branches all the time (status, what changed, how far ahead). A read must never take git's lock: it made a commit of yours, or of a Claude terminal, fail with
+// "index.lock: File exists" when the two met. With this, git's reads leave the lock alone; real writes are not affected.
+process.env.GIT_OPTIONAL_LOCKS = '0'
 const args = process.argv.slice(2)
 const flag = (n) => args.includes(n)
 const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined }
@@ -284,23 +287,29 @@ async function hubLogin(cfg) {
       const r2 = await fetch(idp.origin + '/authorize?' + q, o), back = r2.headers.get('location'); if (!back) return ''
       const r3 = await fetch(new URL(back, cfg.url).href, { ...o, headers: { cookie: tx } }), ses = jar(r3)
       HSESS.cookie = [tx, ses].filter(Boolean).join('; '); HSESS.at = Date.now(); return HSESS.cookie
-    } catch { return '' } finally { HSESS.busy = null }
+    } catch (e) { hubDown = { at: Date.now(), error: 'Hub not reachable: ' + (e.cause?.code || e.message) }; return '' } finally { HSESS.busy = null }
   })())
 }
+// A hub that cannot be reached is not asked again for half a minute: without this, every read that touches it (pull requests, the planner, the home screen) waited out the
+// whole connection limit, each time, and one sentence in Ask took over a minute when the hub was off the network.
+let hubDown = { at: 0, error: '' }
+const hubAway = (cfg) => Date.now() - hubDown.at < 30000 ? { ok: false, status: 0, json: null, cfg, error: hubDown.error, away: true } : null
 async function hubReq(method, p, body, retry = true) {
-  const cfg = await hubCfg()
-  if (cfg.email && !cfg.cookie && !HSESS.cookie) await hubLogin(cfg)
+  const cfg = await hubCfg(); let away = hubAway(cfg); if (away) return away
+  if (cfg.email && !cfg.cookie && !HSESS.cookie) { await hubLogin(cfg); if ((away = hubAway(cfg))) return away }
   if (cfg.email && !cfg.cookie) cfg.cookie = HSESS.cookie
   try {
     const r = await fetch(cfg.url + p, { method, redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { accept: 'application/json', ...(cfg.cookie ? { cookie: cfg.cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
     if ((r.status >= 300 && r.status < 400) || r.status === 401) { if (retry && cfg.email) { HSESS.cookie = ''; await hubLogin(cfg); if (HSESS.cookie) return hubReq(method, p, body, false) } return { ok: false, status: 401, json: null, cfg } }
     const t = await r.text(); let json = null; try { json = JSON.parse(t) } catch {}
-    return { ok: r.ok, status: r.status, json, cfg }
-  } catch (e) { return { ok: false, status: 0, json: null, cfg, error: 'Hub not reachable: ' + (e.cause?.code || e.message) } }
+    hubDown.at = 0; return { ok: r.ok, status: r.status, json, cfg }
+  } catch (e) { hubDown = { at: Date.now(), error: 'Hub not reachable: ' + (e.cause?.code || e.message) }; return { ok: false, status: 0, json: null, cfg, error: hubDown.error } }
 }
 let azCache = { at: 0, data: null }
 async function azureRemote(cfg) {
   const [prs, sync, me] = await Promise.all([hubReq('GET', '/api/prs'), hubReq('GET', '/api/sync'), hubReq('GET', '/api/me')])
+  // the hub is away (off the network, switched off): pull requests are read straight from Azure DevOps with your own token when there is one, and it says so
+  if (!prs.ok && prs.status === 0) { const d = await azDirect().catch(() => null); if (d?.ok) { const out = { ...d, hub: { url: cfg.url, remote: true, up: false }, note: 'The review hub is not reachable, so these come straight from Azure DevOps.' }; azCache = { at: Date.now(), data: out }; return out } }
   if (!prs.ok) return { ok: false, error: prs.status === 401 ? 'Could not sign in to the shared Lead Review Hub at ' + cfg.url + '. Check your work email in Setup, Connections, Pull requests and reviews.' : (prs.error || 'Hub error ' + prs.status), hub: { url: cfg.url, remote: true, signin: prs.status === 401 } }
   const rows = Array.isArray(prs.json) ? prs.json : [], out = [], repos = {}; let drafts = 0, meName = me.json?.name || me.json?.displayName || me.json?.user?.name || null
   for (const d of rows) {
@@ -454,7 +463,14 @@ async function cadReq(cfg, method, p, body) {
 const HG = { at: 0, v: null }
 const TEAMC = new Map()
 const LIVEV = new Map()
-const clients = new Set()
+const clients = new Set(), BOOT = Date.now()
+/** When the bridge's own files were last changed: newer than the running bridge means it is running old code. */
+async function newestCode() { let m = 0; const walk = async (d, depth) => { for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) { if (e.name === 'test' || e.name === 'node_modules' || e.name.startsWith('.')) continue; const f = path.join(d, e.name); if (e.isDirectory()) { if (depth < 3) await walk(f, depth + 1) } else if (/\.(mjs|swift)$/.test(e.name)) m = Math.max(m, (await stat(f).catch(() => null))?.mtimeMs || 0) } }; await walk(path.dirname(fileURLToPath(import.meta.url)), 0); return Math.round(m) }
+/** Is the Claude program there, and which version: asked once, then remembered for ten minutes. */
+let aiSeen = { at: 0, v: null }
+// never waited for: the answer of the health view comes at once, with what is known, and this fills in a moment later
+const aiHealth = () => { if (Date.now() - aiSeen.at >= 600000) { aiSeen.at = Date.now(); void aiAsk() } return aiSeen.v }
+const aiAsk = () => new Promise((done) => execFile(process.env.CORTEX_CLAUDE || 'claude', ['--version'], { timeout: 8000 }, (e, out) => { aiSeen = { at: Date.now(), v: e ? { ok: false, why: 'The claude program was not found or did not answer.' } : { ok: true, version: String(out).trim().slice(0, 60) } }; done(aiSeen.v) }))
 const emit = (ev, data) => { for (const r of clients) { try { r.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`) } catch {} } }
 // change detection: terminals every 2s, the Lead Review Hub database every 4s (only while a page is listening)
 let lastLocal = '', lastAz = '', lastMt = '', lastHubAsk = 0
@@ -581,7 +597,9 @@ async function noteNow(e) {
   st.events.unshift(ev); st.events.length = Math.min(st.events.length, 200); emit('notify', { events: [ev] }); await noteSave(); void phoneNotify({ title: e.title, body: e.body, tag: String(e.key) }, { work: true }).catch(() => {})
 }
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
-void jobsInit({ review: hubReview, reviewOn: async () => isOn('azure') && !(await hubStatus()).direct, prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
+// one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
+driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
+void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review: hubReview, reviewOn: async () => isOn('azure') && !(await hubStatus()).direct, prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
 const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
@@ -810,11 +828,17 @@ http.createServer(async (req, res) => {
       let body = ''; for await (const c of req) { body += c; if (body.length > 16000) break }
       return send(res, 200, await jobsDo(JSON.parse(body || '{}')))
     }
+    // is everything that has to run, running? Read only: the service itself, the pages connected to it, the eyes and hands, live control and the AI program
+    if (pth === '/api/health' && req.method === 'GET') {
+      const code = await newestCode(), d = driveHealth()
+      return send(res, 200, { ok: true, now: Date.now(), service: { pid: process.pid, started: BOOT, code, stale: code > BOOT + 2000, node: process.version }, pages: clients.size,
+        screen: { ...deskHealth(), ready: fakeDrive ? 'ok' : deskReady(), why: deskWhy() }, voice: d.live, busy: d.busy, last: d.last && { at: d.last.at, task: String(d.last.task).slice(0, 120), phase: d.last.phase, say: String(d.last.say || '').slice(0, 200), took: d.last.took }, ai: await aiHealth() })
+    }
     if (pth === '/api/drive') { // seeing and working the screen; only pages of this app can send the header
-      if (req.method === 'GET') return send(res, 200, driveState())
+      if (req.method === 'GET') return send(res, 200, fakeDrive ? fakeDrive.state() : driveState())
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break }
-      return send(res, 200, await driveDo(JSON.parse(body || '{}')))
+      return send(res, 200, await (fakeDrive ? fakeDrive.do : driveDo)(JSON.parse(body || '{}')))
     }
     if (pth === '/api/teams') {
       if (req.method === 'GET') return send(res, 200, teamsState())

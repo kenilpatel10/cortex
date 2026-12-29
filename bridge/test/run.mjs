@@ -50,7 +50,7 @@ const post = (b) => fetch(B + '/api/jobs', { method: 'POST', headers: { 'content
 const state = async () => (await fetch(B + '/api/jobs').then((r) => r.json())).jobs
 const lines = (f) => existsSync(path.join(T, f)) ? readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean) : []
 const t = {
-  dir: T, shop, post, state, bridge: (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json()),
+  dir: T, shop, post, state, url: B, bridge: (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(b) }).then((r) => r.json()),
   phoneGet: (p) => fetch(`http://127.0.0.1:${phonePort}${p}`).then(async (r) => ({ status: r.status, type: r.headers.get('content-type') || '', size: (await r.arrayBuffer()).byteLength })),
   mock: `http://127.0.0.1:${m.port}`, cadFile: path.join(T, 'no-sign-ins', 'cadence.json'), B, phoneUrl: `http://127.0.0.1:${phonePort}`,
   /** A request as the phone would make it. */

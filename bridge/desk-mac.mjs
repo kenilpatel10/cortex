@@ -53,7 +53,10 @@ export async function deskOpen() { perm.at = 0; await permLook(); const s = desk
 export const deskOnHands = (f) => { hands = f }
 const around = async (kind, f) => { const h = hands; if (h) await h(kind, true); try { return await f() } finally { h?.(kind, false) } }
 /** One picture, tried again twice when macOS was slow or the helper had to be started again. */
-async function see(o) { let r; for (let i = 0; i < 3; i++) { r = await call({ do: 'look', ...o }); if (r.ok || r.perm) break; await nap(250) } return r }
+async function see(o) { let r; const t0 = Date.now(); for (let i = 0; i < 3; i++) { r = await call({ do: 'look', ...o }); if (r.ok || r.perm) break; await nap(250) } shot = { at: Date.now(), ms: Date.now() - t0, ok: !!r.ok, why: r.ok ? '' : String(r.why || '').slice(0, 160) }; return r }
+/** For the health view: which hands these are, and how the last picture of the screen went. */
+let shot = null
+export const deskHealth = () => ({ engine: 'Cortex\'s own helper for macOS', running: !!p, built: handsReady(), shot })
 export const deskLook = (o) => around('look', () => look0(o))
 /** The picture of the screen with the window in front. `settle`: wait until it stops changing, at most that many seconds. `big`: every dot, for the close look before a click. */
 async function look0({ settle = 0, big = false } = {}) {
