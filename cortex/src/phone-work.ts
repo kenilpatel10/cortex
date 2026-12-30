@@ -16,11 +16,12 @@ interface Plan { stale: boolean; vote: number; suggested: number | null; me: str
 interface Pr { id: number; title: string; repo: string; author: string; source: string; target: string; at: number; url: string; here: boolean; mine: boolean; vote: Tone | null; running: { id: number; mode: string; phase: string; at: number } | null; desc: string; wi: string[]
   facts: { k: string; v: string; sub?: string; c?: string }[]; reviewers: { name: string; t: string; c: string; req: boolean }[]
   review: { id: number; t: string; c: string; at: number; mode: string; counts: { k: string; n: number }[]; findings: Fd[] | null; suggestions: { id: string; kind: string; title: string; where: string; detail: string; existing: string; effort: string; added: boolean }[] } | null
-  threads: { open: boolean; where: string; by: string; text: string; at: number; replies: number; last: { by: string; text: string } | null }[] | null }
+  threads: { id: number; file: string; line: number; open: boolean; where: string; by: string; text: string; at: number; replies: number; last: { by: string; text: string } | null }[] | null }
+interface Line { n: number; t: string; who: string; ini: string; repo: string; to: string; at: number; f: string[]; add: number | null; del: number | null; cm: number; forMe: number; tags: { t: string; c: string }[] }
 interface Row { go?: string; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
 interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
 interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
-interface Got { pr?: Pr; hint?: string; team?: TeamV; m?: Member; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[] }
+interface Got { pr?: Pr; hint?: string; team?: TeamV; m?: Member; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[]; filters?: { k: string; t: string; n: number }[]; prs?: Line[] }
 interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
 export type Tab = 'brain' | 'work' | 'sessions' | 'home'
 type Seg = 'need' | 'run' | 'done'
@@ -187,8 +188,43 @@ async function openPage(name: string, again = false) {
   p.querySelector('header b')!.textContent = r.title ?? PAGES[name]!; p.querySelector('header small')!.textContent = r.sub ?? ''
   const row = (x: Row) => { const inner = `${x.dot !== undefined ? `<i class="dot ${x.dot}"></i>` : x.id ? `<i class="id">${esc(x.id)}</i>` : ''}<span><b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.tags?.length ? `<div class="tg">${x.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}</div>` : ''}${x.pct != null ? `<div class="bar" role="progressbar" aria-valuenow="${x.pct}" aria-valuemin="0" aria-valuemax="100"><i class="${x.pct >= 90 ? 'bad' : x.pct >= 70 ? 'warn' : ''}" style="width:${Math.max(2, Math.min(100, x.pct))}%"></i></div>` : ''}</span><em>${x.pct != null ? x.pct + '%' : x.n != null ? x.n : ago(x.at)}</em>`; const to = x.go ?? (x.q ? 'q:' + x.q : ''); return to ? `<button class="rw${x.go ? ' nx' : ''}" data-go="${esc(to)}">${inner}${x.go ? `<i class="ch">${pi('next', 16)}</i>` : ''}</button>` : `<div class="rw">${inner}</div>` }
   if (r.team) return drawTeam(box, r.team, r.note)
+  if (name === 'reviews' && r.prs && r.filters) { prsR = { filters: r.filters, prs: r.prs }; return drawPrs(again) }
   box.innerHTML = (r.note ? `<p class="empty">${esc(r.note)}</p>` : '') + r.groups.map((g) => g.items.length || g.none ? `<h2>${esc(g.name)}${g.items.length ? `<b>${g.items.length}</b>` : ''}</h2>${g.items.length ? g.items.map(row).join('') : `<p class="empty">${esc(g.none!)}</p>`}` : '').join('') + (r.groups.some((g) => g.items.some((x) => x.q)) ? `<p class="empty">${esc(r.hint ?? 'Tap a line to ask Cortex about it.')}</p>` : '')
 }
+
+// ---- the Reviews page: a search box, the lists as chips with their counts, and one card for each pull request
+let prsR: { filters: { k: string; t: string; n: number }[]; prs: Line[] } | null = null, prsF = localStorage.getItem('cx.prf') || 'wait', prsQ = '', prsMax = 40
+const mug = (name: string, ini?: string, sm = false) => { const w = name.trim().split(/\s+/).filter(Boolean), i = ini || ((w.length > 1 ? w[0]![0]! + w[w.length - 1]![0]! : (w[0] ?? '?').slice(0, 2)).toUpperCase()); return `<i class="av${sm ? ' sm' : ''}" style="--h:${hue(name)}">${esc(i)}</i>` }
+const PRS_NONE: Record<string, string> = { wait: 'Nothing waits for your review.', reply: 'Nobody is waiting for your answer.', conf: 'No pull request of yours has conflicts.', seen: 'You have not voted on any open pull request.', own: 'You have no open pull request.', all: 'No pull request is open.' }
+function drawPrs(keep = false) {
+  const r = prsR, box = $('#pgb'); if (!r || pgName !== 'reviews') return; if (!r.filters.some((f) => f.k === prsF)) prsF = 'wait'
+  if (!keep || !box.querySelector('#plq')) { box.innerHTML = '<div class="plh"><input id="plq" type="search" placeholder="Number, title, person or branch" aria-label="Search pull requests" autocomplete="off" enterkeyhint="search"><div id="plf" role="tablist" aria-label="Lists"></div></div><div id="pll"></div>'; $<HTMLInputElement>('#plq').value = prsQ; box.scrollTop = 0 }
+  const w = prsQ.trim().toLowerCase(), hit = w ? r.prs.filter((p) => `#${p.n} ${p.t} ${p.who} ${p.repo} ${p.to}`.toLowerCase().includes(w)) : r.prs.filter((p) => p.f.includes(prsF))
+  $('#plf').innerHTML = r.filters.map((f) => `<button role="tab" data-plf="${esc(f.k)}" aria-pressed="${!w && f.k === prsF}">${esc(f.t)}<b>${f.n}</b></button>`).join('')
+  const row = (p: Line) => `<button class="pl" data-go="pr:${p.n}">${mug(p.who, p.ini)}<span><b>${esc(p.t)}</b><small><i>#${p.n}</i>${esc(p.who)} · ${esc(ago(p.at))}</small><small class="to"><span>${esc(p.repo)}</span>${pi('next', 11)}<span>${esc(p.to)}</span></small>`
+    + `<div class="tg">${p.tags.map((t) => `<u class="${esc(t.c)}">${esc(t.t)}</u>`).join('')}${p.cm ? `<u class="${p.forMe ? 'warn' : ''}">${pi('msg', 11)}${p.forMe ? `${p.forMe} for you` : p.cm}</u>` : ''}${p.add != null ? `<u class="sz"><b>+${p.add}</b><em>−${p.del ?? 0}</em></u>` : ''}</div></span></button>`
+  $('#pll').innerHTML = (w ? `<p class="cnt">${hit.length} of ${r.prs.length} open pull requests</p>` : '') + (hit.length ? hit.slice(0, prsMax).map(row).join('') + (hit.length > prsMax ? `<button class="plm" data-plmore>Show ${Math.min(40, hit.length - prsMax)} more of ${hit.length}</button>` : '') : `<p class="empty">${esc(w ? 'Nothing matches that.' : PRS_NONE[prsF] ?? 'Nothing here.')}</p>`)
+}
+function prsClick(e: Event) {
+  const t = e.target as HTMLElement, f = t.closest<HTMLElement>('[data-plf]')
+  if (f) { prsF = f.dataset.plf!; localStorage.setItem('cx.prf', prsF); prsQ = ''; prsMax = 40; const q = document.querySelector<HTMLInputElement>('#plq'); if (q) q.value = ''; drawPrs(true); $('#pgb').scrollTop = 0; f.scrollIntoView({ block: 'nearest', inline: 'center' }) }
+  else if (t.closest('[data-plmore]')) { prsMax += 40; drawPrs(true) }
+}
+/** What someone wrote in Azure, drawn as it was meant: bold, code, headings, lists and code blocks. Everything is escaped first. */
+const cinl = (t: string) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]\n]+)\]\(https?:[^)\s]+\)/g, '$1')
+function cmd(t: string): string {
+  const out: string[] = []; let pre: string[] | null = null
+  for (const l of t.replace(/\r/g, '').split('\n')) {
+    if (/^\s*```/.test(l)) { if (pre) { out.push(`<pre>${esc(pre.join('\n'))}</pre>`); pre = null } else pre = []; continue }
+    if (pre) { pre.push(l); continue }
+    const h = /^\s*#{1,6}\s+(.*)$/.exec(l), b = /^\s*[-*•]\s+(.*)$/.exec(l)
+    out.push(!l.trim() ? '<div class="sp"></div>' : h ? `<div class="hd">${cinl(h[1]!)}</div>` : b ? `<div class="li">${cinl(b[1]!)}</div>` : `<div>${cinl(l)}</div>`)
+  }
+  if (pre) out.push(`<pre>${esc(pre.join('\n'))}</pre>`)
+  return out.join('')
+}
+let cmShow: 'open' | 'shut' = 'open'
+const cmAll = new Set<number>()
 
 // ---- one pull request, in three tabs: Overview (what it is and where it stands), Review (the review hub's own review: start it, keep or drop each finding,
 // make a suggestion a comment) and Comments (what is being discussed). Reading changes nothing. Keep, drop and adopt change only the hub's own notes.
@@ -203,7 +239,7 @@ const tk = (t: string) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>')
 const sevName = (s: string) => s ? s[0] + s.slice(1).toLowerCase() : ''
 const since = (t: number) => (t ? ago(t) + (ago(t) === 'now' ? '' : ' ago') : '')
 async function openPr(id: number, again = false) {
-  if (prId !== id) { prTab = 'over'; prPlan = null; prDone = null; prMsg = ''; fdOpen.clear() }
+  if (prId !== id) { prTab = 'over'; prPlan = null; prDone = null; prMsg = ''; fdOpen.clear(); cmShow = 'open'; cmAll.clear() }
   prId = id; clearTimeout(prPoll); const p = $('#prd'), box = $('#prb'); p.hidden = false
   if (!again) { p.querySelector('header b')!.textContent = 'PR ' + id; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld('Reading the pull request…'); minis(box); box.scrollTop = 0; $('#pra').hidden = true; $('#prt').hidden = true }
   const r = await call('pr', { id, fresh: again }); if (prId !== id) return
@@ -260,8 +296,8 @@ function drawPr() {
     over: () => `<div class="prh"><h1>${esc(x.title)}</h1><p>${esc([x.author, x.at ? 'opened ' + since(x.at) : ''].filter(Boolean).join(' · '))}</p><p class="br"><code>${esc(x.source)}</code>${pi('next', 13)}<code>${esc(x.target)}</code></p>${x.vote ? `<div class="tg"><u class="${esc(x.vote.c)}">${esc(x.vote.t)}</u></div>` : ''}</div>`
       + `<div class="prf">${x.facts.map((f) => `<div><small>${esc(f.k)}</small><b class="${esc(f.c ?? '')}">${esc(f.v)}</b>${f.sub ? `<em>${esc(f.sub)}</em>` : ''}</div>`).join('')}</div>`
       + sec('Review', null, `<button class="rw nx" data-prtab="review"><i class="dot ${run ? 'warn' : esc(rv?.c ?? '')}"></i><span><b>${esc(run ? run.mode + ' is running' : rv ? rv.t : 'Not reviewed yet')}</b><small>${esc(run ? run.phase : rv ? `${live.length} finding${live.length === 1 ? '' : 's'}${topost ? `, ${topost} not posted` : ''}${rv.at ? ' · ' + since(rv.at) : ''}` : 'Start one from the Review tab')}</small></span><i class="ch">${pi('next', 16)}</i></button>`)
-      + sec('Reviewers', x.reviewers.length, x.reviewers.length ? x.reviewers.map((v) => `<div class="rw"><i class="dot ${esc(v.c)}"></i><span><b>${esc(v.name)}</b><small>${esc(v.t)}${v.req ? ' · required' : ''}</small></span></div>`).join('') : none('Nobody is asked to review it yet.'))
-      + (x.desc ? sec('Description', null, `<p class="ds">${esc(x.desc)}</p>`) : '')
+      + sec('Reviewers', x.reviewers.length, x.reviewers.length ? x.reviewers.map((v) => `<div class="rw rvw">${mug(v.name, '', true)}<span><b>${esc(v.name)}</b>${v.req ? '<small>Required</small>' : ''}</span><u class="${esc(v.c)}">${esc(v.t)}</u></div>`).join('') : none('Nobody is asked to review it yet.'))
+      + (x.desc ? sec('Description', null, `<div class="ds mk">${cmd(x.desc)}</div>`) : '')
       + (x.wi.length ? sec('Linked work', x.wi.length, `<div class="chips">${x.wi.map((w) => `<button data-go="q:what is ${esc(w)}?">${esc(w)}</button>`).join('')}</div>`) : ''),
     review: () => msg
       + (run ? `<div class="rvr"><i>${pi('spin', 18)}</i><span><b>${esc(run.mode)} is running</b><small>${esc(run.phase)}${run.at ? ' · started ' + esc(since(run.at)) : ''}</small></span><button data-rv="cancel"${prBusy ? ' disabled' : ''}>Stop</button></div><p class="empty">It runs on the review hub. You can close this; your phone rings when it is ready.</p>` : '')
@@ -270,7 +306,16 @@ function drawPr() {
       + (rv?.suggestions.length ? sec('Suggestions', rv.suggestions.length, `<p class="hint">Reuse and performance ideas. They are not posted unless you add them.</p>` + rv.suggestions.map((s) => `<details class="fd" data-fd="s${esc(s.id)}"${fdOpen.has('s' + s.id) ? ' open' : ''}><summary><u>${esc(sevName(s.kind.toUpperCase()))}</u><span>${tk(s.title)}</span>${s.added ? `<em class="ok">${pi('check', 13)}Added</em>` : ''}</summary>${s.where ? `<code>${esc(s.where)}</code>` : ''}${s.detail ? `<p>${tk(s.detail)}</p>` : ''}${s.existing ? `<p><small>Existing code</small>${esc(s.existing)}</p>` : ''}${s.effort ? `<p><small>Effort</small>${esc(({ S: 'Small', M: 'Medium', L: 'Large' } as Record<string, string>)[s.effort] ?? s.effort)}</p>` : ''}<div class="fa"><button data-rv="adopt" data-sid="${esc(s.id)}"${s.added || prBusy ? ' disabled' : ''}>${pi('plus', 15)}${s.added ? 'Added to the comments' : 'Add to the comments'}</button></div></details>`).join('')) : '')
       + (gone.length ? sec('Dropped', gone.length, gone.map(fd).join('')) : '')
       + (run ? '' : sec(rv ? 'Review again' : 'Start a review', null, `<div class="rvs"><button data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}><b>Full review</b><small>Everything, with the deep bug hunt</small></button><button data-rv="start" data-mode="quick"${prBusy ? ' disabled' : ''}><b>Quick review</b><small>One careful pass</small></button>${rv && live.length ? `<button data-rv="start" data-mode="recheck"${prBusy ? ' disabled' : ''}><b>Re-check</b><small>Only whether the kept findings are fixed</small></button>` : ''}<button data-go="q:review pull request ${x.id}"${x.here ? '' : ' disabled'}><b>In a terminal</b><small>${x.here ? 'On your computer, where you can steer it. Its result stays there' : esc(x.repo) + ' is not on your computer'}</small></button></div>`)),
-    talk: () => x.threads ? (open.length ? sec('Open comments', open.length, open.map((t) => `<div class="cm"><p><b>${esc(t.by)}</b><em>${esc(ago(t.at))}</em></p>${t.where ? `<code>${esc(t.where)}</code>` : ''}<p class="tx">${tk(t.text)}</p>${t.last ? `<p class="rp"><b>${esc(t.last.by)}</b> ${esc(t.last.text)}</p>` : ''}${t.replies > 1 ? `<small>${t.replies} replies</small>` : ''}</div>`).join('')) : none('No comment is open on this pull request.')) + (shut ? `<p class="empty">${shut} closed ${shut === 1 ? 'comment is' : 'comments are'} not shown.</p>` : '') : none('The comments could not be read from the review hub.'),
+    talk: () => {
+      if (!x.threads) return none('The comments could not be read from your computer.')
+      const list = cmShow === 'open' ? open : x.threads.filter((t) => !t.open), by = new Map<string, typeof list>()
+      for (const t of [...list].sort((a, b) => Number(!!a.file) - Number(!!b.file) || a.file.localeCompare(b.file) || a.line - b.line || b.at - a.at)) by.set(t.file, [...(by.get(t.file) ?? []), t])
+      const card = (t: (typeof list)[number]) => { const long = t.text.length > 420 || t.text.split('\n').length > 9, sev = /^\s*🔴/u.test(t.text) ? ' bad' : /^\s*🟡/u.test(t.text) ? ' warn' : /^\s*🔵/u.test(t.text) ? ' info' : ''
+        return `<div class="cm${sev}"><div class="who">${mug(t.by, '', true)}<b>${esc(t.by)}</b>${t.line ? `<u>line ${t.line}</u>` : ''}<em>${esc(ago(t.at))}</em></div><div class="tx mk${long && !cmAll.has(t.id) ? ' clamp' : ''}">${cmd(t.text)}</div>${long ? `<button class="more" data-cmall="${t.id}">${cmAll.has(t.id) ? 'Show less' : 'Show all of it'}</button>` : ''}`
+          + (t.last ? `<div class="rp"><div class="who">${mug(t.last.by, '', true)}<b>${esc(t.last.by)}</b><em>${t.replies > 1 ? `last of ${t.replies} replies` : 'replied'}</em></div><div class="mk">${cmd(t.last.text)}</div></div>` : '') + '</div>' }
+      return `<div class="seg"><button data-cms="open" aria-pressed="${cmShow === 'open'}">Open<b>${open.length}</b></button><button data-cms="shut" aria-pressed="${cmShow === 'shut'}">Closed<b>${shut}</b></button></div>`
+        + (list.length ? [...by].map(([file, ts]) => { const cut = file.lastIndexOf('/'); return `<h3 class="cf">${file ? `<b>${esc(file.slice(cut + 1))}</b><small>${esc(cut > 0 ? file.slice(0, cut) : '')}</small>` : '<b class="gen">General</b><small></small>'}<em>${ts.length}</em></h3>${ts.map(card).join('')}` }).join('') : none(cmShow === 'open' ? 'No comment is open on this pull request.' : 'No comment is closed yet.'))
+    },
   }
   box.innerHTML = body[prTab](); box.scrollTop = top
   const first = run ? `<button class="pri" data-prtab="review">${pi('spin', 17)}Review is running</button>` : rv && topost ? `<button class="pri" data-rv="post"${prBusy ? ' disabled' : ''}>${pi('up', 17)}Post to Azure</button>` : rv ? `<button class="pri" data-prtab="review">${pi('check', 17)}See the review</button>` : `<button class="pri" data-rv="start" data-mode="full"${prBusy ? ' disabled' : ''}>${pi('play', 17)}Review it</button>`
@@ -278,6 +323,8 @@ function drawPr() {
 }
 function prClick(e: Event) {
   const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-prtab]'), a = t.closest<HTMLButtonElement>('[data-rv]'), v = t.closest<HTMLElement>('[data-vote]'), x = prX
+  const cs = t.closest<HTMLElement>('[data-cms]'), ca = t.closest<HTMLElement>('[data-cmall]')
+  if (cs) { cmShow = cs.dataset.cms as 'open' | 'shut'; drawPr(); $('#prb').scrollTop = 0; return } if (ca) { const n = Number(ca.dataset.cmall); if (cmAll.has(n)) cmAll.delete(n); else cmAll.add(n); return drawPr() }
   if (tab) { prTab = tab.dataset.prtab as PrTab; prMsg = ''; drawPr(); $('#prb').scrollTop = 0; return } if (v) { prVote = v.dataset.vote === '' ? null : Number(v.dataset.vote); prSure = 0; return drawPr() }
   if (!a || a.disabled || !x) return; const k = a.dataset.rv!
   if (k === 'start') { prTab = 'review'; void rvDo({ do: 'start', mode: a.dataset.mode }) } else if (k === 'cancel' && x.running) void rvDo({ do: 'cancel', rid: x.running.id })
@@ -497,6 +544,8 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
   $('[data-prx]').addEventListener('click', () => { if (prPlan && !prDone) { prPlan = null; prMsg = ''; drawPr() } else closePr() }); $('[data-prr]').addEventListener('click', () => { if (prId && !prPlan) void openPr(prId, true) })
   $('#prd').addEventListener('click', prClick)
+  $('#pg').addEventListener('click', prsClick)
+  $('#pg').addEventListener('input', (e) => { const q = (e.target as HTMLElement).closest<HTMLInputElement>('#plq'); if (!q) return; prsQ = q.value; prsMax = 40; drawPrs(true) })
   backLayers()
   $('[data-tmx]').addEventListener('click', closeTm); $('[data-tmr]').addEventListener('click', () => { if (tmName) void openTm(tmName, true) })
   $('#tmd').addEventListener('click', (e) => { const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-tmtab]'), say = t.closest<HTMLElement>('[data-tmsay]')

@@ -18,13 +18,20 @@ export const reviewInit = (d) => { D = { ...D, ...d } }
 const cut = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n), J = (r) => { try { return JSON.parse(r.body) } catch { return null } }
 const OVER = ['done', 'failed', 'cancelled', 'interrupted'], SEV = ['BLOCKER', 'MAJOR', 'MINOR', 'SUGGESTION'], VOTES = [10, 5, 0, -5, -10]
 export async function reviewLoad() {
-  if (S) return S; try { const j = JSON.parse(await readFile(FILE, 'utf8')); S = { n: +j.n || 0, list: Array.isArray(j.list) ? j.list : [], auto: j.auto && typeof j.auto === 'object' ? j.auto : {}, tried: j.tried && typeof j.tried === 'object' ? j.tried : {}, cross: j.cross && typeof j.cross === 'object' ? j.cross : {}, size: j.size && typeof j.size === 'object' ? j.size : {} } } catch { S = { n: 0, list: [], auto: {}, tried: {}, cross: {}, size: {} } }
+  if (S) return S; try { const j = JSON.parse(await readFile(FILE, 'utf8')); S = { n: +j.n || 0, list: Array.isArray(j.list) ? j.list : [], auto: j.auto && typeof j.auto === 'object' ? j.auto : {}, tried: j.tried && typeof j.tried === 'object' ? j.tried : {}, cross: j.cross && typeof j.cross === 'object' ? j.cross : {}, size: j.size && typeof j.size === 'object' ? j.size : {}, rules: ruled(j.rules), day: j.day && typeof j.day === 'object' ? j.day : { date: '', n: 0 } } } catch { S = { n: 0, list: [], auto: {}, tried: {}, cross: {}, size: {}, rules: ruled(), day: { date: '', n: 0 } } }
   // one that was working when Cortex stopped did not finish, and says so
   for (const r of S.list) if (!OVER.includes(r.status)) { r.status = 'interrupted'; r.phase = 'Cortex was closed before this review finished. Start it again.' }
   for (const c of Object.values(S.cross)) if (c.status === 'running') { c.status = 'failed'; c.phase = 'Cortex was closed before this check finished. Run it again.' }
   return S
 }
-const save = () => writeFile(FILE, JSON.stringify({ n: S.n, list: S.list.slice(0, 120), auto: S.auto, tried: S.tried, cross: Object.fromEntries(Object.entries(S.cross).slice(-20)) })).catch(() => {})
+const save = () => writeFile(FILE, JSON.stringify({ n: S.n, list: S.list.slice(0, 120), auto: S.auto, tried: S.tried, cross: Object.fromEntries(Object.entries(S.cross).slice(-20)), size: S.size, rules: S.rules, day: S.day })).catch(() => {})
+/** The rules for reviews that start by themselves. Everything is off until you switch it on in Setup; what is sent in is cut to what a rule can be. */
+function ruled(j) {
+  const x = j && typeof j === 'object' ? j : {}, int = (v, d, lo, hi) => (Number.isFinite(+v) && v !== '' && v != null ? Math.min(hi, Math.max(lo, Math.round(+v))) : d)
+  return { on: x.on === true, type: x.type === 'full' ? 'full' : 'quick', backlog: x.backlog === true, since: +x.since || 0, recheck: x.recheck === true, mineOnly: x.mineOnly !== false, from: int(x.from, 9, 0, 23), until: int(x.until, 19, 1, 24), weekdays: x.weekdays !== false, maxLines: int(x.maxLines, 3000, 0, 100000), skipBackports: x.skipBackports !== false, perDay: int(x.perDay, 10, 1, 200), learn: x.learn !== false, repos: (Array.isArray(x.repos) ? x.repos : []).map((r) => cut(r, 120)).filter(Boolean).slice(0, 60) }
+}
+/** What you dropped before in a repository, newest first: told to the next reviews there so the same false alarm is not raised again. */
+const dropped = (repoId) => S.list.filter((r) => !repoId || r.repoId === String(repoId)).flatMap((r) => (r.findings || []).filter((f) => f.triage?.state === 'drop' && !f.triage.forget && !f.triage.custom).map((f) => ({ rid: r.id, fid: f.id, pr: r.prId, sev: f.severity, title: f.title, file: f.file, why: cut(f.triage.why, 200) })))
 const keyOf = (p) => p.rid + '/' + p.id
 const kept = (r) => (r.findings || []).filter((f) => f.triage?.state !== 'drop')
 const counts = (r) => Object.fromEntries(SEV.slice(0, 3).map((k) => [k, kept(r).filter((f) => f.severity === k).length]))
@@ -91,7 +98,7 @@ async function work(r, p, w, prev) {
     if (!m.diff.trim()) throw new Error(m.left.length ? 'Nothing in this pull request can be reviewed as text (only built, binary or very large files changed).' : 'This pull request changes nothing.')
     tell(`Reviewing ${m.files.length} file${m.files.length === 1 ? '' : 's'}`)
     const th = (await azDirectDetail(p).catch(() => null))?.threads?.filter((t) => t.open).slice(0, 25) || [], old = prev ? kept(prev).slice(0, 30) : []
-    const q = `TITLE: ${m.title}\nBRANCH: ${m.source} into ${m.target}\nDESCRIPTION:\n${m.description || '(none)'}\n\nTHREADS already open on it:\n${th.map((t) => `- ${t.file ? t.file + (t.line ? ':' + t.line : '') + ' ' : ''}${t.by}: ${cut(t.text, 240)}`).join('\n') || '(none)'}\n${old.length ? `\nPREVIOUS findings (this is a recheck):\n${old.map((f) => `- id ${f.id}: [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.title}`).join('\n')}\n` : ''}${m.left.length ? `\nNot shown (built, binary, too large, or over the limit): ${m.left.join(', ')}\n` : ''}\nDIFF:\n${m.diff}`
+    const q = `TITLE: ${m.title}\nBRANCH: ${m.source} into ${m.target}\nDESCRIPTION:\n${m.description || '(none)'}\n\nTHREADS already open on it:\n${th.map((t) => `- ${t.file ? t.file + (t.line ? ':' + t.line : '') + ' ' : ''}${t.by}: ${cut(t.text, 240)}`).join('\n') || '(none)'}\n${old.length ? `\nPREVIOUS findings (this is a recheck):\n${old.map((f) => `- id ${f.id}: [${f.severity}] ${f.file}${f.line ? ':' + f.line : ''} ${f.title}`).join('\n')}\n` : ''}${m.left.length ? `\nNot shown (built, binary, too large, or over the limit): ${m.left.join(', ')}\n` : ''}${S.rules.learn && dropped(r.repoId).length ? `\nDROPPED BEFORE in this repository (the lead read these findings on earlier pull requests and judged them not worth raising; do not raise the same point again unless this change makes it clearly real):\n${dropped(r.repoId).slice(0, 30).map((f) => `- [${f.sev}] ${f.file}: ${f.title}${f.why ? ' (' + f.why + ')' : ''}`).join('\n')}\n` : ''}\nDIFF:\n${m.diff}`
     let out
     // the tests hand in the review, so the same case gives the same result every time and no model is asked
     if (process.env.CORTEX_REVIEW_FAKE) out = JSON.parse(process.env.CORTEX_REVIEW_FAKE)
@@ -178,14 +185,23 @@ export async function reviewTick(prs) {
   if (!S) return
   // the pull requests that wait on you are measured in the background, two at each look, so the list can show how big they are
   if (!sizing) { const need = prs.filter((p) => p.isMyReview && !p.myVote && p.commit && S.size[keyOf(p)]?.commit !== p.commit).slice(0, 2); if (need.length) { sizing = true; void (async () => { for (const p of need) { const r = await ownReview.changes(p.id).catch(() => null); if (!r?.ok) S.size[keyOf(p)] = { commit: p.commit, files: 0, add: 0, del: 0, at: Date.now() } } })().finally(() => { sizing = false; D.changed() }) } }
-  if (!Object.keys(S.auto).length) return; let n = 0
+  let n = 0; const R = S.rules, now = new Date(), today = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`; if (S.day.date !== today) S.day = { date: today, n: 0 }
+  // the rules of Setup: one review at each look, inside the hours and the daily limit you set. Never one you started or switched on yourself
+  if ((R.on || R.recheck) && (!R.weekdays || (now.getDay() >= 1 && now.getDay() <= 5)) && now.getHours() >= R.from && now.getHours() < R.until && S.day.n < R.perDay) for (const p of prs) {
+    const k = keyOf(p); if (!p.commit || S.tried[k] === p.commit || S.auto[k]) continue
+    if ((R.mineOnly && !p.isMyReview) || (R.repos.length && !R.repos.includes(p.repo)) || (R.skipBackports && /^releases?\//i.test(p.target || ''))) continue
+    const z = S.size[k]; if (R.maxLines && z?.commit === p.commit && z.add + z.del > R.maxLines) continue
+    const l = of(p).filter((r) => r.mode !== 'manual'); if (l.some((r) => !OVER.includes(r.status))) continue; const last = l.find((r) => r.status === 'done'); let mode
+    if (!last) { if (!R.on || (!R.backlog && !(Date.parse(p.createdAt) >= R.since))) continue; mode = R.type } else { if (!R.recheck || last.commit === p.commit || !kept(last).some((f) => !f.triage?.custom)) continue; mode = 'recheck' }
+    S.tried[k] = p.commit; S.day.n++; n++; await begin(p, mode, 'auto'); break
+  }
   for (const p of prs) {
     const k = keyOf(p); if (!S.auto[k] || !p.commit || S.tried[k] === p.commit || n >= 2) continue
     const l = of(p).filter((r) => r.mode !== 'manual'); if (l.some((r) => !OVER.includes(r.status))) continue; const last = l.find((r) => r.status === 'done'); if (last?.commit === p.commit) continue
     S.tried[k] = p.commit; n++; await begin(p, last ? 'recheck' : 'full', 'auto')
   }
   // one that was merged or closed is forgotten
-  const open = new Set(prs.map(keyOf)); if (prs.length > 1) for (const k of Object.keys(S.auto)) if (!open.has(k)) { delete S.auto[k]; delete S.tried[k] }
+  const open = new Set(prs.map(keyOf)); if (prs.length > 1) { for (const k of Object.keys(S.auto)) if (!open.has(k)) delete S.auto[k]; for (const k of Object.keys(S.tried)) if (!open.has(k)) delete S.tried[k] }
 }
 const CROSS = `You check whether the pull requests of ONE ticket fit together: usually a front end change and a back end change that must ship together. You get each pull request's title, repository and diff.
 Find only real mismatches between them: an address or method the front end calls that the back end does not offer (or offers differently); a field name, type, nesting, required-ness, enum value, status code, error shape, permission, translation key or event name that one side sends and the other does not expect; an order of release that would break one side. Do NOT review each change on its own, and do not report style.
@@ -278,6 +294,11 @@ export const ownReview = {
     const a = await mine(id, rid); if (!a.r) return { ok: false, why: a.why }; if (OVER.includes(a.r.status)) return { ok: true }
     const st = RUN.get(a.r.id); if (st) { st.stop = true; st.ai?.end() } a.r.status = 'cancelled'; a.r.phase = 'Stopped by you.'; a.r.endedAt = new Date().toISOString(); await save(); D.changed(); return { ok: true }
   },
+  /** The rules for reviews that start by themselves, how many ran today, and what was learned from the findings you dropped. */
+  async rules() { await reviewLoad(); const now = new Date(); return { ok: true, rules: S.rules, today: S.day.date === `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}` ? S.day.n : 0, drops: dropped().slice(0, 60), recent: S.list.filter((r) => r.by === 'auto').slice(0, 8).map((r) => ({ pr: r.prId, title: cut(r.title, 120), mode: r.mode, status: r.status, verdict: r.status === 'done' ? verdict(r) : '', at: Date.parse(r.endedAt || r.queuedAt) || 0 })) } },
+  async setRules(x) { await reviewLoad(); const was = S.rules, now = ruled({ ...was, ...(x && typeof x === 'object' ? x : {}) }); if (now.until <= now.from) return { ok: false, why: 'The hours must end after they start.' }; now.since = now.on && !was.on ? Date.now() : was.since; S.rules = now; await save(); return this.rules() },
+  /** A finding dropped by mistake is no longer told to the next reviews. It stays dropped on its own pull request. */
+  async forget(rid, fid) { await reviewLoad(); const f = S.list.find((r) => r.id === Number(rid))?.findings?.find((q) => q.id === String(fid)); if (!f?.triage) return { ok: false, why: 'That finding is no longer here.' }; f.triage.forget = true; await save(); return this.rules() },
   /** The words of a finding are yours to change before it is posted: what is posted is what you see. */
   async edit(id, rid, fid, x) {
     const a = await mine(id, rid); if (!a.r) return { ok: false, why: a.why }; const f = (a.r.findings || []).find((q) => q.id === String(fid)); if (!f) return { ok: false, why: 'That finding is not in this review.' }

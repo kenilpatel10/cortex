@@ -6,6 +6,7 @@ import { groups, projects, refs, self } from './local.mjs'
 import { KINDS } from './kinds/index.mjs'
 import { named, numbers, rules } from './rules.mjs'
 import { cue } from '../works/route.mjs'
+import { agent, agentFits } from './agent.mjs'
 
 const acts = KINDS.flatMap((k) => k.acts || [])
 export const FORM = `You read one instruction from an engineering lead and fill in a form. The instruction may be full of typos, or come from speech. Reply with ONE JSON object and nothing else:
@@ -47,6 +48,8 @@ export async function plan(text, ctx, form) {
   }
   const c = await gather(text, ctx), quick = form && form !== 'rules' ? null : rules(text, c)
   if (form === 'rules' && !quick) return { ok: false, why: 'no rule fits' }
+  // about work items, and no fixed rule is sure: Claude works it out with its tools on TFS, and answers. The tests hand in a form, so this is only the real thing
+  if (!quick && !form && agentFits(text, ctx)) { const r = await agent(text, { ...ctx, shown: c.shown }); return r.ok ? { ok: true, say: r.say, how: 'agent', did: r.did } : r }
   const out = await filled(text, ctx, c, quick || form); const kept = out.job && jobs.find((j) => j.id === out.job.id) // what is returned may be a copy: mark the job that is kept, and tell it again so the card shows it
   if (kept && !kept.how) { kept.how = out.job.how = quick ? 'rules' : 'ai'; change() }
   return quick ? { ...out, how: 'rules' } : out

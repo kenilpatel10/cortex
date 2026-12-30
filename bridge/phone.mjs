@@ -12,7 +12,7 @@ import { pushOk, pushSend, vapidNew } from './push.mjs'
 
 const FILE = process.env.CORTEX_PHONE_FILE || path.join(process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), 'personal.json'), PORT = Number(process.env.CORTEX_PHONE_PORT) || 4320
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'dist'), MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
-let st = { on: false, work: false, desk: false, talk: [], phones: [], water: null, seq: 0, inbox: [], rem: [], vapid: null }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* first use */ }
+let st = { on: false, work: true, desk: false, talk: [], phones: [], water: null, seq: 0, inbox: [], rem: [], vapid: null }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* first use */ }
 const save = () => { mkdirSync(path.dirname(FILE), { recursive: true }); writeFileSync(FILE, JSON.stringify(st, null, 1), { mode: 0o600 }) }
 const sha = (t) => createHash('sha256').update(t).digest('hex')
 let srv = null, pair = null, err = ''
@@ -98,12 +98,12 @@ export const phoneHeard = (h) => { const text = typeof h?.text === 'string' ? h.
 
 let away = ''
 /** The secure address for use away from home, when Tailscale serves this page. Asked for at most once a minute. */
-let awayAt = 0
+let awayAt = 0, ts = 'none' // none: Tailscale is not on this computer. off: it is, and it does not serve the phone page yet. on: it does
 async function findAway() {
-  if (Date.now() - awayAt < 60000) return; awayAt = Date.now()
-  try { const { execFile } = await import('node:child_process'); const o = await new Promise((r) => execFile('tailscale', ['serve', 'status', '--json'], { timeout: 4000 }, (e, out) => r(e ? '' : out))); const web = Object.entries(JSON.parse(o || '{}').Web || {}).find(([, v]) => JSON.stringify(v).includes(':' + PORT)); away = web ? 'https://' + web[0].replace(/:443$/, '') : '' } catch { away = '' }
+  if (Date.now() - awayAt < 15000) return; awayAt = Date.now()
+  try { const { execFile } = await import('node:child_process'); const o = await new Promise((r) => execFile('tailscale', ['serve', 'status', '--json'], { timeout: 4000 }, (e, out) => { ts = e?.code === 'ENOENT' ? 'none' : 'off'; r(e ? '' : out) })); const web = Object.entries(JSON.parse(o || '{}').Web || {}).find(([, v]) => JSON.stringify(v).includes(':' + PORT)); away = web ? 'https://' + web[0].replace(/:443$/, '') : ''; if (away) ts = 'on' } catch { away = '' }
 }
-export const phoneState = () => { void findAway(); return ({ push: st.phones.filter((p) => p.push).length, on: !!srv, error: err, port: PORT, away, urls: lan().map((a) => `http://${a}:${PORT}`), work: !!st.work, desk: !!st.desk, talk: (st.talk || []).slice(-40), code: pair && Date.now() < pair.until && pair.tries < 5 ? pair.code : null, until: pair?.until, phones: st.phones.map((p) => ({ name: p.name, seen: p.seen || p.at })), water: st.water, seq: st.seq, inbox: st.inbox }) }
+export const phoneState = () => { void findAway(); return ({ push: st.phones.filter((p) => p.push).length, on: !!srv, error: err, port: PORT, away, ts, urls: lan().map((a) => `http://${a}:${PORT}`), work: !!st.work, desk: !!st.desk, talk: (st.talk || []).slice(-40), code: pair && Date.now() < pair.until && pair.tries < 5 ? pair.code : null, until: pair?.until, phones: st.phones.map((p) => ({ name: p.name, seen: p.seen || p.at })), water: st.water, seq: st.seq, inbox: st.inbox }) }
 export async function phoneOn(on) {
   if (!on) { st.on = false; pair = null; save(); await new Promise((r) => { if (!srv) return r(); srv.close(r); srv.closeAllConnections?.(); srv = null }); return phoneState() }
   err = ''; if (!srv) await new Promise((r) => { const s = http.createServer((q, a) => void handle(q, a)); s.on('error', (e) => { err = e.code === 'EADDRINUSE' ? 'The port is busy.' : e.message; srv = null; r() }); s.listen(PORT, process.env.CORTEX_PHONE_HOST || '0.0.0.0', () => { srv = s; r() }) })

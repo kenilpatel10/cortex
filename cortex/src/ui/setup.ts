@@ -3,6 +3,7 @@ import { li } from './lucide'
 import { setModules } from '../core/triage'
 import { postJson } from '../core/http'
 import { onLine } from '../core/events'
+import { phone, pullPhone, type Phone } from '../core/phone'
 
 /** Setup: who you are, what Cortex is connected to, which parts are on, your project folders and who owns which area.
  *  Everything is kept on this computer by the bridge. A token typed here is sent once and never comes back: the page is only told that one is set. */
@@ -29,8 +30,33 @@ export function mountSetup(app: HTMLElement): void {
   const box = h('section', 'setov'); box.hidden = true; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Setup'); app.append(box)
   let st: State | null = null, tab = 'you', open = '', busy = '', note = '', bad = '', restart = false, checking = false, down = false, sure = '', areas: Area[] = [], dirtyAreas = false
   let hl: Health | null = null, hlBad = false, hlTimer = 0, connected = true // the health view: what the service said last, and whether this page's own event line is open
+  // reviews that start by themselves: the rules as saved, what you changed and did not save yet, and what was learned from dropped findings
+  type Rules = { on: boolean; type: string; backlog: boolean; recheck: boolean; mineOnly: boolean; from: number; until: number; weekdays: boolean; maxLines: number; skipBackports: boolean; perDay: number; learn: boolean; repos: string[] }
+  type RR = { ok: boolean; why?: string; hub?: boolean; rules: Rules; today: number; repos?: string[]; drops: { rid: number; fid: string; pr: number; sev: string; title: string; file: string; why: string }[]; recent: { pr: number; title: string; mode: string; status: string; verdict: string; at: number }[] }
+  let rr: RR | null = null, rrEdit: Rules | null = null, rrBusy = false, rrNote = '', rrAsked = false
+  const rrDo = async (b: Record<string, unknown>) => { rrBusy = true; try { const j = await (await postJson('/api/pr', b)).json() as RR; if (j.ok) { rr = { ...rr, ...j }; if (b.do !== 'rules') { rrEdit = null; rrNote = 'Saved' } } else rrNote = j.why || 'That did not work.' } catch { rrNote = 'Cortex did not answer.' } rrBusy = false; if (!box.hidden && tab === 'ai') draw() }
+  const rrView = (): string => {
+    if (!rr) { if (!rrAsked) { rrAsked = true; void rrDo({ do: 'rules' }) } return rrNote ? `<h4 class="sh4">Automatic reviews</h4><p class="snote">${esc(rrNote)}</p>` : '<h4 class="sh4">Automatic reviews</h4><p class="snote">Reading…</p>' }
+    const r = rrEdit ?? rr.rules, tick = (k: keyof Rules, t: string, sub = '') => `<label class="sck"><input type="checkbox" data-rr="${k}"${r[k] ? ' checked' : ''}${rr!.hub ? ' disabled' : ''}><span>${t}${sub ? `<small>${sub}</small>` : ''}</span></label>`, hrs = (k: 'from' | 'until', lo: number, hi: number) => `<select data-rr="${k}">${Array.from({ length: hi - lo + 1 }, (_, i) => i + lo).map((n) => `<option value="${n}"${r[k] === n ? ' selected' : ''}>${String(n).padStart(2, '0')}:00</option>`).join('')}</select>`
+    return `<h4 class="sh4">Automatic reviews</h4><p class="slead">Reviews that Cortex starts by itself, checked each time the pull requests are read. One at a time, inside the hours and the daily limit below. Nothing is ever posted to Azure by these: you still choose and press Post.</p>
+      ${rr.hub ? '<p class="snote">A review hub is switched on, so automatic reviews are set on the hub\'s own Settings page. Switch the hub off in Connections to use these.</p>' : ''}
+      ${tick('on', 'Review new pull requests', 'Every open pull request that has no review yet')}
+      <label class="sf"><span>Kind of review</span><select data-rr="type"><option value="quick"${r.type === 'quick' ? ' selected' : ''}>Quick: blockers and major problems only</option><option value="full"${r.type === 'full' ? ' selected' : ''}>Full review</option></select></label>
+      ${tick('backlog', 'Include pull requests that are already open', 'Off: only those opened after you switch this on')}
+      ${tick('recheck', 'Check again when the author pushes', 'Only while the last review still has open findings')}
+      ${tick('mineOnly', 'Only pull requests where I am a reviewer')}
+      <div class="srow rrh"><label class="sf"><span>From</span>${hrs('from', 0, 23)}</label><label class="sf"><span>Until</span>${hrs('until', 1, 24)}</label><label class="sf"><span>At most a day</span><input type="number" min="1" max="200" data-rr="perDay" value="${r.perDay}"></label><label class="sf"><span>Skip over (lines)</span><input type="number" min="0" max="100000" step="500" data-rr="maxLines" value="${r.maxLines}"></label></div>
+      <small class="shelp">${rr.today} of ${r.perDay} started today. “Skip over” 0 means no limit; a size is known once Cortex has read the change.</small>
+      ${tick('weekdays', 'Weekdays only')}${tick('skipBackports', 'Skip pull requests into a release branch', 'Those whose target starts with release/ or releases/')}
+      ${rr.repos?.length ? `<label class="sf"><span>Only in these repositories</span><div class="rrrepos">${rr.repos.map((n) => `<label class="sck sm"><input type="checkbox" data-rrrepo="${esc(n)}"${r.repos.includes(n) ? ' checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div><small>None ticked means all of them.</small></label>` : ''}
+      <div class="sa"><button class="act pri" data-saverr ${rrEdit && !rrBusy && !rr.hub ? '' : 'disabled'}>${rrBusy ? 'Saving…' : 'Save automatic reviews'}</button>${rrNote ? `<em class="sp">${esc(rrNote)}</em>` : ''}</div>
+      ${rr.recent.length ? `<h4 class="sh4">Recent automatic reviews</h4><ul class="rrl">${rr.recent.map((x) => `<li><b>#${x.pr}</b><span>${esc(x.title)}</span><em>${esc(x.status === 'done' ? x.verdict || 'done' : x.status)} · ${esc(x.mode)}${x.at ? ' · ' + ago(x.at, Date.now()) : ''}</em></li>`).join('')}</ul>` : ''}
+      <h4 class="sh4">Learned from dropped findings</h4><p class="slead">A finding you drop is told to the next reviews in that repository (the newest 30), so the same false alarm is not raised again. Give a reason when you drop to make it stick. Forget one you dropped by mistake.</p>
+      ${tick('learn', 'Tell reviews about the findings I dropped')}
+      ${rr.drops.length ? `<ul class="rrl">${rr.drops.map((x) => `<li><b class="sev ${esc(x.sev.toLowerCase())}">${esc(x.sev[0] + x.sev.slice(1).toLowerCase())}</b><span>${esc(x.title)}<small>#${x.pr} · ${esc(x.file)}${x.why ? ' · ' + esc(x.why) : ''}</small></span><button class="act" data-rrforget="${x.rid}:${esc(x.fid)}"${rrBusy ? ' disabled' : ''}>Forget</button></li>`).join('')}</ul>` : '<p class="sempty">Nothing dropped yet.</p>'}`
+  }
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
-  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['pc', 'This computer', 'term']] as const
+  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
   let ai: Ai | null = null // what you changed on the Reviews and voice tab and did not save yet
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
@@ -81,6 +107,31 @@ export function mountSetup(app: HTMLElement): void {
         <div class="wrg"><h4 class="sh4">Projects</h4>${repos.length ? repos.map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'folder' : 'alert', r.path, r.ok ? '' : 'Folder not found on this computer')).join('') : '<p class="sempty">No project folder added. Go Back to Projects to add one, so Works and Terminals have something to open.</p>'}</div>
       </div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
   }
+  // ---- Phone: the steps to connect one, in order, each with its state. It asks the bridge while it is on screen.
+  let ph: Phone | null = null, phBusy = '', phAsked = false
+  const phPull = async () => { if (box.hidden || tab !== 'phone') return; const p = await pullPhone(); if (!p) return; const was = JSON.stringify([ph?.on, ph?.ts, ph?.away, ph?.urls, ph?.phones.length, ph?.push, ph?.desk, ph?.error]); ph = p; if (!box.hidden && tab === 'phone' && was !== JSON.stringify([p.on, p.ts, p.away, p.urls, p.phones.length, p.push, p.desk, p.error])) draw() }
+  const phDo = async (b: Record<string, unknown>, k: string) => { phBusy = k; draw(); const p = await phone(b); if (p) ph = p; phBusy = ''; draw() }
+  const cmd = (t: string) => `<span class="phcmd"><code>${esc(t)}</code><button class="mini" data-phcopy="${esc(t)}">Copy</button></span>`
+  const phView = () => {
+    if (!phAsked) { phAsked = true; void pullPhone().then((p) => { ph = p; draw() }) }
+    const p = ph; if (!p) return `<h3>Phone</h3><p class="slead">Reading the phone link…</p>`
+    const port = p.port ?? 4320, wifi = p.urls[0] ?? '', mac = /Mac/.test(navigator.platform), n = p.phones.length
+    const step = (no: number, ok: boolean, title: string, bodyHtml: string) => `<li class="phs${ok ? ' ok' : ''}"><b>${ok ? li('check', 14) : no}</b><div><h4>${title}</h4>${bodyHtml}</div></li>`
+    const ts = p.ts === 'on' ? `<p class="phok">${li('check', 14)}Ready. Secure address: <code>${esc(p.away ?? '')}</code></p><p class="shelp">It answers only devices signed in to your Tailscale account, on any network.</p>`
+      : p.ts === 'off' ? `<p>Tailscale is on this computer. Two things are left:</p><ol class="phl"><li>In the Tailscale admin page, under DNS, switch on <b>MagicDNS</b> and <b>HTTPS Certificates</b>.</li><li>Run this once in a terminal:${cmd(`${mac ? '' : 'sudo '}tailscale serve --bg --https=8443 http://127.0.0.1:${port}`)}</li><li>On the phone, install the Tailscale app, sign in with the same account, and leave it switched on.</li></ol><p class="shelp">This page notices by itself when it is done.</p>`
+        : `<p>Without this the phone works on the same Wi-Fi only, and cannot talk to Cortex or ring while its page is closed.</p><ol class="phl"><li>Install Tailscale on this computer and sign in:${cmd(mac ? 'brew install --cask tailscale-app' : 'curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up')}${mac ? '<span class="shelp">Then open Tailscale, and in its Settings press “Install CLI”.</span>' : ''}</li><li>In the Tailscale admin page, under DNS, switch on <b>MagicDNS</b> and <b>HTTPS Certificates</b>.</li><li>Run this once in a terminal:${cmd(`${mac ? '' : 'sudo '}tailscale serve --bg --https=8443 http://127.0.0.1:${port}`)}</li><li>On the phone, install the Tailscale app, sign in with the same account, and leave it switched on.</li></ol>`
+    return `<h3>Phone</h3><p class="slead">Cortex on your phone: ask it things, create and change tickets, steer jobs and Claude sessions, read pull requests, log your day. The phone talks only to this computer, which must be on with Cortex open.</p>${p.error ? `<p class="serr">${esc(p.error)}</p>` : ''}
+      <ol class="phsteps">
+      ${step(1, p.on, 'Switch the phone link on', p.on ? `<p class="phok">${li('check', 14)}On.</p><div class="sa"><button class="act" data-phs="off" ${phBusy ? 'disabled' : ''}>Switch off</button></div>` : `<p>Nothing can reach this computer from a phone until this is on.</p><div class="sa"><button class="act pri" data-phs="on" ${phBusy ? 'disabled' : ''}>${phBusy === 'on' ? 'Switching on…' : 'Switch on'}</button></div>`)}
+      ${step(2, p.ts === 'on', 'Give the phone a secure address <small>recommended</small>', ts)}
+      ${step(3, n > 0, 'Pair the phone', `<ol class="phl"><li>Press <b>Pair a phone</b> here. It shows the address and a 6-digit code.</li><li>On the phone, open that address in Chrome (Safari on an iPhone)${p.ts === 'on' ? ', with Tailscale switched on' : wifi ? `. On the same Wi-Fi it is <code>${esc(wifi)}</code>` : ''}.</li><li>Type the code. It works once, for 10 minutes.</li></ol><div class="sa"><button class="act pri" data-phs="pair" ${p.on ? '' : 'disabled'}>Pair a phone</button></div>${p.on ? '' : '<p class="shelp">Switch the link on first.</p>'}`)}
+      ${step(4, n > 0 && (p.push ?? 0) > 0, 'Finish on the phone', `<ol class="phl"><li><b>Keep it as an app:</b> Chrome menu, then “Add to Home screen”. On an iPhone: Share, then “Add to Home Screen”, and open it from that icon.</li><li><b>Notifications:</b> in Cortex on the phone open Me, switch notifications on, and tap Allow. ${n ? `<em>${p.push ?? 0} of ${n} connected ${n === 1 ? 'phone gets' : 'phones get'} them now.</em>` : ''}</li><li><b>Talking:</b> hold the orb and tap Allow for the microphone the first time.</li></ol>${p.ts === 'on' ? '' : '<p class="shelp">Notifications and talking need the secure address from step 2.</p>'}`)}
+      </ol>
+      <h4 class="phh">Connected phones</h4>${n ? `<ul class="phones">${p.phones.map((x) => `<li>${li('link', 14)}<b>${esc(x.name)}</b><small>${x.seen ? 'last seen ' + esc(new Date(x.seen).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : ''}</small></li>`).join('')}</ul><div class="sa"><button class="act" data-phs="forget" ${phBusy ? 'disabled' : ''}>${sure === 'phforget' ? 'Press again to disconnect all' : 'Disconnect all phones'}</button></div>` : '<p class="shelp">None yet. Up to three stay connected; a fourth replaces the oldest.</p>'}
+      <h4 class="phh">What a connected phone may do</h4>
+      <p class="shelp">Always: ask Cortex, create and change tickets, steer jobs and Claude sessions, read pull requests, log time, water and notes. Anything others would see (a Teams message, a post on a pull request) waits for a second press on the phone.</p>
+      <label class="sck"><input type="checkbox" data-phdesk ${p.desk ? 'checked' : ''} ${p.on ? '' : 'disabled'}><span>Also let it use this computer’s screen<small class="shelp">Start, watch and stop a task on the screen from the phone. Passwords and codes stay refused; sending, deleting and paying wait for your answer.</small></span></label>`
+  }
   const body = () => {
     if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : '<p>Reading your setup…</p>'}</div>`
     if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Follow the steps on the left — everything you enter stays on this computer.'}</p>
@@ -104,13 +155,14 @@ export function mountSetup(app: HTMLElement): void {
     if (tab === 'areas') return `<h3>Team areas</h3><p class="slead">Who owns which part of the product. When a new ticket comes in, Cortex suggests the owner whose words appear in it, and shows that as the reason. Leave it empty and suggestions use code history and past tickets only. A word that should count less gets a number after it, like widget:0.6.</p>
       <div class="sal">${areas.length ? `<div class="sar head"><span>Person</span><span>Area</span><span>Words in a ticket, with commas</span><span></span></div>` : '<p class="sempty">No area added yet.</p>'}${areas.map((a, i) => `<div class="sar" data-i="${i}"><input data-a="who" aria-label="Person" placeholder="Name" value="${esc(a.who)}"><input data-a="area" aria-label="Area" placeholder="Reports" value="${esc(a.area)}"><input data-a="words" aria-label="Words" placeholder="report, dashboard, widget" value="${esc(a.words)}"><button class="sx" data-rma="${i}" aria-label="Remove this row">${li('x', 14)}</button></div>`).join('')}</div>
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+    if (tab === 'phone') return phView()
     if (tab === 'ai') {
       const a = ai ?? st.ai ?? { review: 'opus', quick: 'sonnet', names: '' }, pick = (k: 'review' | 'quick') => `<select data-ai="${k}">${[['opus', 'Opus: the most careful, slower'], ['sonnet', 'Sonnet: fast, good for most changes'], ['haiku', 'Haiku: the fastest, for a first look']].map(([v, t]) => `<option value="${v}"${a[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
       return `<h3>Reviews and voice</h3><p class="slead">How Cortex reviews pull requests, and the names it should get right when you speak. Reviews are done by Claude on this computer with your Azure DevOps token; nothing is posted until you choose what and press Post.</p>
         <label class="sf"><span>A full review is done by</span>${pick('review')}<small>Used for “Review this pull request” and for a recheck.</small></label>
         <label class="sf"><span>A quick review is done by</span>${pick('quick')}<small>Blockers and major problems only.</small></label>
         <label class="sf"><span>Names to get right when you speak</span><textarea data-ainames rows="7" spellcheck="false" placeholder="One per line, for example:&#10;ServiceNow&#10;CMDB">${esc(a.names)}</textarea><small>Products, projects and people whose names the speech engine gets wrong. A word that sounds like one of these becomes it (“cmdv” becomes CMDB).</small></label>
-        <div class="sa"><button class="act pri" data-saveai ${ai ? '' : 'disabled'}>${busy === 'ai' ? 'Saving…' : 'Save'}</button></div>`
+        <div class="sa"><button class="act pri" data-saveai ${ai ? '' : 'disabled'}>${busy === 'ai' ? 'Saving…' : 'Save'}</button></div>${rrView()}`
     }
     const tool = (n: string) => st!.tools?.find((t) => t.name === n), limits: string[] = []
     if (st.tools && tool('Hivemind') && !tool('Hivemind')!.ok) limits.push('Terminals and Works are hidden')
@@ -229,6 +281,8 @@ export function mountSetup(app: HTMLElement): void {
     if ('addroot' in d) { const v = box.querySelector<HTMLInputElement>('[data-newroot]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ roots: [...(st?.folders?.roots.map((r) => r.path) ?? []), v] }, 'roots', 'Folder added'); return }
     if (d.rmroot) { void save({ roots: (st?.folders?.roots ?? []).map((r) => r.path).filter((p) => p !== d.rmroot) }, 'roots', 'Folder removed'); return }
     if ('savework' in d) { void save({ work: box.querySelector<HTMLInputElement>('[data-work]')?.value ?? '' }, 'work'); return }
+    if ('saverr' in d) { if (rrEdit) void rrDo({ do: 'setrules', rules: rrEdit }); return }
+    if (d.rrforget) { const i = d.rrforget.indexOf(':'); void rrDo({ do: 'forget', rid: Number(d.rrforget.slice(0, i)), fid: d.rrforget.slice(i + 1) }); return }
     if ('saveai' in d) { if (ai) void save({ ai }, 'ai').then((ok) => { if (ok) { ai = null; draw() } }); return }
     if ('savenotes' in d) { void save({ notes: box.querySelector<HTMLInputElement>('[data-notes]')?.value ?? '' }, 'notes'); return }
     if (d.rm) { void save({ repos: (st?.repos ?? []).map((r) => r.path).filter((p) => p !== d.rm) }, 'repos', 'Folder removed'); return }
@@ -236,14 +290,24 @@ export function mountSetup(app: HTMLElement): void {
     if (d.rma) { areas.splice(Number(d.rma), 1); dirtyAreas = true; return draw() }
     if ('savea' in d) { const half = areas.find((a) => (a.who.trim() || a.area.trim() || a.words.trim()) && !(a.who.trim() && a.words.trim())); if (half) { bad = 'Every row needs a person and at least one word.'; return draw() } dirtyAreas = false; void save({ areas: areas.filter((a) => a.who.trim()) }, 'areas').then((ok) => { if (!ok) dirtyAreas = true }); return }
     if ('done' in d) { void save({ done: true }, 'done', 'Setup is finished').then((ok) => { if (ok && !restart) hide() }); return }
+    if (d.phcopy) { void navigator.clipboard.writeText(d.phcopy).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy' }, 1500) }, () => {}); return }
+    if (d.phs === 'on') return void phDo({ on: true }, 'on'); if (d.phs === 'off') return void phDo({ on: false }, 'off')
+    if (d.phs === 'pair') { hide(); dispatchEvent(new CustomEvent('cortex:pair')); return }
+    if (d.phs === 'forget') { if (sure !== 'phforget') { sure = 'phforget'; draw(); return } sure = ''; return void phDo({ forget: true }, 'forget') }
     if ('restart' in d) { busy = 'restart'; draw(); void call({ restart: true }).then(async () => { for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1000)); const s = i > 1 ? await call() : null; if (s) { restart = false; busy = ''; take(s, false); note = 'Restarted'; draw(); dispatchEvent(new CustomEvent('cortex:setup-changed')); void check(); return } } busy = ''; bad = 'It has not come back yet. Close Cortex and open it again.'; draw() }); return }
   })
   // the health view asks while it is on screen, and only then
   const pulse = async () => { if (box.hidden || tab !== 'pc') return; try { const r = await fetch('/api/health', { cache: 'no-store' }); hl = r.ok ? ((await r.json()) as Health) : null; hlBad = !r.ok } catch { hl = null; hlBad = true } if (!box.hidden && tab === 'pc' && !box.querySelector('input:focus')) draw() }
   hlTimer = window.setInterval(() => void pulse(), 5000); void hlTimer
+  window.setInterval(() => void phPull(), 3000)
+  box.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.phdesk !== undefined) void phDo({ desk: t.checked }, 'desk') })
   onLine(() => { connected = true }, () => { connected = false })
   // the Reviews and voice tab keeps what you change until you save it, so a redraw never loses it
   const aiEdit = (e: Event) => { const t = e.target as HTMLElement; if (t.dataset.ai === undefined && t.dataset.ainames === undefined) return; const was = !!ai; ai ??= { ...(st?.ai ?? { review: 'opus', quick: 'sonnet', names: '' }) }; if (t.dataset.ai) ai[t.dataset.ai as 'review' | 'quick'] = (t as HTMLSelectElement).value; else ai.names = (t as HTMLTextAreaElement).value; if (!was) box.querySelector<HTMLButtonElement>('[data-saveai]')?.removeAttribute('disabled') }
+  const rrChange = (e: Event) => { const t = e.target as HTMLInputElement, k = t.dataset.rr as keyof Rules | undefined, repo = t.dataset.rrrepo; if ((!k && repo === undefined) || !rr) return; const first = !rrEdit; rrEdit ??= { ...rr.rules, repos: [...rr.rules.repos] }; rrNote = ''
+    if (repo !== undefined) rrEdit.repos = t.checked ? [...new Set([...rrEdit.repos, repo])] : rrEdit.repos.filter((x) => x !== repo); else if (t.type === 'checkbox') (rrEdit[k!] as boolean) = t.checked; else if (k === 'type') rrEdit.type = t.value; else (rrEdit[k!] as number) = Number(t.value) || 0
+    if (first || e.type === 'change') { if (t.type === 'number' && e.type !== 'change') box.querySelector('[data-saverr]')?.removeAttribute('disabled'); else draw() } }
+  box.addEventListener('input', rrChange); box.addEventListener('change', rrChange)
   box.addEventListener('input', aiEdit); box.addEventListener('change', aiEdit)
   addEventListener('cortex:health', () => void pulse())
   // a link can open Setup at one tab: /?setup=pc is the health view

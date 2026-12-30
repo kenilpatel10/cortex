@@ -54,7 +54,7 @@ async function tfsMake(f, check) {
     if (f.assign === 'me') {
       if (!tfsMe) { const org = a.base.replace(/\/[^/]+$/, ''); const r = await a.call('GET', '/_apis/connectionData', null, undefined, org).catch(() => null); try { const u = JSON.parse(r.body).authenticatedUser; tfsMe = u?.properties?.Account?.$value || u?.providerDisplayName || null } catch {} }
       if (tfsMe) { set('System.AssignedTo', tfsMe); used.assign = 'you' } else used.note = 'I could not find out who you are in TFS, so it is left unassigned.'
-    } else if (f.assign) { set('System.AssignedTo', String(f.assign).slice(0, 80)); used.assign = String(f.assign).slice(0, 80) }
+    } else if (f.assign) { const w = await tfsWho(a, f.assign); if (w.error) return { ok: false, error: w.error }; set('System.AssignedTo', w.value); used.assign = w.name }
     if (/^\d{3,7}$/.test(f.parent || '')) {
       const p = await a.call('GET', `/_apis/wit/workitems/${f.parent}?fields=System.AreaPath,System.IterationPath,System.Title&api-version=5.0`); if (p.status !== 200) return { ok: false, error: `I could not read ticket ${f.parent} to put the new one under it.` }
       const pf = JSON.parse(p.body).fields || {}; if (pf['System.AreaPath']) set('System.AreaPath', pf['System.AreaPath']); if (pf['System.IterationPath']) set('System.IterationPath', pf['System.IterationPath'])
@@ -68,6 +68,102 @@ async function tfsMake(f, check) {
     if ([401, 403, 203, 302].includes(r.status)) return { ok: false, error: 'TFS refused: your token may only read. It needs the "Work Items: Read & write" permission.' }
     const msg = String(j?.message || j?.customProperties?.RuleValidationErrors?.[0]?.errorMessage || 'TFS answered ' + r.status).replace(/^(TF|VS)\d+:\s*/, '').slice(0, 300), need = /field '?([^'.]+?)'?\. Error code: Required/i.exec(msg), who = /identity value '([^']+)' is an unknown identity/i.exec(msg)
     return { ok: false, error: need ? `TFS needs "${need[1]}" for a ${type}. Say it again with that.` : who ? `TFS does not know a person called "${who[1]}". Use their full name as TFS shows it.` : 'TFS said: ' + msg }
+  } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
+}
+const words = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean)
+/** The person a name means, as TFS knows them. Azure is asked for people with that name; one clear match is used, several are asked about, and with no answer the name goes to TFS as it was said. */
+async function tfsWho(a, name) {
+  const said = String(name || '').trim().slice(0, 80), w = words(said); if (!w.length) return { error: 'Who should it be assigned to?' }
+  try {
+    const org = a.base.replace(/\/[^/]+$/, ''), r = await a.call('POST', '/_apis/IdentityPicker/Identities?api-version=5.1-preview.1', { query: said, identityTypes: ['user'], operationScopes: ['ims', 'source'], properties: ['DisplayName', 'Mail', 'SignInAddress'], options: { MinResults: 5, MaxResults: 20 } }, 'application/json', org)
+    let found = r.status === 200 ? (JSON.parse(r.body).results?.[0]?.identities || []).map((i) => ({ name: String(i.displayName || '').trim(), mail: String(i.mail || i.signInAddress || '').trim() })).filter((i) => i.name) : []
+    // a token that may not look people up (it answers 401): the people who have tickets are read from the tickets instead, which the token may always do
+    if (r.status !== 200) { const long = [...w].sort((x, y) => y.length - x.length)[0].replace(/'/g, "''"), q = await a.call('POST', '/_apis/wit/wiql?$top=60&api-version=5.0', { query: `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] CONTAINS '${long}' ORDER BY [System.ChangedDate] DESC` }), ids = q.status === 200 ? (JSON.parse(q.body).workItems || []).slice(0, 60).map((x) => x.id) : []
+      if (ids.length) { const g = await a.call('GET', `/_apis/wit/workitems?ids=${ids.join(',')}&fields=System.AssignedTo&api-version=5.0`), seen = new Map(); for (const x of g.status === 200 ? JSON.parse(g.body).value || [] : []) { const u = x.fields?.['System.AssignedTo']; if (u?.displayName) seen.set(String(u.uniqueName || u.displayName).toLowerCase(), { name: String(u.displayName).trim(), mail: String(u.uniqueName || '').trim() }) } found = [...seen.values()] }
+      if (!found.length) return { name: said, value: said } }
+    const fits = (i) => { const n = words(i.name); return w.every((x) => n.some((y) => y === x || (x.length > 3 && y.length > 3 && (y.startsWith(x) || x.startsWith(y))))) }, hit = found.filter(fits), exact = hit.filter((i) => words(i.name).join(' ') === w.join(' ')), pick = exact.length === 1 ? exact : hit
+    if (pick.length === 1) return { name: pick[0].name, value: pick[0].mail ? `${pick[0].name} <${pick[0].mail}>` : pick[0].name }
+    if (pick.length > 1) return { error: `More than one person fits "${said}": ${pick.slice(0, 5).map((i) => i.name).join(', ')}. Say the full name.` }
+    if (found.length) return { error: `TFS does not know a person called "${said}". Close names: ${found.slice(0, 4).map((i) => i.name).join(', ')}.` }
+  } catch { /* the lookup is a help only: without it TFS itself says whether it knows the name */ }
+  return { name: said, value: said }
+}
+/** Who you are in TFS, for "assign it to me". */
+async function tfsSelf(a) { if (!tfsMe) { const org = a.base.replace(/\/[^/]+$/, ''); const r = await a.call('GET', '/_apis/connectionData', null, undefined, org).catch(() => null); try { const u = JSON.parse(r.body).authenticatedUser; tfsMe = u?.properties?.Account?.$value || u?.providerDisplayName || null } catch {} } return tfsMe }
+const sameWord = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '')
+/** Change one work item in TFS, as you: who has it, its state, title, text, priority, fix version, tags, parent, and a comment. check: TFS only says whether it would take it.
+ *  `ch`: { assign, state, title, description, append, comment, priority, fixVersion, tags, parent }. Only what is filled is touched. */
+export async function tfsEdit(id, ch, check) {
+  if (!/^\d{1,7}$/.test(String(id || ''))) return { ok: false, error: 'Which ticket? Give me its number.' }
+  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot change items. Add one in Setup, Connections, TFS work items.' : a.error }
+  try {
+    const g = await a.call('GET', `/_apis/wit/workitems/${id}?$expand=relations&api-version=5.0`); if (g.status !== 200) return { ok: false, error: g.status === 404 ? `There is no ticket ${id} in TFS.` : `I could not read ticket ${id} in TFS.` }
+    const it = JSON.parse(g.body), F = it.fields || {}, type = String(F['System.WorkItemType'] || 'item'), ops = [], did = [], set = (k, v) => ops.push({ op: 'add', path: '/fields/' + k, value: v }), now = (k) => { const v = F[k]; return v && typeof v === 'object' ? String(v.displayName || '') : String(v ?? '') }
+    if (ch.assign) {
+      if (/^(nobody|no one|none|unassign(ed)?|remove)$/i.test(ch.assign)) { set('System.AssignedTo', ''); did.push('Take it away from ' + (now('System.AssignedTo') || 'whoever has it')) }
+      else if (ch.assign === 'me') { const me = await tfsSelf(a); if (!me) return { ok: false, error: 'I could not find out who you are in TFS.' }; set('System.AssignedTo', me); did.push('Assign it to you') }
+      else { const w = await tfsWho(a, ch.assign); if (w.error) return { ok: false, error: w.error }; set('System.AssignedTo', w.value); did.push('Assign it to ' + w.name) }
+    }
+    if (ch.state) {
+      const r = await a.call('GET', `/_apis/wit/workitemtypes/${encodeURIComponent(type)}/states?api-version=5.0-preview.1`).catch(() => null); let all = []; try { all = (JSON.parse(r.body).value || []).map((x) => String(x.name)) } catch {}
+      const want = sameWord(ch.state), ALIAS = { done: ['closed', 'done', 'resolved'], close: ['closed', 'done'], closed: ['closed', 'done'], finish: ['closed', 'done'], finished: ['closed', 'done'], complete: ['closed', 'done'], completed: ['closed', 'done'], resolve: ['resolved', 'closed'], fixed: ['resolved', 'closed'], start: ['active', 'inprogress', 'doing', 'committed'], started: ['active', 'inprogress', 'doing'], open: ['active', 'new', 'todo', 'open'], reopen: ['active', 'new', 'todo', 'reopened'], inprogress: ['inprogress', 'active', 'doing'], todo: ['todo', 'new'] }
+      const st = all.find((x) => sameWord(x) === want) || (ALIAS[want] || []).map((n) => all.find((x) => sameWord(x) === n)).find(Boolean) || all.find((x) => want.length > 2 && (sameWord(x).includes(want) || want.includes(sameWord(x)))) || (all.length ? '' : String(ch.state).slice(0, 40))
+      if (!st) return { ok: false, error: `A ${type} has no state called "${String(ch.state).slice(0, 40)}". It has: ${all.join(', ')}.` }
+      if (st !== now('System.State')) { set('System.State', st); did.push(`Move it from ${now('System.State') || 'its state'} to ${st}`) }
+    }
+    if (ch.title) { set('System.Title', String(ch.title).slice(0, 250)); did.push(`Rename it to "${String(ch.title).slice(0, 120)}"`) }
+    if (ch.description) {
+      const add = html(String(ch.description).slice(0, 8000)), key = /bug/i.test(type) && F['Microsoft.VSTS.TCM.ReproSteps'] != null && !F['System.Description'] ? 'Microsoft.VSTS.TCM.ReproSteps' : 'System.Description', old = String(F[key] || '')
+      set(key, ch.append && old ? old + '<div><br></div>' + add : add); if (/bug/i.test(type) && key === 'System.Description' && !ch.append) set('Microsoft.VSTS.TCM.ReproSteps', add); did.push(ch.append && old ? 'Add to its description' : old ? 'Replace its description' : 'Write its description')
+    }
+    if (/^[1-4]$/.test(String(ch.priority || ''))) { set('Microsoft.VSTS.Common.Priority', Number(ch.priority)); did.push('Set priority ' + ch.priority) }
+    if (/^\d{1,2}(\.\d{1,3}){1,3}$/.test(ch.fixVersion || '')) { set('Custom.FixVersion', ch.fixVersion); did.push('Set fix version ' + ch.fixVersion) }
+    if (ch.tags) { const have = now('System.Tags').split(';').map((x) => x.trim()).filter(Boolean), more = String(ch.tags).split(/[;,]/).map((x) => x.trim().slice(0, 40)).filter((x) => x && !have.some((h) => h.toLowerCase() === x.toLowerCase())); if (more.length) { set('System.Tags', [...have, ...more].join('; ')); did.push('Add the tag' + (more.length > 1 ? 's ' : ' ') + more.join(', ')) } }
+    if (/^\d{1,7}$/.test(ch.parent || '')) {
+      if ((it.relations || []).some((r) => r.rel === 'System.LinkTypes.Hierarchy-Reverse')) return { ok: false, error: `Ticket ${id} already has a parent. Take that link away in TFS first.` }
+      const p = await a.call('GET', `/_apis/wit/workitems/${ch.parent}?fields=System.Title&api-version=5.0`); if (p.status !== 200) return { ok: false, error: `I could not read ticket ${ch.parent} to put this one under it.` }
+      ops.push({ op: 'add', path: '/relations/-', value: { rel: 'System.LinkTypes.Hierarchy-Reverse', url: `${a.base}/_apis/wit/workItems/${ch.parent}` } }); did.push(`Put it under ${ch.parent}`)
+    }
+    if (ch.comment) { set('System.History', html(String(ch.comment).slice(0, 4000))); did.push('Add a comment') }
+    const head = { id: String(id), type, title: String(F['System.Title'] || '').slice(0, 250), url: `${a.base}/_workitems/edit/${id}` }
+    if (!ops.length) return { ok: false, error: did.length ? '' : `Nothing to change on ${type} ${id}: it is already like that.` }
+    const r = await a.call('PATCH', `/_apis/wit/workitems/${id}?api-version=5.0${check ? '&validateOnly=true' : ''}`, ops, 'application/json-patch+json'); let j = null; try { j = JSON.parse(r.body) } catch {}
+    if (r.status === 200 && j) { if (!check) TFSQ.clear(); return { ok: true, checked: !!check, did, ...head, state: j.fields?.['System.State'] || now('System.State') } }
+    if ([401, 403, 203, 302].includes(r.status)) return { ok: false, error: 'TFS refused: your token may only read. It needs the "Work Items: Read & write" permission.' }
+    const msg = String(j?.message || j?.customProperties?.RuleValidationErrors?.[0]?.errorMessage || 'TFS answered ' + r.status).replace(/^(TF|VS)\d+:\s*/, '').slice(0, 300), who = /identity value '([^']+)' is an unknown identity/i.exec(msg)
+    return { ok: false, error: who ? `TFS does not know a person called "${who[1]}". Use their full name as TFS shows it.` : 'TFS said: ' + msg }
+  } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
+}
+const plain = (h) => String(h || '').replace(/<br\s*\/?>|<\/(div|p|li)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/\n{3,}/g, '\n\n').trim()
+const who = (v) => (v && typeof v === 'object' ? String(v.displayName || '') : String(v || '')), line = (id, F) => ({ id: +id, type: F['System.WorkItemType'], title: String(F['System.Title'] || '').slice(0, 200), state: F['System.State'], assigned: who(F['System.AssignedTo']) || 'nobody', priority: F['Microsoft.VSTS.Common.Priority'] ?? '', fixVersion: F['Custom.FixVersion'] || '', changed: String(F['System.ChangedDate'] || '').slice(0, 10) })
+/** One work item in full, as text: its fields, description, parent and children, and its last comments. Only reads. */
+export async function tfsRead(id) {
+  if (!/^\d{1,7}$/.test(String(id || ''))) return { ok: false, error: 'not a ticket number' }; const a = await tfsApi(); if (a.error) return { ok: false, error: a.error }
+  try {
+    const [g, c] = await Promise.all([a.call('GET', `/_apis/wit/workitems/${id}?$expand=relations&api-version=5.0`), a.call('GET', `/_apis/wit/workitems/${id}/comments?$top=8&order=desc&api-version=5.0-preview.3`).catch(() => null)])
+    if (g.status !== 200) return { ok: false, error: g.status === 404 ? `There is no ticket ${id}.` : `Ticket ${id} could not be read (${g.status}).` }
+    const it = JSON.parse(g.body), F = it.fields || {}, rel = (k) => (it.relations || []).filter((r) => r.rel === k).map((r) => +String(r.url).split('/').pop()).filter(Boolean); let comments = []
+    try { comments = (JSON.parse(c.body).comments || []).map((x) => ({ by: who(x.createdBy), at: String(x.createdDate || '').slice(0, 10), text: plain(x.text).slice(0, 500) })) } catch {}
+    return { ok: true, item: { ...line(id, F), area: F['System.AreaPath'], sprint: F['System.IterationPath'], tags: F['System.Tags'] || '', createdBy: who(F['System.CreatedBy']), created: String(F['System.CreatedDate'] || '').slice(0, 10), description: plain(F['System.Description'] || F['Microsoft.VSTS.TCM.ReproSteps']).slice(0, 2500), parent: rel('System.LinkTypes.Hierarchy-Reverse')[0] || null, children: rel('System.LinkTypes.Hierarchy-Forward').slice(0, 30), url: `${a.base}/_workitems/edit/${id}`, comments } }
+  } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
+}
+/** Work items that fit: words in the title, who has them, state, kind, fix version. Newest change first. Only reads. */
+export async function tfsFind(q) {
+  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error }
+  try {
+    const esc = (t) => String(t).slice(0, 80).replace(/'/g, "''"), w = [], open = "NOT IN ('Closed','Done','Removed','Resolved','Completed','Verified','Wont Fix','Rejected','Cancelled')"
+    for (const x of String(q.text || '').split(/\s+/).filter((x) => x.length > 1).slice(0, 5)) w.push(`[System.Title] CONTAINS '${esc(x)}'`)
+    if (q.assigned) { if (/^(me|myself)$/i.test(q.assigned)) w.push('[System.AssignedTo] = @Me'); else if (/^(nobody|unassigned|none)$/i.test(q.assigned)) w.push("[System.AssignedTo] = ''"); else { const p = await tfsWho(a, q.assigned); if (p.error) return { ok: false, error: p.error }; w.push(`[System.AssignedTo] CONTAINS '${esc(p.name)}'`) } }
+    if (q.createdBy) w.push(/^(me|myself)$/i.test(q.createdBy) ? '[System.CreatedBy] = @Me' : `[System.CreatedBy] CONTAINS '${esc(q.createdBy)}'`)
+    if (q.state) w.push(/^open$/i.test(q.state) ? `[System.State] ${open}` : `[System.State] = '${esc(q.state)}'`)
+    if (q.type) w.push(`[System.WorkItemType] = '${esc(q.type)}'`); if (/^\d{1,2}(\.\d{1,3}){1,3}$/.test(q.fixVersion || '')) w.push(`[Custom.FixVersion] = '${q.fixVersion}'`)
+    if (/^\d{1,7}$/.test(String(q.parent || ''))) w.push(`[System.Parent] = ${q.parent}`); if (+q.days > 0) w.push(`[System.ChangedDate] >= @Today - ${Math.min(365, Math.round(+q.days))}`)
+    if (!w.length) return { ok: false, error: 'Give at least one thing to search by.' }
+    const r = await a.call('POST', '/_apis/wit/wiql?$top=200&api-version=5.0', { query: `SELECT [System.Id] FROM WorkItems WHERE ${w.join(' AND ')} ORDER BY [System.ChangedDate] DESC` }); if (r.status !== 200) { let m = ''; try { m = JSON.parse(r.body).message } catch {} return { ok: false, error: 'TFS refused the search: ' + String(m || r.status).slice(0, 200) } }
+    const ids = (JSON.parse(r.body).workItems || []).map((x) => x.id), top = Math.min(40, Math.max(1, +q.top || 20)); if (!ids.length) return { ok: true, total: 0, items: [] }
+    const FL = 'System.Title,System.WorkItemType,System.State,System.AssignedTo,Microsoft.VSTS.Common.Priority,System.ChangedDate,Custom.FixVersion', read = (f) => a.call('GET', `/_apis/wit/workitems?ids=${ids.slice(0, top).join(',')}&fields=${f}&errorPolicy=omit&api-version=5.0`)
+    let g = await read(FL); if (g.status === 400) g = await read(FL.replace(',Custom.FixVersion', '')) // a project without the fix version field still lists its items
+    return { ok: true, total: ids.length, items: g.status === 200 ? (JSON.parse(g.body).value || []).map((x) => line(x.id, x.fields || {})) : [] }
   } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
 }
 /** Every /api/tfs/... request. All of them only read. */

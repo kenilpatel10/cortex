@@ -91,6 +91,16 @@ export function mock(dir) {
     if (p === '/cad/api/standup') return J(200, u.searchParams.get('userId') === 'u1' ? [{ submittedAt: '2026-12-23T04:00:00Z', items: [{ type: 'TODAY', text: 'Finish the checkout fix' }, { type: 'BLOCKER', text: 'Waiting for the API change' }] }] : [])
     if (/\/_apis\/wit\/workitems$/i.test(p) && q.method === 'GET') return J(200, { value: String(u.searchParams.get('ids') || '').split(',').filter((i) => KNOWN[i]).map((i) => ({ id: +i, fields: KNOWN[i] })) })
     let m = /\/_apis\/wit\/workitems\/(\d+)(\/updates)?$/i.exec(p)
+    if (/\/_apis\/IdentityPicker\/Identities$/i.test(p) && q.method === 'POST') { const w = String(JSON.parse(b).query || '').toLowerCase(), all = [{ displayName: 'Pankaj Bhanderi', mail: 'pankaj@example.test' }, { displayName: 'Jay Shah', mail: 'jay@example.test' }, { displayName: 'Mina Patel', mail: 'mina@example.test' }, { displayName: 'Ravi Patel', mail: 'ravi@example.test' }]; return J(200, { results: [{ identities: all.filter((i) => w.split(/\s+/).some((x) => x.length > 2 && i.displayName.toLowerCase().includes(x.slice(0, 5)))) }] }) }
+    if (/\/_apis\/wit\/workitemtypes\/[^/]+\/states$/i.test(p)) return J(200, { value: ['New', 'Active', 'Resolved', 'Closed'].map((name) => ({ name })) })
+    if (m && !m[2] && q.method === 'PATCH') {
+      const f = KNOWN[m[1]] || made.find((x) => x.id === +m[1])?.fields; if (!f) return J(404, { message: 'not found' }); if (q.headers['content-type'] !== 'application/json-patch+json') return J(415, { message: 'bad content type' })
+      const ops = JSON.parse(b), who = ops.find((o) => o.path === '/fields/System.AssignedTo')?.value
+      if (who && !/example\.test|Jay Shah/.test(who)) return J(400, { message: `TF401326: Invalid field status 'InvalidIdentity' for field 'System.AssignedTo'. The identity value '${who}' is an unknown identity.` })
+      const after = { ...f }; for (const o of ops) if (o.path.startsWith('/fields/')) after[o.path.slice(8)] = o.value
+      if (u.searchParams.get('validateOnly') !== 'true') { if (!KNOWN[m[1]]) Object.assign(f, after); log('EDITED ' + JSON.stringify({ id: +m[1], ops })) }
+      return J(200, { id: +m[1], fields: after })
+    }
     if (m && q.method === 'GET') { if (m[2]) return J(200, { value: [] }); const f = KNOWN[m[1]] || made.find((x) => x.id === +m[1])?.fields; return f ? J(200, { id: +m[1], fields: f }) : J(404, { message: 'not found' }) }
     m = /\/_apis\/wit\/workitems\/\$(.+)$/.exec(decodeURIComponent(p))
     if (m && q.method === 'POST') {

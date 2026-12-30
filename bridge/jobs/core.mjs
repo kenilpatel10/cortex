@@ -26,5 +26,7 @@ export const pub = () => jobs.filter((j) => j.state !== 'gone').map(({ brief, ti
 export const mayAuto = (ctx) => ctx?.auto !== false
 export function tell(force) { const v = pub(), s = JSON.stringify(v); if (!force && s === last) return false; last = s; D.emit('jobs', { jobs: v }); return true }
 export const change = () => { tell(); save().catch(() => {}) }
+/** The work item that was created, changed or read last: what "it" means in the next sentence. */
+export const recent = { id: '', at: 0 }
 export const step = (kind, text, detail) => ({ kind, text, ...(detail ? { detail } : {}), state: 'todo' })
 export const str = (v, n = 200) => String(v ?? '').trim().slice(0, n)

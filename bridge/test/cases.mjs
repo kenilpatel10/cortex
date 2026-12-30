@@ -10,6 +10,8 @@ const N = (o) => ({ type: 'Task', title: '', description: '', assign: '', parent
 const JAY = { id: '19:aaa_bbb@unq.gbl.spaces', name: 'Jay Shah', direct: true }
 const spawned = (since) => since.hive().filter((a) => a.includes('spawn'))
 const prompt = (since) => (spawned(since)[0] || []).find((x) => x.startsWith('--prompt='))?.slice(9) || ''
+const E = (o) => ({ ticket: '', assign: '', state: '', title: '', description: '', append: false, comment: '', priority: '', fix_version: '', tags: '', parent: '', ...o })
+const edited = (since) => since.requests().filter((l) => l.startsWith('EDITED')).map((l) => JSON.parse(l.slice(7)))
 const created = (since) => since.requests().filter((l) => l.startsWith('CREATED')).map((l) => JSON.parse(l.slice(8)))
 const noWrite = (since) => (created(since).length ? 'something was created in TFS' : spawned(since).length ? 'a terminal was opened' : '')
 
@@ -58,6 +60,34 @@ export default [
     form: F({ tfs_new: N({ type: 'Bug', title: 'Save button does nothing on the profile page', description: 'Save button does nothing on the profile page.' }) }),
     expect: { steps: 'tfsnew' },
     async check(t, r, since) { await Promise.all([t.post({ do: 'start', id: r.job.id }), t.post({ do: 'start', id: r.job.id })]); await t.run(r.job.id); const n = created(since).length; if (n !== 1) return `expected one item, got ${n}`; const f = created(since)[0].fields; if (!f['Microsoft.VSTS.TCM.ReproSteps']) return 'a bug should carry its text as steps to reproduce too' } },
+  // ---- changing an existing TFS item ----
+  { name: 'tfs edit: "it" is the ticket created just before, and a state word is matched to the states TFS has',
+    say: 'close it', form: 'rules',
+    expect: { steps: 'tfsedit' },
+    async check(t, r, since) { await t.run(r.job.id); const e = edited(since).at(-1); if (!e || e.id < 60000) return 'it did not change the ticket made just before'; if (e.ops.find((o) => o.path === '/fields/System.State')?.value !== 'Closed') return 'the state was not matched to Closed' } },
+  { name: 'tfs edit: assign by a name typed in lower case, found in Azure, by rule and with no AI',
+    say: 'assign 37101 to pankaj bhanderi', form: 'rules',
+    expect: { steps: 'tfsedit', waits: false },
+    async check(t, r, since) {
+      if (!/Assign it to Pankaj Bhanderi/i.test(r.job.facts)) return 'the card does not name the person as TFS knows them: ' + r.job.facts
+      if (edited(since).length) return 'it was changed before it started'
+      await t.run(r.job.id); const e = edited(since); if (e.length !== 1 || e[0].id !== 37101) return 'expected one change on 37101, got ' + e.length
+      if (e[0].ops.find((o) => o.path === '/fields/System.AssignedTo')?.value !== 'Pankaj Bhanderi <pankaj@example.test>') return 'the assignee sent is not the account found'
+    } },
+  { name: 'tfs edit: a comment and a priority in one go',
+    say: 'on ticket 37101 set priority 2 and add a comment that QA is blocked on it',
+    form: F({ tfs_edit: E({ ticket: '37101', priority: '2', comment: 'QA is blocked on this.' }) }),
+    expect: { steps: 'tfsedit' },
+    async check(t, r, since) { await t.run(r.job.id); const o = edited(since).at(-1)?.ops || []; if (o.find((x) => x.path === '/fields/Microsoft.VSTS.Common.Priority')?.value !== 2 || !/QA is blocked/.test(o.find((x) => x.path === '/fields/System.History')?.value || '')) return 'priority or comment was not sent' } },
+  { name: 'tfs edit: two people fit the name, so it asks and changes nothing',
+    say: 'assign 37101 to patel', form: 'rules',
+    expect: { say: /More than one person fits "patel": .*Mina Patel.*Ravi Patel/ }, check: (t, r, since) => (edited(since).length ? 'something was changed' : '') },
+  { name: 'tfs edit: a state the item does not have',
+    say: 'move 37101 to banana', form: 'rules',
+    expect: { say: /has no state called "banana"\. It has: New, Active, Resolved, Closed/ }, check: (t, r, since) => (edited(since).length ? 'something was changed' : '') },
+  { name: 'tfs edit: no number and nothing made before is asked about',
+    say: 'assign ticket 99999999 to me', form: F({ tfs_edit: E({ ticket: '', assign: 'me' }) }),
+    expect: { say: /Which ticket|no ticket|could not read/i }, check: (t, r, since) => (edited(since).length ? 'something was changed' : '') },
   { name: 'tfs new: a person TFS does not know',
     say: 'add a new bug in tfs login button not clickable on safari assign to Bob Nobody',
     form: F({ tfs_new: N({ type: 'Bug', title: 'Login button not clickable on Safari', assign: 'Bob Nobody' }) }),
@@ -389,7 +419,7 @@ export default [
   { name: 'phone: nothing works without pairing, and work stays closed until its own switch is on',
     say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
     async check(t) {
-      await t.bridge('/api/phone', { on: true }); const st = await t.bridge('/api/phone', { code: true }); if (!st.on || !st.code || st.work) return 'phone link did not start, or work is on by itself: ' + JSON.stringify(st).slice(0, 160)
+      await t.bridge('/api/phone', { on: true }); const st = await t.bridge('/api/phone', { code: true }); if (!st.on || !st.code || !st.work) return 'phone link did not start, or a connected phone cannot work by default: ' + JSON.stringify(st).slice(0, 160)
       if ((await t.phone('/p/work/state')).status !== 401) return 'work answered a phone that is not paired'
       // the installed app: its page, its description and its icons are served; nothing else of the built app is
       for (const [f, ty] of [['/', 'text/html'], ['/phone.webmanifest', 'application/manifest+json'], ['/brain-192.png', 'image/png'], ['/brain-512.png', 'image/png']]) { const g = await t.phoneGet(f); if (g.status !== 200 || !g.type.startsWith(ty) || g.size < 200) return 'the app file ' + f + ' is not served: ' + JSON.stringify(g) }
@@ -397,6 +427,7 @@ export default [
       if ((await t.phone('/p/pair', { code: '000000' === st.code ? '111111' : '000000' })).status !== 403) return 'a wrong code was accepted'
       const p = await t.phone('/p/pair', { code: st.code, name: 'Android phone' }); if (!p.token) return 'pairing failed: ' + JSON.stringify(p)
       t.token = p.token
+      await t.bridge('/api/phone', { work: false })
       if ((await t.phone('/p/work/state', {}, p.token)).status !== 403) return 'work answered while its switch is off'
       if ((await t.phone('/p/work/ask', { text: 'add 37101 to agent os' }, p.token)).status !== 403) return 'a job could be started while work is off'
       if ((await t.phone('/p/work/state', {}, 'f'.repeat(64))).status !== 401) return 'a made-up token was accepted'
@@ -694,6 +725,12 @@ export default [
         await rv.ownReview.mark(901, id, 'f2', 'drop', 'Not a real problem'); await rv.ownReview.adopt(901, id, 's1'); await rv.ownReview.adopt(901, id, 's1')
         { const d0 = await rv.reviewDetail(l.prs.find((x) => x.id === 901)), f2 = d0.last.findings.find((f) => f.id === 'f2'), f1 = d0.last.findings.find((f) => f.id === 'f1'); if (f2?.why !== 'Not a real problem') return 'the reason a finding was dropped is not kept: ' + JSON.stringify(f2)
           if (!f1 || !(await rv.ownReview.edit(901, id, 'f1', { title: f1.title, failure: f1.failure, fix: f1.fix })).ok || (await rv.ownReview.edit(901, id, 'f1', { title: '' })).ok || !(await rv.reviewDetail(l.prs.find((x) => x.id === 901))).last.findings.find((f) => f.id === 'f1').edited) return 'editing a finding is wrong'
+          { const ru = await rv.ownReview.rules(); if (ru.rules.on || ru.rules.recheck || !ru.rules.learn) return 'automatic reviews must be off until switched on: ' + JSON.stringify(ru.rules)
+            if (!ru.drops.some((x) => x.fid === 'f2' && x.why === 'Not a real problem')) return 'a dropped finding is not kept to learn from: ' + JSON.stringify(ru.drops)
+            const bad = await rv.ownReview.setRules({ from: 19, until: 9 }); if (bad.ok) return 'hours that end before they start were taken'
+            const set = await rv.ownReview.setRules({ on: true, type: 'full', perDay: 9999, maxLines: -5, repos: ['shop'] }); if (!set.ok || !set.rules.on || set.rules.type !== 'full' || set.rules.perDay !== 200 || set.rules.maxLines !== 0 || !set.rules.since || set.rules.repos.join() !== 'shop') return 'the rules are saved wrong: ' + JSON.stringify(set.rules)
+            const fg = await rv.ownReview.forget(id, 'f2'); if (!fg.ok || fg.drops.some((x) => x.fid === 'f2')) return 'a forgotten finding is still told to reviews'
+            await rv.ownReview.setRules({ on: false, type: 'quick', repos: [] }) }
           if (!rv.reviewSize(l.prs.find((x) => x.id === 901))) { await rv.ownReview.changes(901); const z = rv.reviewSize(l.prs.find((x) => x.id === 901)); if (!z || z.files < 1 || z.add + z.del < 1) return 'the size of a pull request is not kept: ' + JSON.stringify(z) } }
         const pv = await rv.ownReview.preview(901, id), it = pv.plan?.items || []
         if (it.map((i) => i.key).join() !== 'f1,f3,c1' || !it[0].inline || it[1].inline || pv.plan.suggested !== -5 || pv.plan.me !== 'Test Lead' || !/Round once/.test(it[0].text)) return 'what would be posted is wrong: ' + JSON.stringify(pv).slice(0, 400)

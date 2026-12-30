@@ -58,7 +58,7 @@ const CONNS = [
   ...connDefs(), // GitHub, Keka and any file you add
   { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', open: () => ({ label: 'Open Teams in Chrome', url: 'https://teams.microsoft.com' }), fields: [] },
   { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: process.platform === 'darwin' ? 'Needs the DeskDive program beside Cortex. macOS must allow Cortex under Screen & System Audio Recording and under Accessibility (System Settings, Privacy & Security).' : 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
-  { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Turn it on and pair a phone under Preferences, Phone.', fields: [] },
+  { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Its steps are under Setup, Phone.', fields: [] },
 ]
 /** Any link from Azure DevOps or TFS, cut down to the address of the project: what comes before the first part that starts with "_". */
 export function azAddress(v) {

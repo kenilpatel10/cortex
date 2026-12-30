@@ -19,7 +19,7 @@ import { deskHealth, deskPeek, deskReady, deskWhy } from './desk.mjs'
 import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
-import { tfsInit, tfsKinds, tfsNew, tfsRoute } from './tfs.mjs'
+import { tfsEdit, tfsFind, tfsInit, tfsKinds, tfsNew, tfsRead, tfsRoute } from './tfs.mjs'
 import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
 import { ownReview, reviewBrief, reviewDetail, reviewInit, reviewLoad, reviewSize, reviewTick } from './review.mjs'
 import { manageInit, prManage } from './prmanage.mjs'
@@ -623,7 +623,7 @@ async function noteNow(e) {
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
 // one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
 driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
-void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
+void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsEdit, tfsRead, tfsFind, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
 const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
@@ -870,12 +870,12 @@ http.createServer(async (req, res) => {
     if (pth === '/api/pr' && req.method === 'POST') {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break } let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, why: 'Not understood.' }) }
-      const pr = String(j.pr ?? ''), one = /^\d{1,9}$/.test(pr), what = String(j.do || ''), WRITES = ['reviewer', 'workitem', 'draft', 'autocomplete', 'complete', 'abandon', 'approve', 'describe', 'vote'], OWN = ['bulk', 'auto', 'cross', 'crossget']
+      const pr = String(j.pr ?? ''), one = /^\d{1,9}$/.test(pr), what = String(j.do || ''), WRITES = ['reviewer', 'workitem', 'draft', 'autocomplete', 'complete', 'abandon', 'approve', 'describe', 'vote'], OWN = ['bulk', 'auto', 'cross', 'crossget', 'setrules', 'forget']
       if (!isOn('azure')) return send(res, 200, { ok: false, why: 'Azure DevOps is switched off in Setup.' })
       if (WRITES.includes(what) && j.confirm !== true) return send(res, 200, { ok: false, why: 'That changes the pull request on Azure, so it needs your press on the box that says what will happen.' })
       if (OWN.includes(what) && (await usesHub())) return send(res, 200, { ok: false, why: 'With a review hub switched on, that is done on the hub\'s page. Switch it off in Setup, Connections, Azure DevOps to do it here.' })
-      if (!one && !['people', 'approve', 'bulk', 'cross', 'crossget', 'drafts'].includes(what)) return send(res, 200, { ok: false, why: 'Which pull request?' })
-      const r = what === 'drafts' ? prManage.drafts() : what === 'commitfiles' ? await prManage.commitFiles(pr) : what === 'owners' ? await prManage.owners(pr, j.paths) : what === 'describe' ? await prManage.describe(pr, j) : what === 'vote' ? await prManage.vote(pr, j) : what === 'facts' ? await prManage.facts(pr) : what === 'people' ? prManage.people(j.q) : what === 'reviewer' ? await prManage.reviewer(pr, j) : what === 'workitem' ? await prManage.workItem(pr, j) : what === 'draft' ? await prManage.draft(pr)
+      if (!one && !['people', 'approve', 'bulk', 'cross', 'crossget', 'drafts', 'rules', 'setrules', 'forget'].includes(what)) return send(res, 200, { ok: false, why: 'Which pull request?' })
+      const r = what === 'rules' ? { ...(await ownReview.rules()), hub: await usesHub(), repos: [...new Set(((await azure())?.prs || []).map((p) => p.repo).filter(Boolean))].sort() } : what === 'setrules' ? await ownReview.setRules(j.rules) : what === 'forget' ? await ownReview.forget(j.rid, j.fid) : what === 'drafts' ? prManage.drafts() : what === 'commitfiles' ? await prManage.commitFiles(pr) : what === 'owners' ? await prManage.owners(pr, j.paths) : what === 'describe' ? await prManage.describe(pr, j) : what === 'vote' ? await prManage.vote(pr, j) : what === 'facts' ? await prManage.facts(pr) : what === 'people' ? prManage.people(j.q) : what === 'reviewer' ? await prManage.reviewer(pr, j) : what === 'workitem' ? await prManage.workItem(pr, j) : what === 'draft' ? await prManage.draft(pr)
         : what === 'autocomplete' ? await prManage.auto(pr, j) : what === 'complete' ? await prManage.complete(pr, j) : what === 'abandon' ? await prManage.abandon(pr) : what === 'approve' ? await prManage.approve(j.prs)
         : what === 'bulk' ? await ownReview.bulk(j.prs, j.mode) : what === 'auto' ? await ownReview.auto(pr, j.on === true) : what === 'cross' ? await ownReview.cross(j.prs) : what === 'crossget' ? await ownReview.crossGet(j.prs) : { ok: false, why: 'Not something a pull request can do.' }
       return send(res, 200, r)
