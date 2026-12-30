@@ -71,7 +71,7 @@ export class LiveAdapter extends MockAdapter {
     // --- PRs ---
     const prs: PullRequest[] = prsRaw.map((p) => {
       const req = p.reviewers.filter((r) => r.required && !r.name.includes('[')), approved = req.length ? req.every((r) => r.vote >= 5) : p.reviewers.some((r) => r.vote >= 5)
-      const conflicts = p.git?.conflicts ?? 0
+      const conflicts = p.git?.conflicts ?? (p.mergeStatus === 'conflicts' ? 1 : 0)
       const rejected = p.reviewers.filter((r) => r.vote <= -10 && !r.name.includes('['))
       const reasons = [p.ci === 'failed' ? 'CI failed' : '', conflicts > 0 ? `${conflicts} merge conflicts` : '', rejected.length ? `rejected by ${rejected.map((r) => r.name.split(' ')[0]).join(', ')}` : ''].filter(Boolean)
       const status: Status = reasons.length ? 'blocked' : approved ? 'healthy' : 'review'
@@ -81,7 +81,7 @@ export class LiveAdapter extends MockAdapter {
         reviewerIds: p.reviewers.map((r) => byName.get(r.name)).filter((x): x is string => !!x), status,
         ci: p.ci === 'failed' ? 'fail' : p.ci === 'running' ? 'running' : p.ci === 'passed' ? 'pass' : 'none', ageDays: ago(p.createdAt), files: p.git?.files ?? 0, url: p.url,
         workItemId: p.wi?.[0] ? String(p.wi[0]) : tm ? tm[1] : undefined, source: p.source, target: p.target, votes: p.reviewers, threadsActive: p.threads?.active, threadsTotal: p.threads?.total,
-        conflicts, behind: p.git?.behind, add: p.git?.add, del: p.git?.del, needsMe: p.isMyReview && p.myVote === 0, rid: p.rid, repoPath: repoPath.get(p.repo), blockReason: reasons.join(', ') || undefined,
+        conflicts, behind: p.git?.behind, add: p.git?.add, del: p.git?.del, needsMe: p.isMyReview && p.myVote === 0, repliesToMe: p.threads?.awaitingMe ?? 0, rid: p.rid, repoPath: repoPath.get(p.repo), blockReason: reasons.join(', ') || undefined,
         review: p.review ?? null,
       }
     })

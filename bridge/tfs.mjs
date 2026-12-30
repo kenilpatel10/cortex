@@ -7,6 +7,12 @@ import { readFile } from 'node:fs/promises'
 
 let conn = async () => null
 /** The bridge lends the way to find the TFS address. */
+/** The branches and pull requests a work item is linked to in Azure DevOps, read from its links: which repository (by id), and the branch name or the pull request number. */
+export function gitLinks(rel) {
+  const out = []; for (const x of rel || []) { const m = /^vstfs:\/\/\/Git\/(Ref|PullRequestId)\/(.+)$/i.exec(String(x?.url || '')); if (!m) continue; let p; try { p = decodeURIComponent(m[2]).split('/') } catch { continue }
+    if (/^ref$/i.test(m[1]) && /^GB/.test(p[2] || '')) out.push({ kind: 'branch', repoId: p[1], name: p.slice(2).join('/').slice(2, 200) }); else if (/^pull/i.test(m[1]) && /^\d+$/.test(p[2] || '')) out.push({ kind: 'pr', repoId: p[1], name: p[2] }) }
+  return out.slice(0, 20)
+}
 export const tfsInit = (d) => { conn = d.conn }
 const TFSQ = new Map(), CERT = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/
 /** TFS as you, with the token in ~/.cortex/tfs.json. */
@@ -76,14 +82,14 @@ export async function tfsRoute(req, res, pth, send) {
     const nm = (v) => (v && typeof v === 'object' ? v.displayName : v) || ''
     try {
       if (pth === '/api/tfs/item') {
-        const id = String(q.get('id') || ''); if (!/^\d{3,7}$/.test(id)) return send(res, 400, { error: 'bad id' })
+        const id = String(q.get('id') || ''); if (!/^\d{1,7}$/.test(id)) return send(res, 400, { error: 'bad id' })
         let r = await call('GET', `/_apis/wit/workitems/${id}?$expand=all&api-version=5.0`); if (r.status === 400 || r.status === 404) r = await call('GET', `/_apis/wit/workitems/${id}?$expand=all`)
         if (r.status !== 200) return send(res, 200, { ok: false, error: r.status === 404 ? 'Work item not found' : 'TFS answered ' + r.status })
         const w = JSON.parse(r.body), f = w.fields || {}, g = (k) => f[k]
         let up = await call('GET', `/_apis/wit/workitems/${id}/updates?api-version=5.0`); if (up.status !== 200) up = await call('GET', `/_apis/wit/workitems/${id}/updates`)
         const hist = []; if (up.status === 200) for (const u of JSON.parse(up.body).value || []) { const t = u.fields?.['System.History']?.newValue; if (t) hist.push({ by: u.revisedBy?.displayName || '', at: u.revisedDate, html: String(t).slice(0, 6000) }); else if (u.fields?.['System.State']) hist.push({ by: u.revisedBy?.displayName || '', at: u.revisedDate, state: [u.fields['System.State'].oldValue, u.fields['System.State'].newValue] }); else if (u.fields?.['System.AssignedTo']) hist.push({ by: u.revisedBy?.displayName || '', at: u.revisedDate, assign: [nm(u.fields['System.AssignedTo'].oldValue), nm(u.fields['System.AssignedTo'].newValue)] }) }
         const rel = (w.relations || []).map((x) => ({ rel: x.rel, name: x.attributes?.name || '', url: x.url })).filter((x) => /ArtifactLink|Hyperlink|Related|Hierarchy|Dependency/.test(x.rel)).slice(0, 20)
-        return send(res, 200, { ok: true, item: { id, title: g('System.Title'), type: g('System.WorkItemType'), state: g('System.State'), reason: g('System.Reason'), priority: g('Microsoft.VSTS.Common.Priority'), severity: g('Microsoft.VSTS.Common.Severity'), area: g('System.AreaPath'), iteration: g('System.IterationPath'), tags: g('System.Tags') || '', fixVersion: g('Custom.FixVersion') || '', created: g('System.CreatedDate'), changed: g('System.ChangedDate'), createdBy: nm(g('System.CreatedBy')), assignee: nm(g('System.AssignedTo')), description: String(g('System.Description') || '').slice(0, 30000), repro: String(g('Microsoft.VSTS.TCM.ReproSteps') || '').slice(0, 30000), accept: String(g('Microsoft.VSTS.Common.AcceptanceCriteria') || '').slice(0, 10000), sysinfo: String(g('Microsoft.VSTS.TCM.SystemInfo') || '').slice(0, 4000) }, history: hist.slice(-40), relations: rel })
+        return send(res, 200, { ok: true, item: { id, title: g('System.Title'), type: g('System.WorkItemType'), state: g('System.State'), reason: g('System.Reason'), priority: g('Microsoft.VSTS.Common.Priority'), severity: g('Microsoft.VSTS.Common.Severity'), area: g('System.AreaPath'), iteration: g('System.IterationPath'), tags: g('System.Tags') || '', fixVersion: g('Custom.FixVersion') || '', created: g('System.CreatedDate'), changed: g('System.ChangedDate'), createdBy: nm(g('System.CreatedBy')), assignee: nm(g('System.AssignedTo')), description: String(g('System.Description') || '').slice(0, 30000), repro: String(g('Microsoft.VSTS.TCM.ReproSteps') || '').slice(0, 30000), accept: String(g('Microsoft.VSTS.Common.AcceptanceCriteria') || '').slice(0, 10000), sysinfo: String(g('Microsoft.VSTS.TCM.SystemInfo') || '').slice(0, 4000) }, history: hist.slice(-40), relations: rel, git: gitLinks(w.relations) })
       }
       let wiql; const ver = pth === '/api/tfs/version' ? String(q.get('v') || '') : ''; if (pth === '/api/tfs/version' && !/^\d{1,2}(\.\d{1,3}){1,3}$/.test(ver)) return send(res, 400, { error: 'bad version' })
       if (ver) wiql = `SELECT [System.Id] FROM WorkItems WHERE [Custom.FixVersion] = '${ver}' AND [System.State] <> 'Removed' ORDER BY [System.ChangedDate] DESC`

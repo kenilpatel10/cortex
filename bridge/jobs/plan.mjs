@@ -4,7 +4,7 @@ import { claude } from '../drive.mjs'
 import { change, D, GRAVE, jobs, mayAuto, REF, str } from './core.mjs'
 import { groups, projects, refs, self } from './local.mjs'
 import { KINDS } from './kinds/index.mjs'
-import { rules } from './rules.mjs'
+import { named, numbers, rules } from './rules.mjs'
 import { cue } from '../works/route.mjs'
 
 const acts = KINDS.flatMap((k) => k.acts || [])
@@ -24,9 +24,9 @@ async function think(q) { warm(); const c = spare; spare = null; const r = await
 
 /** Everything a kind may need to know: what was said, and what is on this computer and in TFS that it could mean. */
 async function gather(text, ctx) {
-  const nums = [...new Set(text.match(/\b\d{4,6}\b/g) || [])].slice(0, 3), shown = /^\d{3,7}$/.test(ctx?.ticket || '') ? String(ctx.ticket) : ''
+  const nums = numbers(text).slice(0, 3), shown = /^\d{3,7}$/.test(ctx?.ticket || '') ? String(ctx.ticket) : ''
   const [pj, gr, snap, kinds, hub] = await Promise.all([projects(), groups(), D.cached(), /tfs|azure|dev ?ops|work ?item|ticket|bug|story|task/i.test(text) ? D.tfsKinds() : [], D.reviewOn ? D.reviewOn().catch(() => false) : false])
-  const cand = (await Promise.all([...nums, ...(shown && !nums.length ? [shown] : [])].slice(0, 2).map((n) => self('/api/tfs/item?id=' + n)))).filter((x) => x?.ok).map((x) => x.item)
+  const cand = (await Promise.all([...nums, ...(shown && !nums.length ? [shown] : [])].slice(0, 2).map((n) => self('/api/tfs/item?id=' + n)))).filter((x) => x?.ok).map((x) => ({ ...x.item, git: x.git || [] }))
   const prN = [...text.matchAll(/pullrequest\/(\d{1,6})|\b(?:pr|pull request)\s*#?\s*(\d{2,6})\b|#(\d{2,6})\b/gi)].map((m) => m[1] || m[2] || m[3])[0]
   const pr = prN ? ((await self('/api/azure'))?.prs || []).find((x) => String(x.id) === prN && REF.test(x.source || '')) : null
   const look = text + ' ' + (nums.length ? '' : shown) + (pr ? ' ' + pr.source : ''), rf = (await Promise.all(pj.map(async (p) => (await refs(p.path, look)).map((b) => ({ ...b, project: p.name, path: p.path }))))).flat().sort((a, b) => b.score - a.score).slice(0, 24)
@@ -62,7 +62,7 @@ async function filled(text, ctx, c, form) {
   /** How long this kind counts down before it starts by itself. What reaches others does not count down at all. */
   c.wait = (k) => c.grave || !mayAuto(ctx) ? 0 : ctx?.spoken ? k.wait.spoken : k.wait.typed
   /** The ticket the lead meant: only a number that was really said, typed, on screen or earlier in the chat. `tk` is what TFS holds for it. */
-  c.ticket = (f) => { const n = str(f.ticket), ticket = /^\d{4,6}$/.test(n) && ((text + ' ' + c.shown).includes(n) || String(ctx?.chat || '').includes(n)) ? n : ''; return { ticket, tk: c.cand.find((t) => String(t.id) === ticket) } }
+  c.ticket = (f) => { const given = named(text), n = str(f.ticket) || (given.length === 1 ? given[0] : ''), ticket = given.includes(n) || (/^\d{4,6}$/.test(n) && ((text + ' ' + c.shown).includes(n) || String(ctx?.chat || '').includes(n))) ? n : ''; return { ticket, tk: c.cand.find((t) => String(t.id) === ticket) } }
   c.unread = (n) => `I could not read ticket ${n} in TFS, so I have not started anything. Check the number, or that TFS is reachable.`
   return KINDS.find((k) => k.match(f)).plan(f, c)
 }

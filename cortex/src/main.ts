@@ -20,6 +20,7 @@ import './views/triage'
 import './views/works'
 import { startWorks } from './core/works'
 import './views/cockpit'
+import './views/reviews'
 import './views/classic'
 import './views/connected' // last, so the number keys of the screens before it stay as they were
 import { MockAdapter } from './adapters/mock'
@@ -176,7 +177,10 @@ store.on('sync', paintSync); store.on('org', paintSync); paintSync()
   // adapt the dock to what is installed here; it corrects a moment after launch if the last answer has changed,
   // and again when Setup changed something or the bridge came back (a tool may have been installed meanwhile)
   void loadCaps(); addEventListener('cortex:setup-changed', () => void loadCaps()); onEvent('hello', () => void loadCaps())
-  await sync_(); await show(store.get('view'))
+  // a link can open one screen: /?view=reviews
+  await sync_(); { const want = new URLSearchParams(location.search).get('view'); await show(want && getView(want) ? want : store.get('view')) }
+  // a screen that changed something on the server asks for the data to be read again
+  addEventListener('cortex:refresh', () => void sync_())
   startLiveSync({ refresh: (f) => sync_(f), azureAge: () => { const a = store.get('org')?.azureAt; return a ? Date.now() - a : 0 } })
   const feed = (e: import('./core/models').ActivityEvent) => store.set('activity', [e, ...store.get('activity')].slice(0, 30))
   // the feed follows the adapter, whoever changed it (the timer here, or a sync asked by the live stream): sample events must stop once real data is in

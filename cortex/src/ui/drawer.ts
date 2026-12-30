@@ -23,9 +23,10 @@ export function mountDrawer(parent: HTMLElement) {
   el = h('aside', 'drawer glass'); el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Details'); parent.appendChild(el)
   el.addEventListener('click', onClick)
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) closeDrawer() })
+  addEventListener('cortex:review-open', () => closeDrawer()) // the same pull request opens on the Reviews screen, with room for the diff
   store.on('org', () => { if (cur && !composing) render() })
   // a link can open one pull request: /?pr=1649 (the first time it is in the list)
-  { const q = new URLSearchParams(location.search).get('pr'); if (q && /^\d{1,9}$/.test(q)) { const off = store.on('org', (o) => { if (o?.prs.some((x) => x.id === q)) { off?.(); openEntity('pr', q) } }) } }
+  { const u = new URLSearchParams(location.search), q = u.get('view') === 'reviews' ? null : u.get('pr'); if (q && /^\d{1,9}$/.test(q)) { const off = store.on('org', (o) => { if (o?.prs.some((x) => x.id === q)) { off?.(); openEntity('pr', q) } }) } }
 }
 export function openEntity(kind: EntityKind, id: string, then?: 'review') {
   if (kind === 'item' && !store.get('org')?.items.some((i) => i.id === id) && myItems().some((i) => i.id === id)) return openTicket(id) // assigned to you in TFS but with no PR yet: it lives in Triage

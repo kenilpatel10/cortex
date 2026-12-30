@@ -11,9 +11,9 @@ export interface PullRequest {
   id: string; repo: string; title: string; authorId: string; reviewerIds: string[]; status: Status; ci: 'pass' | 'fail' | 'running' | 'none'; ageDays: number; files: number; url?: string; workItemId?: string
   /** Real-source detail (Azure DevOps via Lead Review Hub). Absent on sample data. */
   source?: string; target?: string; votes?: Vote[]; threadsActive?: number; threadsTotal?: number; conflicts?: number; behind?: number; add?: number; del?: number
-  needsMe?: boolean; rid?: string; repoPath?: string; blockReason?: string
+  needsMe?: boolean; repliesToMe?: number; rid?: string; repoPath?: string; blockReason?: string
   /** Lead Review Hub AI-review status for this PR. */
-  review?: { active: ReviewState | null; last: ReviewState | null } | null
+  review?: { active: ReviewState | null; last: ReviewState | null; auto?: boolean; stale?: boolean } | null
 }
 export interface WorkItem { id: string; title: string; kind: 'Task' | 'Bug' | 'Improvement'; state: string; assigneeId?: string; sprintId?: string; blocked: boolean; priority: 1 | 2 | 3 | 4; points: number; url?: string }
 export interface Sprint { id: string; name: string; teamId: string; start: string; end: string; goal: string; itemIds: string[] }

@@ -27,6 +27,14 @@ export default [
       if (j.ticket !== String(c[0].id)) return 'the job does not carry the new ticket number'
       if (spawned(since).length) return 'a Claude terminal was opened for something the app does itself'
     } },
+  { name: 'a ticket link: its short number is taken, and the words of the link itself are not searched for in the code',
+    run: async () => {
+      const r = await import('../jobs/rules.mjs'), tf = await import('../tfs.mjs'), say = 'https://dev.azure.com/Org/Shop/_workitems/edit/26/ check this ticket and find branch'
+      if (r.numbers(say).join() !== '26' || r.named('fix bug #520 and ticket 7').join() !== '520,7' || r.numbers('version 26 of 2024').join() !== '2024') return 'the ticket numbers are wrong: ' + r.numbers(say)
+      if (/azure|dev\.|Org/.test(r.bare(say)) || !r.bare(say).includes('find branch')) return 'the link is still among the words: ' + r.bare(say)
+      const l = tf.gitLinks([{ url: 'vstfs:///Git/Ref/p1%2Fr9%2FGBbugfix%2Fbug-26-cart' }, { url: 'vstfs:///Git/PullRequestId/p1%2Fr9%2F901' }, { url: 'https://x/y' }])
+      return l.length === 2 && l[0].kind === 'branch' && l[0].name === 'bugfix/bug-26-cart' && l[1].kind === 'pr' && l[1].name === '901' ? null : 'the links of a ticket are read wrong: ' + JSON.stringify(l)
+    } },
   { name: 'tfs new: a required field is missing, so nothing is created',
     say: 'add new tfs for on failed login attempt more then 2 time captacha should be required add this in dev azure',
     form: F({ tfs_new: N({ type: 'User Story', title: 'Require captcha after more than 2 failed login attempts', description: 'Captcha after 2 failed logins.' }) }),
@@ -683,7 +691,10 @@ export default [
         const rec = (await rv.reviewLoad()).list[0], wr = () => fetch(t.mock + '/Org/_apis/git/az-written', { headers: { authorization: 'Basic ' + Buffer.from(':pretend-token').toString('base64') } }).then((x) => x.json())
         if (rec.files.join() !== 'src/cart/total.js,src/cart/util.js' || !rec.left.includes('package-lock.json') || rec.lines.added !== 2 || rec.lines.removed !== 1) return 'the change was not read as it is: ' + JSON.stringify({ files: rec.files, left: rec.left, lines: rec.lines })
         if ((await rv.ownReview.state(903, id)).ok) return 'a review was shown for another pull request'
-        await rv.ownReview.mark(901, id, 'f2', 'drop'); await rv.ownReview.adopt(901, id, 's1'); await rv.ownReview.adopt(901, id, 's1')
+        await rv.ownReview.mark(901, id, 'f2', 'drop', 'Not a real problem'); await rv.ownReview.adopt(901, id, 's1'); await rv.ownReview.adopt(901, id, 's1')
+        { const d0 = await rv.reviewDetail(l.prs.find((x) => x.id === 901)), f2 = d0.last.findings.find((f) => f.id === 'f2'), f1 = d0.last.findings.find((f) => f.id === 'f1'); if (f2?.why !== 'Not a real problem') return 'the reason a finding was dropped is not kept: ' + JSON.stringify(f2)
+          if (!f1 || !(await rv.ownReview.edit(901, id, 'f1', { title: f1.title, failure: f1.failure, fix: f1.fix })).ok || (await rv.ownReview.edit(901, id, 'f1', { title: '' })).ok || !(await rv.reviewDetail(l.prs.find((x) => x.id === 901))).last.findings.find((f) => f.id === 'f1').edited) return 'editing a finding is wrong'
+          if (!rv.reviewSize(l.prs.find((x) => x.id === 901))) { await rv.ownReview.changes(901); const z = rv.reviewSize(l.prs.find((x) => x.id === 901)); if (!z || z.files < 1 || z.add + z.del < 1) return 'the size of a pull request is not kept: ' + JSON.stringify(z) } }
         const pv = await rv.ownReview.preview(901, id), it = pv.plan?.items || []
         if (it.map((i) => i.key).join() !== 'f1,f3,c1' || !it[0].inline || it[1].inline || pv.plan.suggested !== -5 || pv.plan.me !== 'Test Lead' || !/Round once/.test(it[0].text)) return 'what would be posted is wrong: ' + JSON.stringify(pv).slice(0, 400)
         if ((await wr()).threads.length) return 'something was written to Azure before anything was posted'
@@ -698,6 +709,43 @@ export default [
         if (!(await rv.ownReview.reply(901, 1, 'Fixed in the next commit?')).ok || !(await rv.ownReview.resolve(901, 1, false)).ok || (await rv.ownReview.reply(901, 1, '')).ok) return 'replying and resolving did not work'
         const w3 = await wr(); if (w3.replies.join() !== 'Fixed in the next commit?' || w3.status.join() !== '2') return 'the thread was not written as asked: ' + JSON.stringify(w3)
         const m3 = await rv.ownReview.manual(903); if (!m3.ok || m3.rid === id || rv.reviewBrief(l.prs.find((x) => x.id === 903)) !== null) return 'a pull request with only your own notes shows as reviewed by AI'
+        // managing it on Azure: what is read, and exactly what each press would write
+        const mg = await import('../prmanage.mjs'); mg.manageInit({ find: async (id) => { const x = l.prs.find((y) => String(y.id) === String(id)); return x ? { p: x } : { why: 'not open' } } })
+        const fa = await mg.prManage.facts(901); if (!fa.ok || fa.target !== 'master' || fa.commit !== 'c901' || fa.reviewers.length !== 0 || fa.workItems[0]?.id !== 37101 || !fa.workItems[0].title || fa.workItems[0].state !== 'Active') return 'the facts of a pull request are wrong: ' + JSON.stringify(fa).slice(0, 300)
+        const pe = mg.prManage.people('ash'); if (pe.people.length !== 1 || pe.people[0].id !== 'asha-1') return 'people are not found by name: ' + JSON.stringify(pe)
+        if (!(await mg.prManage.reviewer(901, { who: 'asha-1', required: true })).ok || !(await mg.prManage.reviewer(901, { who: 'asha-1', remove: true })).ok || (await mg.prManage.reviewer(901, { who: 'stranger-99' })).ok) return 'adding and removing a reviewer is wrong'
+        if (!(await mg.prManage.workItem(901, { wi: 37102 })).ok || !(await mg.prManage.workItem(901, { wi: 37101, unlink: true })).ok || !(await mg.prManage.workItem(901, { wi: 37101 })).ok || (await mg.prManage.workItem(901, { wi: 0 })).ok) return 'linking a ticket is wrong'
+        const wrongTarget = await mg.prManage.complete(901, { target: 'develop', way: 'squash' }); if (wrongTarget.ok || !/master/.test(wrongTarget.why)) return 'a merge into a branch the screen did not show was not refused: ' + JSON.stringify(wrongTarget)
+        const moved = await mg.prManage.complete(901, { target: 'master', way: 'squash', commit: 'c900' }); if (moved.ok || !/New commits/.test(moved.why)) return 'a merge of commits the screen did not show was not refused: ' + JSON.stringify(moved)
+        if ((await wr()).patches.length) return 'a refused merge still wrote to Azure'
+        const merged = await mg.prManage.complete(901, { target: 'master', way: 'squash', commit: 'c901', message: 'Merged PR 901' }); if (!merged.ok) return 'a merge that was confirmed did not go through: ' + JSON.stringify(merged)
+        if (!(await mg.prManage.auto(901, { way: 'squash', deleteSource: true })).ok || !(await mg.prManage.auto(901, { on: false })).ok || !(await mg.prManage.abandon(901)).ok) return 'auto-complete or abandon did not work'
+        if (fa.commits?.[0]?.id !== 'c901abcd' || fa.commits[0].text !== 'Fix the cart total' || fa.commits[0].by !== 'Jay Shah') return 'the commits of a pull request are wrong: ' + JSON.stringify(fa.commits)
+        const ow = await mg.prManage.owners(901, ['src/cart/total.js', 'src/new.js', 'src/cart/total.js']); if (!ow.ok || ow.files.length !== 2 || ow.files[0].people[0]?.name !== 'Asha Rao' || ow.files[0].people[0].n !== 2 || ow.files[1].people.length || ow.people[0]?.name !== 'Asha Rao' || ow.people[0].id !== 'asha-1' || ow.people[1]?.id !== 'jay-1') return 'who knows the files is wrong: ' + JSON.stringify(ow).slice(0, 300)
+        const cf = await mg.prManage.commitFiles(901); if (!cf.ok || cf.commits.length !== 1 || cf.commits[0].id !== 'c901abcd' || cf.commits[0].paths.join() !== 'src/cart/total.js') return 'the files of each commit are wrong: ' + JSON.stringify(cf)
+        const dr = mg.prManage.drafts(); if (dr.drafts.length !== 1 || dr.drafts[0].id !== 902 || !dr.drafts[0].url) return 'the drafts are not listed: ' + JSON.stringify(dr)
+        const ap = await mg.prManage.approve([903, 'x', 903]); if (!ap.ok || ap.results.length !== 1 || !ap.results[0].ok) return 'approving several is wrong: ' + JSON.stringify(ap)
+        const w4 = await wr(); if (w4.people.join('|') !== 'PUT {"vote":0,"isRequired":true}|DELETE ' || w4.approved.join() !== '10') return 'reviewers were not written as asked: ' + JSON.stringify(w4.people)
+        if (w4.wi.length !== 2 || w4.wi[0].id !== '37102' || w4.wi[0].ops[0].value.url !== 'vstfs:///Git/PullRequestId/pid-1%2Fr9%2F901' || w4.wi[0].type !== 'application/json-patch+json' || w4.wi[1].ops[0].path !== '/relations/1') return 'the ticket links were not written as asked: ' + JSON.stringify(w4.wi)
+        if (w4.patches.length !== 4 || w4.patches[0].status !== 'completed' || w4.patches[0].lastMergeSourceCommit.commitId !== 'c901' || w4.patches[0].completionOptions.mergeStrategy !== 'squash' || w4.patches[0].completionOptions.deleteSourceBranch || w4.patches[0].completionOptions.mergeCommitMessage !== 'Merged PR 901' || w4.patches[1].autoCompleteSetBy.id !== 'me-1' || !w4.patches[1].completionOptions.deleteSourceBranch || !/^0000/.test(w4.patches[2].autoCompleteSetBy.id) || w4.patches[3].status !== 'abandoned') return 'the pull request was not changed as asked: ' + JSON.stringify(w4.patches)
+        const np = (await wr()).patches.length; if (!(await mg.prManage.describe(901, { text: 'New words' })).ok || (await wr()).patches[np]?.description !== 'New words' || (await mg.prManage.describe(901, {})).ok) return 'changing the description is wrong'
+        const nv = (await wr()).votes.length; if (!(await mg.prManage.vote(901, { vote: -5 })).ok || (await wr()).votes[nv] !== -5 || (await mg.prManage.vote(901, { vote: 7 })).ok) return 'giving one vote is wrong'
+        // several at once, review on every push, and the cross-stack check
+        const bk = await rv.ownReview.bulk([901, 903, 'x']); if (!bk.ok || bk.started !== 1 || bk.current !== 1) return 'a bulk review does not skip what is already reviewed: ' + JSON.stringify(bk)
+        for (let i = 0; i < 80 && rv.reviewBrief(l.prs.find((x) => x.id === 903))?.active; i++) await new Promise((r) => setTimeout(r, 100))
+        // the pretend server gives both pull requests the same newest commit
+        const p3 = l.prs.find((x) => x.id === 903); p3.commit = 'c901'; const b3 = rv.reviewBrief(p3); if (!b3?.last || b3.active || b3.stale) return 'the bulk review did not finish: ' + JSON.stringify(b3)
+        if (!(await rv.ownReview.auto(903, true)).ok || !rv.reviewBrief(p3).auto) return 'review on every push was not switched on'
+        await rv.reviewTick(l.prs); if (rv.reviewBrief(p3).active) return 'a pull request without new commits was reviewed again'
+        p3.commit = 'c903b'; if (!rv.reviewBrief(p3).stale) return 'new commits are not noticed'; await rv.reviewTick(l.prs); if (rv.reviewBrief(p3).active?.mode !== 'recheck') return 'a push did not start a recheck: ' + JSON.stringify(rv.reviewBrief(p3))
+        for (let i = 0; i < 80 && rv.reviewBrief(p3)?.active; i++) await new Promise((r) => setTimeout(r, 100)); p3.commit = 'c901'
+        process.env.CORTEX_CROSS_FAKE = JSON.stringify({ summary: 'They fit, apart from one field.', fits: false, issues: [{ severity: 'major', title: 'total is sent as text', front: 'src/cart/total.js:2', back: '', detail: 'Send a number.' }, { title: '' }], contract: ['GET /cart: nothing → { total }'] })
+        try {
+          if ((await rv.ownReview.cross([901])).ok) return 'a cross-stack check of one pull request was accepted'
+          const cs = await rv.ownReview.cross([903, 901]); if (!cs.ok) return 'the cross-stack check did not start: ' + JSON.stringify(cs)
+          let cg; for (let i = 0; i < 80; i++) { cg = (await rv.ownReview.crossGet([901, 903])).check; if (cg?.status !== 'running') break; await new Promise((r) => setTimeout(r, 100)) }
+          if (cg?.status !== 'done' || cg.fits || cg.issues.length !== 1 || cg.issues[0].severity !== 'MAJOR' || cg.contract.length !== 1) return 'the cross-stack check came back wrong: ' + JSON.stringify(cg)
+        } finally { delete process.env.CORTEX_CROSS_FAKE }
         const d = await rv.reviewDetail(p); if (!d.last.findings.find((f) => f.id === 'f1')?.posted || d.last.findings.find((f) => f.id === 'f2')?.state !== 'drop' || d.last.verdict !== 'CHANGES_REQUESTED') return 'the review does not show what was posted and dropped: ' + JSON.stringify(d).slice(0, 300)
       } finally { for (const [k, v] of [['CORTEX_TFS_FILE', keep.f], ['CORTEX_DIR', keep.d], ['CORTEX_REVIEW_FAKE', keep.r]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
     } },

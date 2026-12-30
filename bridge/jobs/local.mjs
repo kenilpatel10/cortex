@@ -12,10 +12,12 @@ export async function projects() {
   PJ = { at: Date.now(), v: [...m.values()] }; return PJ.v
 }
 /** The Hivemind workspace that holds your terminals: new ones go there, in the group of the right folder. */
-export async function home() { const n = {}, s = await D.cached(); for (const x of s.sessions) n[x.repoPath] = (n[x.repoPath] || 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || s.repos[0]?.path }
+export async function home() { const n = {}, s = await D.cached(); if (s.hiveLoose) return '*'; for (const x of s.sessions) n[x.repoPath] = (n[x.repoPath] || 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || s.repos[0]?.path }
 /** Only the terminals, straight from Hivemind: cheap enough to ask every few seconds, unlike the full scan of every project. */
-export async function terms() { const w = await home(); if (!w) return null; const r = await D.sh('hive', ['ctl', 'agents', `--repo=${w}`, '--json']); try { return JSON.parse(r.out).agents } catch { return null } }
-export async function groups() { const w = await home(); if (!w) return []; const r = await D.sh('hive', ['ctl', 'frames', `--repo=${w}`, '--json']); try { return (JSON.parse(r.out).frames || []).map((f) => ({ id: f.id, name: f.name })) } catch { return [] } }
+/** How `hive` is told which workspace: by its folder, or not at all when Hivemind keeps one workspace for everything ('*'). */
+export const ws = (w) => (w && w !== '*' ? [`--repo=${w}`] : [])
+export async function terms() { const w = await home(); if (!w) return null; const r = await D.sh('hive', ['ctl', 'agents', ...ws(w), '--json']); try { return JSON.parse(r.out).agents } catch { return null } }
+export async function groups() { const w = await home(); if (!w) return []; const r = await D.sh('hive', ['ctl', 'frames', ...ws(w), '--json']); try { return (JSON.parse(r.out).frames || []).map((f) => ({ id: f.id, name: f.name })) } catch { return [] } }
 /** Where the pull requests of this project live, worked out from an open pull request's own address. Used when the folder's saved remotes are stale or point somewhere else. */
 export async function prHome(repo) {
   if (process.env.CORTEX_PR_GIT) return [process.env.CORTEX_PR_GIT]

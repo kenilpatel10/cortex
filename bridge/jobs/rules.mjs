@@ -9,7 +9,11 @@ export const tidy = (t) => t.toLowerCase().replace(/[.!,;]+(\s|$)/g, ' ').replac
 /** Two wishes in one sentence, a question, or something long: not for a rule. */
 export const simple = (t) => t.length <= 110 && !/\?|\b(and|then|also|after|before|but|if|when|unless|instead|plus)\b|[\n:]/.test(t)
 /** The ticket numbers that were said. */
-export const numbers = (t) => [...new Set(t.match(/\b\d{4,6}\b/g) || [])]
+/** A ticket number of any length is taken when it is given as one: in a work item link, or after the word for it ("ticket 26", "bug #520"). */
+export const named = (t) => [...new Set([...String(t).matchAll(/_workitems\/edit\/(\d{1,7})\b|\b(?:ticket|bug|task|story|issue|work ?item|improvement|feature|tfs)\s*(?:no\.?|number|id)?\s*[#:-]?\s*(\d{1,7})\b/gi)].map((m) => m[1] || m[2]))]
+/** What was said without the links in it: a link's own words say nothing about the code. */
+export const bare = (t) => String(t || '').replace(/https?:\/\/\S+/gi, ' ')
+export const numbers = (t) => [...new Set([...named(t), ...(bare(t).match(/\b\d{4,6}\b/g) || [])])]
 export const AOS = /\b(agent ?os?|agent o s|squad( board)?)\b/
 
 /** The form for this sentence, or null when no rule is sure. Two rules that both fit are not sure either. */
