@@ -2,7 +2,7 @@ import { h } from './dom'
 import { li } from './lucide'
 
 /** Keyboard: go to any screen with "g" then a letter, the places with 1–4, and "?" for the cheat sheet. Keys never fire while you are typing. */
-export const GO: [string, string, string][] = [['h', 'brain', 'Home'], ['t', 'triage', 'Triage'], ['b', 'cockpit', 'Board'], ['d', 'day', 'My Day'], ['p', 'people', 'People'], ['y', 'teamday', 'Team Day'], ['o', 'office', 'Office'], ['a', 'terminals', 'Agents (Claude sessions)']]
+export const GO: [string, string, string][] = [['h', 'brain', 'Home'], ['t', 'triage', 'Triage'], ['d', 'day', 'My Day'], ['p', 'people', 'People'], ['y', 'teamday', 'Team Day'], ['o', 'office', 'Office'], ['a', 'terminals', 'Agents (Claude sessions)']]
 const SHEET: [string, [string, string][]][] = [
   ['Go to', [['G then H', 'Home'], ['G then T', 'Triage'], ['G then B', 'Board'], ['G then D', 'My Day'], ['G then P', 'People'], ['G then Y', 'Team Day'], ['G then O', 'Office'], ['G then A', 'Agents'], ['1 – 8', 'Screens, left to right'], ['[  ]', 'Previous / next screen']]],
   ['Anywhere', [[/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K', 'Search everything'], ['J or /', 'Ask the assistant'], ['B', 'Morning brief'], ['L', 'Log what I just did'], ['N', 'Notifications'], ['R', 'Refresh the data'], ['Esc', 'Close whatever is open'], ['?', 'This sheet']]],

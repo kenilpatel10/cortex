@@ -9,6 +9,7 @@ import { hasCap, loadCaps, onCaps } from './core/caps'
 import './views/brain'
 import './views/lean'
 import { mountPrefs } from './ui/prefs'
+import { mountFront } from './core/front'
 import { mountPair } from './ui/pair'
 import { mountSetup } from './ui/setup'
 import './views/office'
@@ -92,6 +93,8 @@ let showTk = 0
 async function show(id: string) {
   // a newer call wins: an older one still waiting (the dive out, the intro) must not mount its screen on top afterwards
   const tk = ++showTk
+  // a screen that is parked, or a 3D screen switched off in Preferences, is never drawn: whatever asked for it gets the screen that stands in
+  const park = getView(id); if (park?.parked) id = park.parked; else if (off3d(id)) id = 'brain'
   const want = getView(id); if (want?.needs && !want.needs.every(hasCap)) id = 'brain' // its program is not on this computer
   const asked = getView(id), def = (asked && !(asked.fallback && engine) ? asked : engine ? getView('brain') : getView('classic'))!
   const useGL = engine && (def.particleShape || def.own3d), prev = curId; curId = def.id
@@ -111,33 +114,40 @@ async function show(id: string) {
 }
 /** One flat row of screens: icons, with the name shown on the one you are in. Keys: 1–8, or G then a letter. */
 const GO_KEY: Record<string, string> = Object.fromEntries(GO.map(([k, v]) => [v, k.toUpperCase()]))
-const tabs = views().filter((v) => !v.fallback)
+const tabs = views().filter((v) => !v.fallback && !v.parked)
+/** A 3D screen the person switched off in Preferences. */
+function off3d(id: string) { return !!getView(id)?.own3d && (store.get('settings').hide ?? []).includes(id) }
+/** The screens in the navigation right now, in order: this is what the number keys count. */
+const shownTabs = () => tabs.filter((v) => !gated(v) && !off3d(v.id))
 function paintDock(id: string) { dock.querySelectorAll<HTMLElement>('button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === id))) }
 tabs.forEach((v, i) => {
   const b = h('button', 'tab', `${icon(v.icon)}<span>${v.name}</span><em hidden></em>`); b.dataset.v = v.id
-  b.title = `${v.name} · ${i + 1}${GO_KEY[v.id] ? ' · G then ' + GO_KEY[v.id] : ''}`; b.setAttribute('aria-label', v.name); b.onclick = () => void show(v.id); dock.appendChild(b)
+  b.setAttribute('aria-label', v.name); b.onclick = () => void show(v.id); dock.appendChild(b); void i
 })
+function paintTabs() {
+  const on = shownTabs(); tabs.forEach((v) => { const b = dock.querySelector<HTMLElement>(`button[data-v="${v.id}"]`); if (!b) return; const n = on.indexOf(v); b.hidden = n < 0; b.title = `${v.id === 'brain' && store.get('settings').home === 'lean' ? 'Home' : v.name}${n >= 0 && n < 9 ? ' · ' + (n + 1) : ''}${GO_KEY[v.id] ? ' · G then ' + GO_KEY[v.id] : ''}` })
+  const cur = getView(curId); if (cur && (gated(cur) || off3d(cur.id))) void show('brain')
+}
 // A screen whose program is missing on this computer (Terminals, Works without Hivemind) is taken out of the dock, and leaving it on lands you back on Brain.
 const gated = (v: { needs?: ('hive' | 'claude')[] }) => !!(v.needs && !v.needs.every(hasCap))
-onCaps(() => {
-  tabs.forEach((v) => { const b = dock.querySelector<HTMLElement>(`button[data-v="${v.id}"]`); if (b) b.hidden = gated(v) })
-  const cur = getView(curId); if (cur && gated(cur)) void show('brain')
-})
+onCaps(paintTabs)
 // Shortcuts: one quiet icon at the top right.
 const helpTop = h('button', 'helptop', icon('help')); helpTop.title = 'Keyboard shortcuts (?)'; helpTop.setAttribute('aria-label', 'Keyboard shortcuts'); helpTop.onclick = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true })); app.appendChild(helpTop)
 // A number on Triage: how many of your tickets nobody has started.
 onTriage(() => { const n = myItems().filter(isOpen).length, e = dock.querySelector<HTMLElement>('button[data-v=triage] em'); if (e) { e.textContent = String(n); e.hidden = !n } })
-addEventListener('keydown', (e) => { const n = Number(e.key), v = tabs[n - 1]; if (v && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && (e.target.matches('input,textarea,select') || e.target.isContentEditable))) void show(v.id) })
+addEventListener('keydown', (e) => { const n = Number(e.key), v = shownTabs()[n - 1]; if (v && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && (e.target.matches('input,textarea,select') || e.target.isContentEditable))) void show(v.id) })
 /** The first dock tab is the home screen: it takes the name and icon of the layout chosen in Preferences. */
 function paintHome() { const b = dock.querySelector<HTMLElement>('button[data-v=brain]'), lean = store.get('settings').home === 'lean'; if (!b) return; const name = lean ? 'Home' : 'Brain'; b.innerHTML = `${icon(lean ? 'grid' : 'brain')}<span>${name}</span><em hidden></em>`; b.setAttribute('aria-label', name); b.title = `${name} · 1` }
-paintHome()
+paintHome(); paintTabs()
 mountPair(app)
 mountSetup(app)
 mountPrefs(app, (key, s) => {
   if (key === 'anim') { engine?.setAnimLevel(s.anim); return }
-  paintHome(); void show('brain')
+  if (key === 'hide') return paintTabs()
+  paintHome(); paintTabs(); void show('brain')
 })
-mountKeys(app, (v) => void show(v), () => tabs.map((t) => t.id), () => curId)
+mountKeys(app, (v) => void show(v), () => shownTabs().map((t) => t.id), () => curId)
+mountFront()
 document.addEventListener('cortex:go', (e) => { void show((e as CustomEvent<string>).detail) })
 
 // Data: real sources through the bridge. Seeded sample data is only a labelled fallback when the bridge is unreachable.

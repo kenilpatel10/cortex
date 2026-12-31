@@ -10,7 +10,7 @@ import { onEvent } from './events'
 
 export type Tone = 'good' | 'warn' | 'bad' | 'info'
 export type Kind = 'review' | 'mine' | 'teams' | 'lead' | 'remind'
-export interface Note { id: string; at: number; type: string; tone: Tone; title: string; body: string; pr?: { id: number | string; rid?: string }; url?: string; review?: number; local?: boolean; lines?: string[]; /** What it belongs to, so several become one entry. */ key?: string }
+export interface Note { id: string; at: number; type: string; tone: Tone; title: string; body: string; pr?: { id: number | string; rid?: string }; url?: string; review?: number; local?: boolean; lines?: string[]; /** A Teams message Cortex judged worth your time: what you could tell Cortex to do about it, and its chat. */ ask?: string; chat?: string; /** What it belongs to, so several become one entry. */ key?: string }
 
 export const KIND_OF = (t: string): Kind => (t.startsWith('teams.') ? 'teams' : t.startsWith('lead.') ? 'lead' : t === 'review.requested' || t === 'reviewer.added' ? 'review' : t === 'pr.vote' || t === 'ci.failed' || t.startsWith('tfs.') || t.startsWith('aos.') ? 'mine' : 'remind')
 export const KIND_LABEL: Record<Kind, string> = { review: 'Reviews for me and new reviewers', mine: 'Votes and builds on my PRs', teams: 'Important Teams messages', lead: 'Lead Review runs (anyone)', remind: 'Task reminders and day nudges' }
@@ -46,7 +46,7 @@ export function groups(openPrs?: Set<string>): Group[] {
   for (const n of notes()) {
     if (n.at <= clr || !p[KIND_OF(n.type)] || (n.at <= seen && Date.now() - n.at > KEEP_MS)) continue
     if (n.pr && openPrs?.size && !openPrs.has(String(n.pr.id))) continue
-    const k = n.pr ? 'pr' + n.pr.id : n.review ? 'rv' + n.review : n.type.startsWith('teams.') && n.key ? 'tm' + n.key : n.id; by.set(k, [...(by.get(k) ?? []), n])
+    const k = n.pr ? 'pr' + n.pr.id : n.review ? 'rv' + n.review : n.type.startsWith('teams.') && (n.chat || n.key) ? 'tm' + (n.chat || n.key) : n.id; by.set(k, [...(by.get(k) ?? []), n])
   }
   const out: Group[] = []
   for (const [key, all] of by) {

@@ -5,9 +5,10 @@ import { openUrl } from './actions'
 import { postJson } from './http'
 
 /** Teams in Cortex: the chat list from the last snapshot, kept fresh by Teams' own desktop notifications. Read only. */
-interface Raw { id: string; at: number; title: string; text: string; cid?: string; tag?: boolean }
+/** level, why, ask: how serious Cortex judged it (0 nothing, 1 later, 2 needs you, 3 urgent), in a few words, and what you could ask Cortex to do. */
+interface Raw { id: string; at: number; title: string; text: string; cid?: string; tag?: boolean; level?: number; why?: string; ask?: string }
 export interface Chat { id: string; name: string; at: number; text: string; who: string; unread: number; direct: boolean; tagged: boolean; star: boolean; mute: boolean; why: string[]; score: number; url: string; live: boolean }
-interface State { ok: boolean; at: number; on: boolean; hearing: boolean; helper?: boolean; helperDir?: string; helperOld?: boolean; error?: string; chats: { id: string; name: string; at: number; text: string; unread: boolean; tag?: boolean }[]; live: Raw[] }
+interface State { ok: boolean; triage?: boolean; at: number; on: boolean; hearing: boolean; helper?: boolean; helperDir?: string; helperOld?: boolean; error?: string; chats: { id: string; name: string; at: number; text: string; unread: boolean; tag?: boolean }[]; live: Raw[] }
 const rang = new Map<string, number>()
 let st: State | null = null; const ls = new Set<() => void>()
 export const teams = () => st
@@ -48,9 +49,13 @@ export function chats(): Chat[] {
   const mk = (id: string, name: string): Chat => { const key = id || 'n:' + norm(name); return { id: key, name, at: 0, text: '', who: '', unread: 0, direct: id ? /@unq\.gbl/.test(id) : !/ in |,|\|/.test(name), tagged: false, star: p.star.includes(key), mute: p.mute.includes(key), why: [], score: 0, live: false, url: id ? `https://teams.cloud.microsoft/l/chat/${encodeURIComponent(id).replace(/%3A/g, ':').replace(/%40/g, '@')}/conversations` : 'https://teams.cloud.microsoft/' } }
   const weighIn = (c: Chat, text: string, tag = false) => { const w = weigh(c, text, tag); c.tagged ||= w.tagged; if (w.score >= c.score) { c.score = w.score; c.why = w.why } }
   for (const c of st.chats) { const x = mk(c.id, c.name); x.at = c.at; x.text = c.text; if (c.unread && c.at > (p.seen[x.id] ?? 0)) { x.unread = 1; weighIn(x, c.text, c.tag) } by.set(x.id, x) }
+  const judged = new Set<string>()
   for (const m of [...st.live].reverse()) {
     const c = st.chats.find((z) => z.id === m.cid) ?? match(m.title), k = c?.id ?? 'n:' + norm(m.title), x = by.get(k) ?? mk('', m.title); by.set(k, x); if (m.at < x.at - 60000) continue
-    x.at = m.at; x.live = true; x.who = c && norm(c.name) !== norm(m.title) ? m.title : ''; x.text = m.text; if (m.at > (p.seen[k] ?? 0)) { x.unread = x.unread && x.live ? x.unread + 1 : 1; weighIn(x, m.text, m.tag) }
+    x.at = m.at; x.live = true; x.who = c && norm(c.name) !== norm(m.title) ? m.title : ''; x.text = m.text; if (m.at > (p.seen[k] ?? 0)) { x.unread = x.unread && x.live ? x.unread + 1 : 1
+      // a message the service judged carries its own weight: a greeting counts for nothing even when sent straight to you
+      if (m.level === undefined) weighIn(x, m.text, m.tag); else { if (!judged.has(k)) { judged.add(k); x.score = x.star ? 3 : 0; x.why = x.star ? ['Starred chat'] : [] } const sc = m.level >= 2 ? m.level + 1 : 0; x.tagged ||= !!m.tag; if (sc > x.score) { x.score = sc; x.why = [m.level === 3 ? 'Urgent' : 'Needs you', m.why ?? ''].filter(Boolean) } }
+    }
   }
   return [...by.values()].sort((a, b) => b.at - a.at)
 }
@@ -95,7 +100,7 @@ export async function pullTeams(b?: unknown): Promise<void> {
   try {
     const r = await (b ? postJson('/api/teams', b) : fetch('/api/teams', { cache: 'no-store' })); if (!r.ok) return
     const first = !st; st = (await r.json()) as State; const p = prefs(), top = Math.max(0, ...st.live.map((m) => m.at))
-    if (!first || p.told) for (const m of st.live.filter((x) => x.at > Math.max(p.told, Date.now() - 6e5)).reverse()) { // important ones speak up in the notch; the rest wait quietly in the list
+    if (!st.triage && (!first || p.told)) for (const m of st.live.filter((x) => x.at > Math.max(p.told, Date.now() - 6e5)).reverse()) { // important ones speak up in the notch; the rest wait quietly in the list
       const c = st.chats.find((z) => z.id === m.cid) ?? match(m.title), ch = chats().find((x) => x.id === (c?.id ?? 'n:' + norm(m.title))); if (!ch || ch.mute) continue; const w = weigh(ch, m.text, m.tag); if (w.score < 3) continue
       // a run of messages in one chat pops up once; the rest are counted quietly. A tag always pops up.
       const again = Date.now() - (rang.get(ch.id) ?? 0) < (ch.direct ? 45000 : 120000) && !w.tagged; if (!again) rang.set(ch.id, Date.now())

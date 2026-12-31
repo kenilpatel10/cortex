@@ -1,7 +1,7 @@
 import type { ActivityEvent, OrgSnapshot } from './models'
 
 export type ViewId = string
-export interface Settings { view: ViewId; particles: number; anim: 'full' | 'reduced' | 'off'; accent: string; refreshSec: number; home?: '3d' | 'lean' }
+export interface Settings { view: ViewId; particles: number; anim: 'full' | 'reduced' | 'off'; accent: string; refreshSec: number; home?: '3d' | 'lean'; /** 3D screens switched off: not in the navigation, never drawn */ hide?: string[] }
 export interface AppState {
   org: OrgSnapshot | null
   activity: ActivityEvent[]

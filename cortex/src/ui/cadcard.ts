@@ -1,3 +1,4 @@
+import { pload } from './pload'
 import { esc, h } from './dom'
 import { li } from './lucide'
 import { WORK, fh, findUser, loadExtra, loadTeam, sum, today } from '../core/cadteam'
@@ -30,7 +31,7 @@ export function mountCadCard(host: HTMLElement, name: string): void {
   const box = h('section', 'cadcard'); host.replaceChildren(box)
   const draw = async () => {
     const my = ++token
-    box.innerHTML = `<header><h3>Cadence plan</h3><div class="cnav"><button data-d="-1" aria-label="Previous day">${li('chevron', 14).replace('<svg ', '<svg style="transform:rotate(180deg)" ')}</button><button data-d="0" ${date === today() ? 'disabled' : ''}>${esc(label(date))}</button><button data-d="1" aria-label="Next day">${li('chevron', 14)}</button></div></header><div class="cbody"><p class="cnone">Loading from Cadence…</p></div>`
+    box.innerHTML = `<header><h3>Cadence plan</h3><div class="cnav"><button data-d="-1" aria-label="Previous day">${li('chevron', 14).replace('<svg ', '<svg style="transform:rotate(180deg)" ')}</button><button data-d="0" ${date === today() ? 'disabled' : ''}>${esc(label(date))}</button><button data-d="1" aria-label="Next day">${li('chevron', 14)}</button></div></header><div class="cbody">${pload('Reading from Cadence…', 'sm')}</div>`
     const t = await loadTeam(date); if (my !== token) return
     const body = box.querySelector<HTMLElement>('.cbody')!
     if (!t.ok) { body.innerHTML = `<p class="cnone">${esc(t.error || 'Cadence is not connected.')}</p>`; return }

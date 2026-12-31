@@ -38,7 +38,7 @@ async function gather(text, ctx) {
 const question = (c) => `PROJECTS: ${[...c.names].join(', ')}\nGROUPS (terminal groups without a known project): ${c.gs.join(', ') || 'none'}\n\nTICKET${c.cand.length ? '' : 'S: none found'}\n${c.cand.map((t) => `${t.id} "${t.title}" ${t.type}, ${t.state}, area ${t.area}${t.fixVersion ? ', fix version ' + t.fixVersion : ''}`).join('\n')}${c.shown ? `\nOpen on the lead's screen now: ticket ${c.shown}` : ''}${c.pr ? `\nPull request #${c.pr.id} "${String(c.pr.title).slice(0, 160)}" in ${c.pr.repo}. Its branch is ${c.pr.source} (the app uses that branch; leave branch empty and new_branch false)` : c.ctx?.pr ? `\nPull request mentioned: ${String(c.ctx.pr).slice(0, 300)}` : ''}${c.kinds.length ? '\n\nTFS ITEM KINDS: ' + c.kinds.join(', ') : ''}\n\nBRANCHES:\n${c.rf.map((b) => `${b.name} (${b.project})`).join('\n') || 'none match'}\n\nJOBS:\n${c.act.map((j) => `${j.id}: ${j.title}${j.ticket ? ', ticket ' + j.ticket : ''}${j.branch ? ', branch ' + j.branch : ''}, ${j.project?.name || ''}`).join('\n') || 'none'}\n\nTERMINALS:\n${c.snap.sessions.slice(0, 60).map((s) => `${s.tile}: ${s.name.slice(0, 70)}`).join('\n') || 'none'}\n${c.ctx?.chat ? `\nLAST LINES OF THE CHAT:\n${String(c.ctx.chat).slice(0, 1500)}\n` : ''}\nINSTRUCTION: "${c.text}"`
 
 /** `form`: only the tests hand in a filled form, so the same case gives the same result every time. 'rules' there means: the rules alone must do it. */
-export async function plan(text, ctx, form) {
+export async function plan(text, ctx, form, script) {
   // meant for the works ("bug: ...", "... through works"): it becomes an item there, by rule, and nothing else is planned
   const w = cue(text); if (w) {
     const { worksDo } = await import('../works/index.mjs'), r = await worksDo({ do: 'add', text: w.text, kind: w.kind, from: ctx?.phone ? 'phone' : ctx?.spoken ? 'spoken' : 'ask' }); if (!r.ok) return { ok: true, say: r.why, how: 'rules' }
@@ -49,7 +49,8 @@ export async function plan(text, ctx, form) {
   const c = await gather(text, ctx), quick = form && form !== 'rules' ? null : rules(text, c)
   if (form === 'rules' && !quick) return { ok: false, why: 'no rule fits' }
   // about work items, and no fixed rule is sure: Claude works it out with its tools on TFS, and answers. The tests hand in a form, so this is only the real thing
-  if (!quick && !form && agentFits(text, ctx)) { const r = await agent(text, { ...ctx, shown: c.shown }); return r.ok ? { ok: true, say: r.say, how: 'agent', did: r.did } : r }
+  // script: only the tests hand it in. It is what the AI would have said, line by line, so the same case gives the same result; what a tool answers is real
+  if (script || (!quick && !form && (ctx?.reason === true || agentFits(text)))) { const heard = [], r = await agent(text, { ...ctx, shown: c.shown, run: async (t) => { const c2 = await gather(t, ctx), q = rules(t, c2); return q || !script ? filled(t, ctx, c2, q) : { ok: true, none: true } } }, script ? async (m) => { heard.push(m); return { ok: true, text: String(script[heard.length - 1] ?? 'Done.') } } : undefined); return r.ok ? { ok: true, say: r.say, how: 'agent', did: r.did, cards: r.cards, ...(script ? { heard } : {}) } : r }
   const out = await filled(text, ctx, c, quick || form); const kept = out.job && jobs.find((j) => j.id === out.job.id) // what is returned may be a copy: mark the job that is kept, and tell it again so the card shows it
   if (kept && !kept.how) { kept.how = out.job.how = quick ? 'rules' : 'ai'; change() }
   return quick ? { ...out, how: 'rules' } : out

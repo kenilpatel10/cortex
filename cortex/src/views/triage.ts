@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { teamsSend } from '../ui/quicksend'
 import { record } from '../core/proposals'
@@ -72,7 +73,7 @@ register({
         <div class="tgb"><div class="tgside"><h4 class="tgh4">${li('calendar', 13)}Details</h4><dl class="tgk"><dt>Opened</dt><dd title="${esc(full(x.created))}">${rel(x.created)}<small>${esc(full(x.created))}${it?.createdBy ? ' · by ' + esc(it.createdBy) : ''}</small></dd><dt>Updated</dt><dd title="${esc(full(x.changed))}">${rel(x.changed)}</dd>${x.iteration ? `<dt>Sprint</dt><dd>${esc(sprintOf(x))}</dd>` : ''}<dt>Fix version</dt><dd>${esc(x.fixVersion || 'not set')}</dd>${x.tags ? `<dt>Tags</dt><dd>${esc(x.tags)}</dd>` : ''}</dl>
         ${suggestion(x, o)}
         ${hist ? `<section><h4>${li('activity', 13)}Activity</h4><ul class="tgact">${hist}</ul></section>` : ''}</div>
-        <div class="tgmain">${d === undefined ? '<p class="tgn">Loading the ticket…</p>' : d === 'err' ? '<p class="tgn">Could not read this ticket from TFS.</p>' : (sec('Description', it!.description) + sec('Steps to reproduce', it!.repro) + sec('Acceptance criteria', it!.accept) + sec('System info', it!.sysinfo)) || '<p class="tgn">This ticket has no description.</p>'}</div></div></div>`
+        <div class="tgmain">${d === undefined ? pload('Reading the ticket…', 'md', { fill: true }) : d === 'err' ? '<p class="tgn">Could not read this ticket from TFS.</p>' : (sec('Description', it!.description) + sec('Steps to reproduce', it!.repro) + sec('Acceptance criteria', it!.accept) + sec('System info', it!.sysinfo)) || '<p class="tgn">This ticket has no description.</p>'}</div></div></div>`
     }
     const draw = () => {
       const items = myItems(), err = myItemsError()

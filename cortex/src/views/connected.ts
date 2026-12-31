@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
 import { register } from './registry'
@@ -44,11 +45,11 @@ register({
     }
     const drawMain = () => {
       const p = pick()
-      if (!about) { main.innerHTML = down ? `<div class="cnmsg"><h3>Cortex cannot reach its helper program</h3><p>Close Cortex and open it again.</p><button class="wkb" data-a="fresh">Try again</button></div>` : '<p class="cnwait">Reading what is connected…</p>'; return }
+      if (!about) { main.innerHTML = down ? `<div class="cnmsg"><h3>Cortex cannot reach its helper program</h3><p>Close Cortex and open it again.</p><button class="wkb" data-a="fresh">Try again</button></div>` : pload('Reading what is connected…', 'lg', { fill: true }); return }
       if (!p) { main.innerHTML = `<div class="cnmsg"><h3>${about.conns.some(usable) ? 'Choose a list' : 'Nothing is connected here yet'}</h3><p>${about.conns.some(usable) ? 'Each connection on the left gives one or more lists.' : 'Connect a service in Setup and its lists appear here by themselves. No screen has to be built for it.'}</p>${about.conns.some(usable) ? '' : `<button class="wkb pri" data-a="setup">${li('plus', 16)}Open Setup</button>`}</div>`; return }
       const [c, l] = p, all = data?.rows ?? [], q = find.trim().toLowerCase(), rows = q ? all.filter((r) => l.columns.some((x) => String(r[x.k] ?? '').toLowerCase().includes(q))) : all
       const head = `<header class="cnhead"><div><h3>${esc(l.title)}</h3><p>${esc(c.name)}${data?.ok && data.at ? ` · read ${ago(data.at)}` : ''}${data?.ok ? ` · ${q ? `${rows.length} of ${all.length}` : all.length} ${all.length === 1 && !q ? 'row' : 'rows'}` : ''}</p></div>${data?.ok && all.length > 6 ? `<input class="cnfind" type="search" placeholder="Find in this list" aria-label="Find in this list" value="${esc(find)}">` : ''}</header>`
-      const body = loading && !data ? '<p class="cnwait">Reading…</p>'
+      const body = loading && !data ? pload('Reading…', 'md', { fill: true })
         : !data?.ok ? `<div class="cnmsg bad"><h3>${data?.off ? 'This connection is switched off' : data?.unset ? 'Not set up yet' : 'This list could not be read'}</h3><p>${esc(data?.error ?? '')}</p><div><button class="wkb" data-a="fresh">Try again</button><button class="wkb ghost" data-a="setup">Open Setup</button></div></div>`
           : !all.length ? `<p class="cnempty">${esc(l.empty)}</p>` : !rows.length ? `<p class="cnempty">Nothing in this list matches “${esc(find)}”</p>` : l.as === 'cards' ? cardsHtml(l, rows) : `<div class="cnscroll">${tableHtml(l, rows)}</div>`
       const had = main.querySelector<HTMLInputElement>('.cnfind'), at = document.activeElement === had ? had?.selectionStart ?? null : null

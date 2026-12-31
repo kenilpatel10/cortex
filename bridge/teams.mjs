@@ -10,7 +10,12 @@ import readline from 'node:readline'
 const FILE = process.env.CORTEX_TEAMS_FILE || path.join(os.homedir(), '.cortex', 'teams.json')
 let st = { at: 0, chats: [], on: true, live: [] }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* no snapshot yet */ }
 const save = () => { mkdirSync(path.dirname(FILE), { recursive: true }); writeFileSync(FILE, JSON.stringify(st, null, 1), { mode: 0o600 }) }
-let proc = null, err = '', told = () => {}, seen = [], again = 0
+let proc = null, err = '', told = () => {}, seen = [], again = 0, fresh = () => {}
+/** Called once for every new message, with what is known of its chat: this is where it is judged. */
+export const teamsFresh = (cb) => { fresh = cb }
+export const teamsSave = () => { save(); told({}) }
+export const teamsMuted = (id) => !!id && (st.mute || []).includes(id)
+export const teamsMute = (list) => { st.mute = (Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').slice(0, 200); save(); return teamsState() }
 const plain = (t) => String(t || '').replace(/<a [^>]*>([^<]*)<\/a>/g, '$1').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&').trim()
 const HOST = /^(?:https?:\/\/)?(?:[\w-]+\.)*teams\.(?:cloud\.microsoft|microsoft\.com|live\.com)\/?$/i
 /** The message in a notification, or null when it is not from Teams. */
@@ -24,7 +29,7 @@ function heard(line) {
   const m = fromTeams(d[0], d[3], d[4]); if (!m || helperOn()) return; // the Chrome helper sees the same message, with more detail
   const now = Date.now(), k = m.title + '\u0001' + m.text
   seen = seen.filter((x) => now - x.at < 4000); if (seen.some((x) => x.k === k)) return; seen.push({ k, at: now }) // the desktop relays each notice twice
-  const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, ...m }; st.live = [x, ...st.live].slice(0, 80); save(); told(x)
+  const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, ...m }; st.live = [x, ...st.live].slice(0, 80); save(); told(x); void fresh(x, null)
 }
 // ---- The Chrome helper (cortex/teams-helper): the open Teams tab itself. It asks here for work, so nothing on the network can reach the tab. ----
 const MAN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'teams-helper', 'manifest.json'), version = () => { try { return JSON.parse(readFileSync(process.env.CORTEX_HELPER_MANIFEST || MAN, 'utf8')).version } catch { return undefined } }
@@ -35,12 +40,12 @@ const str = (v, n) => String(v ?? '').slice(0, n)
 export function helperSays(b) {
   H.seen = Date.now()
   if (b.n) { H.acks.get(b.n)?.({ ok: b.ok === true, why: str(b.why, 80) }); H.acks.delete(b.n); return }
-  if (!Array.isArray(b.chats)) return; const was = new Map(st.chats.map((c) => [c.id, c])), now = Date.now(), fresh = []
+  if (!Array.isArray(b.chats)) return; const was = new Map(st.chats.map((c) => [c.id, c])), now = Date.now(), news = []
   const list = b.chats.slice(0, 60).filter((c) => /^(19:[\w.:@=-]{5,200}|48:notes)$/.test(c?.id) && c.name).map((c, i) => ({ id: c.id, name: str(c.name, 120), at: atOf(str(c.when, 12), i), text: str(c.text, 300), unread: c.unread === true, tag: c.tag === true }))
-  for (const c of list) { const o = was.get(c.id); if (o && o.text === c.text && Math.abs(o.at - c.at) < 120000) c.at = o.at; if (c.unread && (!o ? now - c.at < 180000 && was.size : o.text !== c.text || (!o.unread && now - c.at < 180000)) && now - c.at < 600000) fresh.push(c) }
+  for (const c of list) { const o = was.get(c.id); if (o && o.text === c.text && Math.abs(o.at - c.at) < 120000) c.at = o.at; if (c.unread && (!o ? now - c.at < 180000 && was.size : o.text !== c.text || (!o.unread && now - c.at < 180000)) && now - c.at < 600000) news.push(c) }
   const ids = new Set(list.map((c) => c.id)), key = JSON.stringify(list); st.chats = [...list, ...st.chats.filter((c) => !ids.has(c.id))].slice(0, 80); st.at = now
-  for (const c of fresh) { const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, cid: c.id, title: c.name, text: c.text, ...(c.tag ? { tag: true } : {}) }; st.live = [x, ...st.live].slice(0, 80) }
-  if (fresh.length || key !== H.key) { H.key = key; save(); told({}) }
+  for (const c of news) { const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, cid: c.id, title: c.name, text: c.text, ...(c.tag ? { tag: true } : {}) }; st.live = [x, ...st.live].slice(0, 80); void fresh(x, c) }
+  if (news.length || key !== H.key) { H.key = key; save(); told({}) }
 }
 /** Which helper is running in Chrome (older ones do not say). */
 export const helperIs = (v) => { H.ver = /^\d+(\.\d+){1,3}$/.test(v || '') ? v : '1.0.0' }
@@ -57,7 +62,7 @@ function start() {
   proc = spawn('busctl', ['--user', 'monitor', '--json=short', "--match=type='method_call',interface='org.freedesktop.Notifications',member='Notify'"], { stdio: ['ignore', 'pipe', 'ignore'] })
   readline.createInterface({ input: proc.stdout }).on('line', heard); proc.on('error', (e) => { err = e.message }); proc.on('close', () => { proc = null; if (st.on) { clearTimeout(again); again = setTimeout(start, 15000); again.unref() } })
 }
-export const teamsState = () => ({ ok: true, at: st.at, on: st.on, hearing: !!proc || helperOn(), helper: helperOn(), helperDir: path.dirname(MAN), helperOld: helperOn() && !!version() && H.ver !== version(), error: err, chats: st.chats, live: st.live.filter((x) => Date.now() - x.at < 3 * 864e5) })
+export const teamsState = () => ({ ok: true, triage: true, at: st.at, on: st.on, hearing: !!proc || helperOn(), helper: helperOn(), helperDir: path.dirname(MAN), helperOld: helperOn() && !!version() && H.ver !== version(), error: err, chats: st.chats, live: st.live.filter((x) => Date.now() - x.at < 3 * 864e5) })
 export const teamsOn = (on) => { st.on = !!on; save(); if (on) start(); else proc?.kill(); return teamsState() }
 export const teamsForget = () => { st.live = []; st.chats = []; st.at = 0; save(); return teamsState() }
 export function teamsListen(cb) { told = cb; start(); process.on('exit', () => proc?.kill()) }

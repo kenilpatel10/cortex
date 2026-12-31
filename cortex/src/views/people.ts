@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { ymd } from '../core/dayapi'
 import { store } from '../core/store'
@@ -100,7 +101,7 @@ function mountGraph(root: HTMLElement): ViewInstance {
 
     let lastShape = ''
     const draw = () => {
-      const o = store.get('org'); if (!o) { patch(el, '<p class="empty">Waiting for data…</p>'); return }
+      const o = store.get('org'); if (!o) { patch(el, pload('Getting your team’s data ready…', 'lg', { fill: true })); return }
       const prev = new Map(g.nodes.map((n) => [n.id, n])); g = build(o, mode, team)
       for (const n of g.nodes) { const q = prev.get(n.id); if (q) { n.x = q.x; n.y = q.y } } // keep positions across live refreshes
       const w = el.clientWidth || 1200, hh = el.clientHeight || 700

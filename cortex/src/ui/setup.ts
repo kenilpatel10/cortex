@@ -1,3 +1,4 @@
+import { pload } from './pload'
 import { esc as escText, h } from './dom'
 import { li } from './lucide'
 import { setModules } from '../core/triage'
@@ -36,7 +37,7 @@ export function mountSetup(app: HTMLElement): void {
   let rr: RR | null = null, rrEdit: Rules | null = null, rrBusy = false, rrNote = '', rrAsked = false
   const rrDo = async (b: Record<string, unknown>) => { rrBusy = true; try { const j = await (await postJson('/api/pr', b)).json() as RR; if (j.ok) { rr = { ...rr, ...j }; if (b.do !== 'rules') { rrEdit = null; rrNote = 'Saved' } } else rrNote = j.why || 'That did not work.' } catch { rrNote = 'Cortex did not answer.' } rrBusy = false; if (!box.hidden && tab === 'ai') draw() }
   const rrView = (): string => {
-    if (!rr) { if (!rrAsked) { rrAsked = true; void rrDo({ do: 'rules' }) } return rrNote ? `<h4 class="sh4">Automatic reviews</h4><p class="snote">${esc(rrNote)}</p>` : '<h4 class="sh4">Automatic reviews</h4><p class="snote">Reading…</p>' }
+    if (!rr) { if (!rrAsked) { rrAsked = true; void rrDo({ do: 'rules' }) } return rrNote ? `<h4 class="sh4">Automatic reviews</h4><p class="snote">${esc(rrNote)}</p>` : `<h4 class="sh4">Automatic reviews</h4>${pload('Reading the rules…', 'sm')}` }
     const r = rrEdit ?? rr.rules, tick = (k: keyof Rules, t: string, sub = '') => `<label class="sck"><input type="checkbox" data-rr="${k}"${r[k] ? ' checked' : ''}${rr!.hub ? ' disabled' : ''}><span>${t}${sub ? `<small>${sub}</small>` : ''}</span></label>`, hrs = (k: 'from' | 'until', lo: number, hi: number) => `<select data-rr="${k}">${Array.from({ length: hi - lo + 1 }, (_, i) => i + lo).map((n) => `<option value="${n}"${r[k] === n ? ' selected' : ''}>${String(n).padStart(2, '0')}:00</option>`).join('')}</select>`
     return `<h4 class="sh4">Automatic reviews</h4><p class="slead">Reviews that Cortex starts by itself, checked each time the pull requests are read. One at a time, inside the hours and the daily limit below. Nothing is ever posted to Azure by these: you still choose and press Post.</p>
       ${rr.hub ? '<p class="snote">A review hub is switched on, so automatic reviews are set on the hub\'s own Settings page. Switch the hub off in Connections to use these.</p>' : ''}
@@ -56,7 +57,7 @@ export function mountSetup(app: HTMLElement): void {
       ${rr.drops.length ? `<ul class="rrl">${rr.drops.map((x) => `<li><b class="sev ${esc(x.sev.toLowerCase())}">${esc(x.sev[0] + x.sev.slice(1).toLowerCase())}</b><span>${esc(x.title)}<small>#${x.pr} · ${esc(x.file)}${x.why ? ' · ' + esc(x.why) : ''}</small></span><button class="act" data-rrforget="${x.rid}:${esc(x.fid)}"${rrBusy ? ' disabled' : ''}>Forget</button></li>`).join('')}</ul>` : '<p class="sempty">Nothing dropped yet.</p>'}`
   }
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
-  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
+  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['brain', 'Assistant', 'zap'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
   let ai: Ai | null = null // what you changed on the Reviews and voice tab and did not save yet
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
@@ -107,6 +108,24 @@ export function mountSetup(app: HTMLElement): void {
         <div class="wrg"><h4 class="sh4">Projects</h4>${repos.length ? repos.map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'folder' : 'alert', r.path, r.ok ? '' : 'Folder not found on this computer')).join('') : '<p class="sempty">No project folder added. Go Back to Projects to add one, so Works and Terminals have something to open.</p>'}</div>
       </div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
   }
+  // ---- Assistant: what it tells you by itself, what it remembers about the team, and what you can say to it
+  interface Brief { ok: boolean; brief: boolean; nudges: boolean; teams: 'important' | 'urgent' | 'off'; at: string; weekdays: boolean; last: string }
+  let bf: Brief | null = null, memo: string[] | null = null, asAsked = false, asNote = '', asBusy = false
+  const asLoad = async () => { try { bf = (await (await fetch('/api/brief', { cache: 'no-store', headers: { 'x-lead-hub': '1' } })).json()) as Brief } catch { bf = null } try { memo = ((await (await postJson('/api/jobs', { do: 'notes' })).json()) as { notes?: string[] }).notes ?? [] } catch { memo = [] } if (!box.hidden && tab === 'brain') draw() }
+  const bfSet = async (b: Record<string, unknown>) => { asBusy = true; asNote = ''; draw(); try { const j = (await (await postJson('/api/brief', b)).json()) as Brief & { why?: string; text?: string }; if (j.ok && 'brief' in j) bf = j; asNote = j.ok ? (b.now ? 'Sent. It is in your alerts, and on a connected phone.' : 'Saved') : (j.why ?? 'That did not work.') } catch { asNote = 'Cortex did not answer.' } asBusy = false; draw() }
+  const asView = () => {
+    if (!asAsked) { asAsked = true; void asLoad() }
+    const SAY: [string, string[]][] = [['Tickets', ['create a bug: export button stays grey, assign it to Pankaj', 'which tickets of Viram are still open', 'move it to Active and set priority 2', 'move all my open bugs to 8.8.0', 'undo that']], ['Across things', ['create a bug for this, start a Claude terminal on it and tell Pankaj', 'what did the frontend terminal find on 26, and put that as a comment on the ticket', 'who has nothing planned today']], ['Teaching it', ['remember that VAPT bugs are always priority 1', 'remember that Pankaj owns the SLA module', 'forget the SLA rule']]]
+    return `<h3>Assistant</h3><p class="slead">Ask Cortex in plain words, typed, spoken or from your phone. It thinks the request through, reads TFS, pull requests, your day and your terminals itself, and makes the ticket changes you ask for. “Undo that” puts the last change back.</p>
+      <h4 class="phh">What it tells you by itself</h4>${bf ? `
+      <label class="sck"><input type="checkbox" data-bf="brief" ${bf.brief ? 'checked' : ''}><span>Morning brief<small class="shelp">Once a day: reviews waiting on you, answers waiting for you, your pull requests that need you, your tickets, and who has nothing planned.</small></span></label>
+      <div style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap"><label class="sf"><span>At</span><input type="time" data-bfat value="${esc(bf.at)}"></label><label class="sck" style="margin:0 0 12px"><input type="checkbox" data-bf="weekdays" ${bf.weekdays ? 'checked' : ''}><span>Weekdays only</span></label></div>
+      <label class="sck"><input type="checkbox" data-bf="nudges" ${bf.nudges ? 'checked' : ''}><span>Nudges<small class="shelp">An author pushed after you asked for changes. Someone answered you on a pull request. A new priority 1 ticket is yours.</small></span></label>
+      <label class="sf" style="max-width:420px"><span>Teams messages</span><select data-bfteams><option value="important"${bf.teams === 'important' ? ' selected' : ''}>Tell me when one needs me or is urgent</option><option value="urgent"${bf.teams === 'urgent' ? ' selected' : ''}>Only when it is urgent</option><option value="off"${bf.teams === 'off' ? ' selected' : ''}>Never</option></select><small class="shelp">Each new message is judged first. A greeting, thanks, “ok” or small talk never alerts you. One that asks you something or needs work does, with what you can tell Cortex to do about it.</small></label>
+      <div class="sa"><button class="act" data-bfnow ${asBusy ? 'disabled' : ''}>Send the brief now</button>${asNote ? `<span class="sok">${esc(asNote)}</span>` : ''}</div>` : pload('Reading the settings…', 'sm')}
+      <h4 class="phh">What it remembers about your team</h4>${memo === null ? pload('Reading…', 'sm') : memo.length ? `<ul class="phones">${memo.map((m, i) => `<li><b style="font-weight:400">${esc(m)}</b><small><button class="mini" data-memo="${i}">Forget</button></small></li>`).join('')}</ul>` : '<p class="shelp">Nothing yet. Tell it a standing rule, like “remember that VAPT bugs are always priority 1”, and it uses that from then on.</p>'}
+      <h4 class="phh">Things you can say</h4><div class="saylist">${SAY.map(([t, l]) => `<div><b>${t}</b>${l.map((x) => `<span>${esc(x)}</span>`).join('')}</div>`).join('')}</div>`
+  }
   // ---- Phone: the steps to connect one, in order, each with its state. It asks the bridge while it is on screen.
   let ph: Phone | null = null, phBusy = '', phAsked = false
   const phPull = async () => { if (box.hidden || tab !== 'phone') return; const p = await pullPhone(); if (!p) return; const was = JSON.stringify([ph?.on, ph?.ts, ph?.away, ph?.urls, ph?.phones.length, ph?.push, ph?.desk, ph?.error]); ph = p; if (!box.hidden && tab === 'phone' && was !== JSON.stringify([p.on, p.ts, p.away, p.urls, p.phones.length, p.push, p.desk, p.error])) draw() }
@@ -133,7 +152,7 @@ export function mountSetup(app: HTMLElement): void {
       <label class="sck"><input type="checkbox" data-phdesk ${p.desk ? 'checked' : ''} ${p.on ? '' : 'disabled'}><span>Also let it use this computer’s screen<small class="shelp">Start, watch and stop a task on the screen from the phone. Passwords and codes stay refused; sending, deleting and paying wait for your answer.</small></span></label>`
   }
   const body = () => {
-    if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : '<p>Reading your setup…</p>'}</div>`
+    if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : pload('Reading your setup…', 'lg', { fill: true })}</div>`
     if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Follow the steps on the left — everything you enter stays on this computer.'}</p>
       <label class="sf"><span>Your name</span><input data-p="name" autocomplete="off" placeholder="As your team writes it, for example Asha Rao" value="${esc(st.profile.name)}"></label>
       <label class="sf"><span>Company or team</span><input data-p="org" autocomplete="off" placeholder="For example Acme Engineering" value="${esc(st.profile.org)}"></label>
@@ -156,6 +175,7 @@ export function mountSetup(app: HTMLElement): void {
       <div class="sal">${areas.length ? `<div class="sar head"><span>Person</span><span>Area</span><span>Words in a ticket, with commas</span><span></span></div>` : '<p class="sempty">No area added yet.</p>'}${areas.map((a, i) => `<div class="sar" data-i="${i}"><input data-a="who" aria-label="Person" placeholder="Name" value="${esc(a.who)}"><input data-a="area" aria-label="Area" placeholder="Reports" value="${esc(a.area)}"><input data-a="words" aria-label="Words" placeholder="report, dashboard, widget" value="${esc(a.words)}"><button class="sx" data-rma="${i}" aria-label="Remove this row">${li('x', 14)}</button></div>`).join('')}</div>
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
     if (tab === 'phone') return phView()
+    if (tab === 'brain') return asView()
     if (tab === 'ai') {
       const a = ai ?? st.ai ?? { review: 'opus', quick: 'sonnet', names: '' }, pick = (k: 'review' | 'quick') => `<select data-ai="${k}">${[['opus', 'Opus: the most careful, slower'], ['sonnet', 'Sonnet: fast, good for most changes'], ['haiku', 'Haiku: the fastest, for a first look']].map(([v, t]) => `<option value="${v}"${a[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
       return `<h3>Reviews and voice</h3><p class="slead">How Cortex reviews pull requests, and the names it should get right when you speak. Reviews are done by Claude on this computer with your Azure DevOps token; nothing is posted until you choose what and press Post.</p>
@@ -290,6 +310,8 @@ export function mountSetup(app: HTMLElement): void {
     if (d.rma) { areas.splice(Number(d.rma), 1); dirtyAreas = true; return draw() }
     if ('savea' in d) { const half = areas.find((a) => (a.who.trim() || a.area.trim() || a.words.trim()) && !(a.who.trim() && a.words.trim())); if (half) { bad = 'Every row needs a person and at least one word.'; return draw() } dirtyAreas = false; void save({ areas: areas.filter((a) => a.who.trim()) }, 'areas').then((ok) => { if (!ok) dirtyAreas = true }); return }
     if ('done' in d) { void save({ done: true }, 'done', 'Setup is finished').then((ok) => { if (ok && !restart) hide() }); return }
+    if ('bfnow' in d) return void bfSet({ now: true })
+    if (d.memo !== undefined) { void postJson('/api/jobs', { do: 'notes', forget: Number(d.memo) }).then(async (r) => { memo = ((await r.json()) as { notes?: string[] }).notes ?? []; draw() }); return }
     if (d.phcopy) { void navigator.clipboard.writeText(d.phcopy).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy' }, 1500) }, () => {}); return }
     if (d.phs === 'on') return void phDo({ on: true }, 'on'); if (d.phs === 'off') return void phDo({ on: false }, 'off')
     if (d.phs === 'pair') { hide(); dispatchEvent(new CustomEvent('cortex:pair')); return }
@@ -300,7 +322,7 @@ export function mountSetup(app: HTMLElement): void {
   const pulse = async () => { if (box.hidden || tab !== 'pc') return; try { const r = await fetch('/api/health', { cache: 'no-store' }); hl = r.ok ? ((await r.json()) as Health) : null; hlBad = !r.ok } catch { hl = null; hlBad = true } if (!box.hidden && tab === 'pc' && !box.querySelector('input:focus')) draw() }
   hlTimer = window.setInterval(() => void pulse(), 5000); void hlTimer
   window.setInterval(() => void phPull(), 3000)
-  box.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.phdesk !== undefined) void phDo({ desk: t.checked }, 'desk') })
+  box.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.phdesk !== undefined) void phDo({ desk: t.checked }, 'desk'); else if (t.dataset.bf) void bfSet({ [t.dataset.bf]: t.checked }); else if (t.dataset.bfat !== undefined && t.value) void bfSet({ at: t.value }); else if (t.dataset.bfteams !== undefined) void bfSet({ teams: t.value }) })
   onLine(() => { connected = true }, () => { connected = false })
   // the Reviews and voice tab keeps what you change until you save it, so a redraw never loses it
   const aiEdit = (e: Event) => { const t = e.target as HTMLElement; if (t.dataset.ai === undefined && t.dataset.ainames === undefined) return; const was = !!ai; ai ??= { ...(st?.ai ?? { review: 'opus', quick: 'sonnet', names: '' }) }; if (t.dataset.ai) ai[t.dataset.ai as 'review' | 'quick'] = (t as HTMLSelectElement).value; else ai.names = (t as HTMLTextAreaElement).value; if (!was) box.querySelector<HTMLButtonElement>('[data-saveai]')?.removeAttribute('disabled') }

@@ -110,7 +110,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'plan': case 'log': return { run: () => dispatchEvent(new CustomEvent('cortex:log', { detail: a ? { text: a, run: true, mode: name === 'plan' ? 'plan' : 'log' } : { mode: name === 'plan' ? 'plan' : 'log' } })), text: a ? (name === 'plan' ? 'Adding that to your plan…' : 'Recording that…') : name === 'plan' ? 'Opening the plan box.' : 'Opening the log box.' }
     case 'mode': {
       const go = (v: string) => dispatchEvent(new CustomEvent('cortex:view', { detail: v }))
-      if (/^review/.test(low)) { const r = o.prs.filter((p) => !!p.needsMe && p.status !== 'healthy').sort((x, y) => y.ageDays - x.ageDays).map((p) => prRow(o, p)); go('cockpit'); return sec('Reviews waiting on you', r, 'Nothing waits on you.', `Reviews mode: ${r.length} waiting on you, oldest first. Board opened.`) }
+      if (/^review/.test(low)) { const r = o.prs.filter((p) => !!p.needsMe && p.status !== 'healthy').sort((x, y) => y.ageDays - x.ageDays).map((p) => prRow(o, p)); go('reviews'); return sec('Reviews waiting on you', r, 'Nothing waits on you.', `Reviews mode: ${r.length} waiting on you, oldest first. Board opened.`) }
       if (/^triage/.test(low)) return { run: () => go('triage'), text: 'Triage mode: opening the ticket inbox.' }
       if (/^(stand|brief|morning)/.test(low)) return { run: () => dispatchEvent(new CustomEvent('cortex:brief')), text: 'Standup mode: opening your brief.' }
       if (/^focus/.test(low)) return { run: () => { dispatchEvent(new CustomEvent('cortex:setpref', { detail: { key: 'anim', value: 'reduced' } })); go('day') }, text: 'Focus mode: calmer motion and your day plan.' }

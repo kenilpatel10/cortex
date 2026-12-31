@@ -14,7 +14,7 @@ const COLS: Col[] = [
 ]
 /** PR board by review state, over the board-shaped particles. Cards open the same detail drawer; filters are local only. */
 register({
-  id: 'cockpit', name: 'Board', icon: 'board', particleShape: 'board', minGPU: 0, supportsMobile: true, roles: ['admin', 'lead', 'member', 'viewer'],
+  parked: 'reviews', id: 'cockpit', name: 'Board', icon: 'board', particleShape: 'board', minGPU: 0, supportsMobile: true, roles: ['admin', 'lead', 'member', 'viewer'],
   mount({ root }) {
     const el = h('div', 'cockpit'); root.appendChild(el)
     let team = '', q = ''

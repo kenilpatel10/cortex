@@ -32,10 +32,12 @@ export const why = (e: unknown) => { const n = (e as DOMException)?.name; return
 
 export interface Dictation { stop: () => void; cancel: () => void; done: Promise<{ text?: string; error?: string }> }
 /** Record until you stop talking (about 1.4 s of quiet), press stop, or 30 s pass; then turn it into text. */
-export function dictate(onLevel?: (v: number) => void, onState?: (s: 'listening' | 'thinking') => void): Dictation {
+/** `onPart`: the words so far, while you are still talking, so they can be shown as they come. */
+export function dictate(onLevel?: (v: number) => void, onState?: (s: 'listening' | 'thinking') => void, onPart?: (text: string) => void): Dictation {
   let finish = (_: boolean) => {}; void call() // start loading the model while you talk
   const done = new Promise<{ text?: string; error?: string }>((res) => {
-    const chunks: Float32Array[] = []; let off: (() => void) | null = null, over = false, spoke = 0, quiet = 0, t = 0, bg = 0.01
+    const chunks: Float32Array[] = []; let off: (() => void) | null = null, over = false, spoke = 0, quiet = 0, t = 0, bg = 0.01, part = false, partAt = 0
+    const join = () => { const a = new Float32Array(chunks.reduce((n, c) => n + c.length, 0)); let i = 0; for (const c of chunks) { a.set(c, i); i += c.length } return a }
     finish = (keep) => {
       // Cancel still closes it while the words are being worked out
       if (over) { if (!keep) res({ text: '' }); return } over = true; off?.(); if (!keep) return res({ text: '' }); if (spoke < 0.15) return res({ error: 'I did not hear anything.' })
@@ -44,6 +46,8 @@ export function dictate(onLevel?: (v: number) => void, onState?: (s: 'listening'
     mic(16000, (b, sr) => {
       if (over) return; chunks.push(b); let s = 0; for (const v of b) s += v * v; const r = Math.sqrt(s / b.length), d = b.length / sr; t += d; onLevel?.(Math.min(1, r * 9))
       const talk = r > Math.max(0.012, bg * 2.6); if (talk) { spoke += d; quiet = 0 } else { quiet += d; bg += (r - bg) * 0.04 }
+      // what was said so far is worked out about once a second, one at a time, and shown; the last word is the full pass after you stop
+      if (onPart && !part && spoke > 0.5 && t - partAt > 0.9 && t < 24) { part = true; partAt = t; void call(join()).then((r) => { part = false; if (!over && r.text) onPart(r.text) }) }
       if ((spoke > 0.25 && quiet > 1.4) || t > 30 || (!spoke && t > 8)) finish(true)
     }).then((f) => { off = f; if (over) return f(); onState?.('listening'); setTimeout(() => { if (!over && !t) { over = true; f(); res({ error: 'The microphone gave no sound. Check which microphone is chosen in your sound settings.' }) } }, 4000) }, (e) => { over = true; res({ error: why(e) }) })
   })

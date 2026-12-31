@@ -53,6 +53,12 @@ async function review(b) {
   if (b.do === 'adopt') { const r = await R.adopt(id, b.rid, b.sid); fresh(); return r }
   if (b.do === 'preview') return R.preview(id, b.rid)
   if (b.do === 'post') { if (b.sure !== true) return { ok: false, why: 'This writes to Azure as you. Press again to post.' }; const r = await R.post(id, b.rid, b.keys, b.vote ?? null); fresh(); return r }
+  // answering a comment or closing it is seen by others: like a post, it needs the second press
+  if (b.do === 'reply' || b.do === 'resolve') {
+    const tid = Number(b.tid), text = s(b.text, 4000); if (!(tid > 0)) return { ok: false, why: 'Which comment?' }; if (b.do === 'reply' && text.length < 2) return { ok: false, why: 'Write the answer first.' }
+    if (b.sure !== true) return { ok: false, why: 'This writes to Azure as you. Press again.' }
+    const r = await D.post('/api/review', b.do === 'reply' ? { id, do: 'reply', tid, text } : { id, do: 'resolve', tid, open: b.open === true }); fresh(); return r?.ok ? { ok: true } : { ok: false, why: s(r?.why || r?.error, 300) || 'Azure did not take it.' }
+  }
   return { ok: false, why: 'Not something the phone can do.' }
 }
 /** A review started from the phone rings there when it ends. */
@@ -281,6 +287,7 @@ async function answer(p, b, t) {
     const r = await D.jobsDo({ do: 'make', kind: 'follow-up', tile: b.tile, text: s(b.text), pressed: true })
     return { ok: !!r.ok, say: r.say || r.why || (r.job?.grave ? 'This can reach other people or cannot be undone, so it waits for your press under Work.' : 'Passed on.'), job: r.job ? card(r.job) : undefined, jobs: await list() }
   }
+  if (p === 'thinking') return { ok: true, say: s(D.agentNow?.('phone'), 120) } // what the AI is doing right now, for the phone that waits
   if (p === 'ask') {
     const text = s(b.text), chat = s(b.chat, 1500); if (!text) return { ok: false, why: 'Say what to do.' }
     // A first request for the screen starts nothing: the phone shows the task with a Start button. After that the phone is in its screen mode (b.desk) until you leave it:

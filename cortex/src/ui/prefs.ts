@@ -1,11 +1,12 @@
 import { store, type Settings } from '../core/store'
+import { views } from '../views/registry'
 import { h } from './dom'
 import { li } from './lucide'
 import { phone, pullPhone, type Phone } from '../core/phone'
 import { clapOn, setClap } from '../voice/voice'
 
 /** Preferences: a small panel from the gear at the top right (or the "," key). Stored in this browser only. */
-export function mountPrefs(app: HTMLElement, onChange: (key: 'home' | 'anim', s: Settings) => void): void {
+export function mountPrefs(app: HTMLElement, onChange: (key: 'home' | 'anim' | 'hide', s: Settings) => void): void {
   const btn = h('button', 'preftop', li('settings', 18)); btn.title = 'Preferences ( , )'; btn.setAttribute('aria-label', 'Preferences')
   const panel = h('section', 'prefs'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Preferences')
   app.append(btn, panel)
@@ -20,6 +21,7 @@ export function mountPrefs(app: HTMLElement, onChange: (key: 'home' | 'anim', s:
     panel.innerHTML = `<header><b>Preferences</b><button data-x aria-label="Close">${li('x', 15)}</button></header>
       <button class="popt psetup" data-setup><i>${li('link', 18)}</i><span><b>Setup and connections</b><small>Your name, TFS, Cadence, Agent OS, projects, team areas</small></span><em>${li('chevron', 15)}</em></button>
       <h4>Interface</h4><div role="radiogroup" aria-label="Interface">${opt('home', '3d', '3D', 'The living brain and particle effects', 'brain')}${opt('home', 'lean', 'Lean', 'Flat, calm screens with a welcome home. Light on the computer', 'grid')}</div>
+      <h4>3D screens</h4>${views().filter((v) => v.own3d && !v.fallback && !v.parked).map((v) => { const on = !(store.get('settings').hide ?? []).includes(v.id); return `<button class="popt" role="switch" aria-checked="${on}" data-hide="${v.id}"><i>${li('layers', 18)}</i><span><b>${v.name}</b><small>${on ? 'In the navigation. Drawn in 3D while you are on it' : 'Off: not in the navigation, never drawn'}</small></span><em>${on ? li('check', 15) : ''}</em></button>` }).join('')}
       <h4>Motion</h4><div role="radiogroup" aria-label="Motion">${opt('anim', 'full', 'Full', 'All transitions', 'sparkles')}${opt('anim', 'reduced', 'Reduced', 'Calmer, shorter', 'activity')}${opt('anim', 'off', 'Off', 'Nothing moves on its own', 'moon')}</div>
       <h4>Voice</h4><button class="popt" role="switch" aria-checked="${clapOn()}" data-clap><i>${li('mic', 18)}</i><span><b>Clap twice to talk</b><small>${clapErr || 'Keeps the microphone on. Sound is checked on this computer, never saved or sent'}</small></span><em>${clapOn() ? li('check', 15) : ''}</em></button>${phoneHtml()}`
   }
@@ -33,6 +35,7 @@ export function mountPrefs(app: HTMLElement, onChange: (key: 'home' | 'anim', s:
     if (b.dataset.ph === 'pair') { toggle(false); dispatchEvent(new CustomEvent('cortex:pair')); return }
     if (b.dataset.ph) { const k = b.dataset.ph; void phone(k === 'on' ? { on: !ph?.on } : k === 'work' ? { work: !ph?.work } : k === 'desk' ? { desk: !ph?.desk } : { forget: true }).then((p) => { ph = p; draw(); void pullPhone() }); return }
     if ('clap' in b.dataset) { void setClap(!clapOn()).then((e2) => { clapErr = e2 ?? ''; draw() }); return }
+    if (b.dataset.hide) { const id = b.dataset.hide, was = store.get('settings').hide ?? [], s = { ...store.get('settings'), hide: was.includes(id) ? was.filter((x) => x !== id) : [...was, id] }; store.set('settings', s); draw(); onChange('hide', s); return }
     const key = b.dataset.key as 'home' | 'anim'; if (!key) return
     const s = { ...store.get('settings'), [key]: b.dataset.val } as Settings
     store.set('settings', s); draw(); onChange(key, s)

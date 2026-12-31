@@ -1,4 +1,6 @@
+import { pload } from './pload'
 import { patch } from './patch'
+import { onEvent } from '../core/events'
 import { store } from '../core/store'
 import { answer, briefSections, briefText, findMember, headline, owedPRs, type Answer, type Proposal, type Row, type Section } from '../core/intel'
 import { COMMANDS, matching, messageCard, runCommand, type Result } from './commands'
@@ -64,10 +66,10 @@ function subjectsOf(o: OrgSnapshot, q: string): string[] {
   for (const id of new Set([...q.matchAll(/#?\b(\d{3,7})\b/g)].map((x) => x[1]!))) { if (o.prs.some((p) => p.id === id)) out.push('PR #' + id); else if (o.items.some((i) => i.id === id)) out.push('Ticket ' + id) }
   return out.slice(0, 6)
 }
-const thinkHtml = () => {
+const thinkHtml = (step = '') => {
   const sec = busy ? Math.floor((Date.now() - busy.t0) / 1000) : 0, o = store.get('org')
   const chips = busy?.about.length ? busy.about.map((x) => `<span class="tchip on">${esc(x)}</span>`).join('') : o ? `<span class="tchip">${o.prs.length} PRs</span><span class="tchip">${o.members.length} people</span><span class="tchip">${o.items.length} tickets</span><span class="tchip">${o.terminals.length} terminals</span>` : ''
-  return `<div class="msg ai think" role="status" aria-live="polite"><div class="thead"><span class="aorb"><i></i><i></i><i></i></span><b class="tnow">${busy?.about.length ? 'Looking into' : 'Looking across your whole team'}</b><small class="tel">${sec}s</small></div><div class="tchips">${chips}</div><div class="skel"><i></i><i></i><i></i></div><small class="twait">Waiting for the AI on this machine. Press Stop or Esc to cancel.</small></div>`
+  return `<div class="msg ai think" role="status" aria-live="polite"><div class="thead">${pload('', 'sm')}<b class="tnow">${step && step !== 'Thinking…' ? esc(step) : busy?.about.length ? 'Looking into' : 'Looking across your whole team'}</b><small class="tel">${sec}s</small></div><div class="tchips">${chips}</div><div class="skel"><i></i><i></i><i></i></div><small class="twait">Waiting for the AI on this machine. Press Stop or Esc to cancel.</small></div>`
 }
 const tickThink = () => { const el = panel.querySelector<HTMLElement>('.think .tel'); if (el && busy) el.textContent = Math.floor((Date.now() - busy.t0) / 1000) + 's' }
 /** Starting points shown on the empty Ask screen, and as "try next" after an answer. */
@@ -154,7 +156,7 @@ function splitActions(raw: string): { text: string; acts: Proposal[]; msgs: Answ
   return { text: keep.join('\n').trim(), acts, msgs }
 }
 function answerHtml(a: Answer, i: number): string {
-  if (a.kind === 'text' && a.pending) return thinkHtml()
+  if (a.kind === 'text' && a.pending) return thinkHtml(a.text)
   if (a.kind === 'text') { const o = store.get('org'); const rich = !!o && !!a.src, html = rich ? renderAI(a.text, o!, (t) => mapEntities(t, o!)) : o ? mapEntities(a.text, o) : esc(a.text).replace(/\n/g, '<br>'); return `<div class="msg ai${rich ? ' rich' : ''}">${rich ? html : `<p>${html}</p>`}${a.src ? `<small class="asrc">${esc(a.src)}</small>` : ''}${(a.acts ?? []).map((x, k) => actHtml(x, i, k)).join('')}</div>` }
   if (a.kind === 'tmsg') {
     const one = a.to.length === 1 ? a.to[0]! : null; if (!one) return `<div class="msg ai"><p>${esc(a.text)}</p><div class="afollow">${a.to.map((c, k) => `<button class="jchip" data-tpick="${i}:${k}">${esc(c.name)}</button>`).join('')}</div></div>`
@@ -171,7 +173,7 @@ function answerHtml(a: Answer, i: number): string {
 }
 
 function paint() {
-  const o = store.get('org'); if (!o) { panel.querySelector('.asst-body')!.innerHTML = '<div class="skel big" aria-label="Waiting for data"><i></i><i></i><i></i><i></i><i></i></div>'; return }
+  const o = store.get('org'); if (!o) { panel.querySelector('.asst-body')!.innerHTML = pload('Getting your team’s data ready…', 'lg', { fill: true }); return }
   const sb = panel.querySelector<HTMLButtonElement>('.askform .send')!; sb.innerHTML = busy ? STOP_IC : SEND_IC; sb.classList.toggle('stop', !!busy); sb.title = busy ? 'Stop this answer (Esc)' : 'Send (Enter)'; sb.setAttribute('aria-label', busy ? 'Stop' : 'Send')
   panel.querySelector<HTMLElement>('.ahint')!.hidden = mode !== 'ask'; panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = true; const hb = panel.querySelector<HTMLElement>('[data-hist]')!; hb.hidden = mode !== 'ask'; hb.textContent = hist ? 'Back to chat' : 'History'; hb.setAttribute('aria-pressed', String(hist))
   const body = panel.querySelector<HTMLElement>('.asst-body')!, scroll = body.scrollTop
@@ -289,15 +291,16 @@ async function ask(text: string) {
   if (card) { const mine = { me: text }, en = { a: card }; log.push(mine, en); log = log.slice(-24); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text) } return }
   // "8.7.10 items running, done, in arch review": tickets from TFS beside their Agent OS stage, read and counted here, not by the AI
   const bq = rt.to === 'board' ? rt.ask : null
-  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…' } }; log.push({ me: text }, en); log = log.slice(-24); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
+  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text }, en); log = log.slice(-24); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
   // work, not a question: a ticket, a branch, a server, a Claude terminal. The AI reads the sentence; what it plans is shown as a card that starts by itself unless you stop it
   const wk = rt.to === 'work' && rt.forced ? rt.text : undefined
   if (rt.to === 'work') {
     const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text }, entry); log = log.slice(-24)
     const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, said) }; paint()
     const pr = [...said.matchAll(/\b(\d{3,7})\b/g)].map((x) => o.prs.find((p) => p.id === x[1])).find(Boolean), shown = document.querySelector<HTMLElement>('.drawer.open [data-aosadd], .tgp [data-aosadd]')?.dataset.aosadd
+    const offStep = onEvent('agent', (m) => { let e: { from?: string; step?: string } = {}; try { e = JSON.parse(m.data) } catch { return } if (e.from === 'desk' && e.step && busy === mine && (entry.a as { pending?: boolean } | undefined)?.pending) { entry.a = { kind: 'text', text: e.step, pending: true }; paint() } })
     const r = await planJob(said, { spoken, auto: autoSend(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
-    clearInterval(mine.timer); busy = null; const k = log.indexOf(entry); seen = k < 0 ? log.length : k
+    offStep(); clearInterval(mine.timer); busy = null; const k = log.indexOf(entry); seen = k < 0 ? log.length : k
     if (r.show) dispatchEvent(new CustomEvent('cortex:terminal', { detail: r.show }))
     if (r.why === 'stopped') { entry.a = { kind: 'text', text: 'Stopped. Nothing was started.' }; return paint() }
     if (r.none && !wk) { log.splice(Math.max(0, k - 1), 2); return ask('/ask ' + text) }
@@ -358,7 +361,7 @@ export function mountAssistant(parent: HTMLElement) {
   const bar = h('div', 'topact isl', '<button data-open="brief" title="Morning brief (B)" aria-label="Morning brief">' + li('sparkles', 17) + '</button><button data-open="ask" title="Chat with Cortex (/)" aria-label="Chat with Cortex">' + li('message', 17) + '</button><span class="isep"></span><button data-bell title="Notifications" aria-label="Notifications">' + li('bell', 17) + '<i class="nbadge" hidden>0</i></button>')
   { const c = readChats()[0]; if (c && Date.now() - c.at < 8 * 3600e3) { chatId = c.id; log = tidy(c.log); seen = log.length } } // the chat you were in comes back after a restart
   panel = h('section', 'asst glass'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Brief and Ask')
-  panel.innerHTML = `<header><div class="seg"><button data-mode="brief">Brief</button><button data-mode="ask">Ask</button></div><span class="hsp"></span><button class="ncbtn" data-hist hidden title="Earlier chats">History</button><button class="ncbtn" data-newchat hidden title="Start a new conversation">New chat</button><button class="x" data-close aria-label="Close">${li('x', 16)}</button></header><div class="asst-body"></div><div class="cmdmenu" role="listbox" hidden></div><form class="askform" hidden><button type="button" class="slash" data-slash title="Commands" aria-label="Commands">/</button><input autocomplete="off" placeholder="Ask about your team, PRs or tickets" aria-label="Ask Cortex"><button type="button" class="slash" data-talk title="Talk (V)" aria-label="Talk">${li('mic', 16)}</button><button class="send" type="submit" aria-label="Send">${SEND_IC}</button></form><p class="ahint" hidden><kbd>/</kbd> commands<span>·</span><kbd>Enter</kbd> send<span>·</span><kbd>Esc</kbd> stop or close</p>`
+  panel.innerHTML = `<header><div class="seg"><button data-mode="brief">Brief</button><button data-mode="ask">Ask</button></div><span class="hsp"></span><button class="ncbtn" data-hist hidden title="Earlier chats">History</button><button class="ncbtn" data-newchat hidden title="Start a new conversation">New chat</button><button class="ncbtn fsb" data-full title="Full screen" aria-label="Full screen" aria-pressed="false">${li('external', 13)}<span>Full screen</span></button><button class="x" data-close aria-label="Close">${li('x', 16)}</button></header><div class="asst-body"></div><div class="cmdmenu" role="listbox" hidden></div><form class="askform" hidden><button type="button" class="slash" data-slash title="Commands" aria-label="Commands">/</button><input autocomplete="off" placeholder="Ask about your team, PRs or tickets" aria-label="Ask Cortex"><button type="button" class="slash" data-talk title="Talk (V)" aria-label="Talk">${li('mic', 16)}</button><button class="send" type="submit" aria-label="Send">${SEND_IC}</button></form><p class="ahint" hidden><kbd>/</kbd> commands<span>·</span><kbd>Enter</kbd> send<span>·</span><kbd>Esc</kbd> stop or close</p>`
   parent.append(bar, panel)
   bar.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-open]'); if (b) panel.hidden || mode === b.dataset.open ? (panel.hidden ? open(b.dataset.open as Mode) : close()) : open(b.dataset.open as Mode) })
   panel.addEventListener('click', async (e) => {
@@ -474,4 +477,13 @@ export function mountAssistant(parent: HTMLElement) {
   })
   addEventListener('cortex:job', ((e: CustomEvent<string>) => { const ids = e.detail ? [e.detail] : following().map((j) => j.id); log = log.filter((m) => !(m.a?.kind === 'job' && m.a.text === 'Following:')); log.push({ a: { kind: 'job', text: 'Following:', ids } }); open('ask') }) as EventListener)
   addEventListener('cortex:ask', ((e: CustomEvent<string>) => { open('ask'); ask(e.detail) }) as EventListener)
+  // full screen: the whole window for the conversation, with the text in a readable column. Kept between visits
+  const setFull = (on: boolean) => { panel.classList.toggle('full', on); const b = panel.querySelector<HTMLElement>('[data-full]')!; b.setAttribute('aria-pressed', String(on)); b.querySelector('span')!.textContent = on ? 'Exit full screen' : 'Full screen'; try { localStorage.setItem('cx.askfull', on ? '1' : '') } catch { /* not kept */ } }
+  panel.querySelector('[data-full]')!.addEventListener('click', () => setFull(!panel.classList.contains('full'))); if (localStorage.getItem('cx.askfull') === '1') setFull(true)
+  // from the ask-anywhere bar: come up in full view, with what was asked and answered there. A last question without an answer is asked here
+  addEventListener('cortex:ask-full', ((e: CustomEvent<{ q: string; a: string }[]>) => {
+    open('ask'); setFull(true); const l = Array.isArray(e.detail) ? e.detail : [], last = l[l.length - 1]; for (const t of l) if (t.q && t.a) log.push({ me: t.q }, { a: { kind: 'text', text: t.a } }); log = log.slice(-24); paint()
+    // Cortex may have only just been opened: the question waits until the team's data is here
+    if (last?.q && !last.a) { let n = 0; const go = () => { if (store.get('org')) ask(last.q); else if (n++ < 40) setTimeout(go, 500) }; go() }
+  }) as EventListener)
 }

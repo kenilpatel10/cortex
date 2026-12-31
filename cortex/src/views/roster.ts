@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { store } from '../core/store'
 import { esc, h } from '../ui/dom'
@@ -19,7 +20,7 @@ export function mountRoster(root: HTMLElement) {
   const el = h('div', 'ros'); root.appendChild(el)
   let q = '', team = ''
   const draw = () => {
-    const o = store.get('org'); if (!o) { patch(el, '<p class="empty">Waiting for data…</p>'); return }
+    const o = store.get('org'); if (!o) { patch(el, pload('Getting your team’s data ready…', 'lg', { fill: true })); return }
     const now = new Date(), today = ymd(now), lv = (o.leaves ?? []).filter((l) => l.to >= today).sort((a, b) => a.from.localeCompare(b.from))
     const mine = (m: Member) => lv.find((l) => l.memberId === m.id && l.from <= today && today <= l.to)
     const members = o.members.filter((m) => (!team || m.teamId === team) && (!q || m.name.toLowerCase().includes(q)))

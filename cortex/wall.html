@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Cortex wallpaper</title><style>
+html,body{margin:0;height:100%;overflow:hidden;background:#03050b;cursor:default;user-select:none}
+/* a deep night with a soft light where the brain sits, and darker corners so the clock and the icons stay easy to read */
+body{background:radial-gradient(60% 55% at 50% 56%,#101a3c 0%,#0a1026 38%,#060915 68%,#03050b 100%)}
+body::after{content:"";position:fixed;inset:0;background:radial-gradient(120% 100% at 50% 50%,transparent 55%,rgba(0,0,0,.55) 100%);pointer-events:none}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+/* live: only the square the brain sits in is redrawn, not the whole screen, which is most of what it costs */
+.live #brain{inset:auto;left:50%;top:50%;width:72vmin;height:72vmin;transform:translate(-50%,-50%)}#sky{opacity:.8}
+</style></head><body><canvas id="sky" aria-hidden="true"></canvas><canvas id="brain" aria-hidden="true"></canvas><script type="module" src="/src/wall.ts"></script></body></html>

@@ -27,7 +27,7 @@ export function mountNotifications(app: HTMLElement): void {
   const go = (n: Note) => {
     panel.hidden = true
     if (n.type === 'tfs.assigned') { (document.querySelector('.dock button[data-v=triage]') as HTMLElement | null)?.click(); return }
-    if (n.type.startsWith('teams.')) return void openChat(n.key ?? '')
+    if (n.type.startsWith('teams.')) return void openChat(n.chat || n.key || '')
     if (n.type.startsWith('job.')) return void dispatchEvent(new CustomEvent('cortex:job', { detail: n.key ?? '' }))
     if (n.type === 'away') { document.querySelector<HTMLElement>('[data-bell]')?.click(); return }
     if (n.type.startsWith('reminder')) { (document.querySelector('.dock button[data-v=day]') as HTMLElement | null)?.click(); return }
@@ -36,6 +36,7 @@ export function mountNotifications(app: HTMLElement): void {
   }
   /** The one useful message for this event, sent on click: tell the author you are on it, or nudge whoever still owes your PR a review. */
   const quick = (n: Note): { label: string; send: () => void } | null => {
+    if (n.type === 'teams.msg' && n.ask) return { label: 'Let Cortex handle it', send: () => { dispatchEvent(new CustomEvent('cortex:ask', { detail: n.ask })) } }
     const o = store.get('org'), p = n.pr && o?.prs.find((x) => x.id === String(n.pr!.id)); if (!o || !p) return null
     const au = o.members.find((m) => m.id === p.authorId)?.name, log = (title: string) => (status: 'sent' | 'copied' | 'failed', detail: string) => { record({ kind: 'message', title, detail, targetKind: 'pr', targetId: p.id, status }) }
     if (n.type === 'review.requested' && au && au !== o.me) return { label: `Tell ${au.split(' ')[0]} I will review it`, send: () => teamsSend([{ name: au, text: `${hi(au)}I have seen PR #${p.id} (${p.title.slice(0, 70)}) and will review it.`, done: log(`Told ${au} about the review of #${p.id}`) }]) }

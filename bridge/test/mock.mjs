@@ -93,6 +93,9 @@ export function mock(dir) {
     let m = /\/_apis\/wit\/workitems\/(\d+)(\/updates)?$/i.exec(p)
     if (/\/_apis\/IdentityPicker\/Identities$/i.test(p) && q.method === 'POST') { const w = String(JSON.parse(b).query || '').toLowerCase(), all = [{ displayName: 'Pankaj Bhanderi', mail: 'pankaj@example.test' }, { displayName: 'Jay Shah', mail: 'jay@example.test' }, { displayName: 'Mina Patel', mail: 'mina@example.test' }, { displayName: 'Ravi Patel', mail: 'ravi@example.test' }]; return J(200, { results: [{ identities: all.filter((i) => w.split(/\s+/).some((x) => x.length > 2 && i.displayName.toLowerCase().includes(x.slice(0, 5)))) }] }) }
     if (/\/_apis\/wit\/workitemtypes\/[^/]+\/states$/i.test(p)) return J(200, { value: ['New', 'Active', 'Resolved', 'Closed'].map((name) => ({ name })) })
+    if (m && !m[2] && q.method === 'DELETE') { const i = made.findIndex((x) => x.id === +m[1]); if (i < 0) return J(404, { message: 'not found' }); made.splice(i, 1); log('REMOVED ' + m[1]); return J(200, { id: +m[1] }) }
+    if (/\/_apis\/wit\/classificationnodes\/iterations$/i.test(p)) return J(200, { name: 'Proj', children: [{ name: 'Sprint 42' }, { name: 'Sprint 43' }] })
+    if (/\/_apis\/wit\/workitems\/\d+\/comments$/i.test(p)) return J(200, { comments: [] })
     if (m && !m[2] && q.method === 'PATCH') {
       const f = KNOWN[m[1]] || made.find((x) => x.id === +m[1])?.fields; if (!f) return J(404, { message: 'not found' }); if (q.headers['content-type'] !== 'application/json-patch+json') return J(415, { message: 'bad content type' })
       const ops = JSON.parse(b), who = ops.find((o) => o.path === '/fields/System.AssignedTo')?.value
@@ -108,7 +111,7 @@ export function mock(dir) {
       const ops = JSON.parse(b), f = {}; for (const o of ops) if (o.path.startsWith('/fields/')) f[o.path.slice(8)] = o.value
       if (/read only token/i.test(f['System.Title'])) return J(403, { message: 'denied' })
       if (m[1] === 'User Story' && !f['Custom.FixVersion']) return J(400, { message: 'TF401320: Rule Error for field Fix Version. Error code: Required, InvalidEmpty.' })
-      if (f['System.AssignedTo'] && !/lead@example.test|Jay Shah/.test(f['System.AssignedTo'])) return J(400, { message: `TF401326: Invalid field status 'InvalidIdentity' for field 'System.AssignedTo'. The identity value '${f['System.AssignedTo']}' is an unknown identity.` })
+      if (f['System.AssignedTo'] && !/example\.test|Jay Shah/.test(f['System.AssignedTo'])) return J(400, { message: `TF401326: Invalid field status 'InvalidIdentity' for field 'System.AssignedTo'. The identity value '${f['System.AssignedTo']}' is an unknown identity.` })
       f['System.WorkItemType'] = m[1]; f['System.State'] = 'New'
       if (u.searchParams.get('validateOnly') === 'true') return J(200, { id: -1, fields: f })
       const it = { id: next++, fields: f, relations: ops.filter((o) => o.path === '/relations/-').map((o) => o.value) }; made.push(it); log('CREATED ' + JSON.stringify(it)); return J(200, it)

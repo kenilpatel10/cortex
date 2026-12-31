@@ -18,8 +18,11 @@ import { driveDo, driveHealth, driveListen, driveRouter, driveState } from './dr
 import { deskHealth, deskPeek, deskReady, deskWhy } from './desk.mjs'
 import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
+import { agentNow } from './jobs/agent.mjs'
+import { briefDo, briefInit, teamsLevel } from './brief.mjs'
+import { triage, triageInit } from './teams-triage.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
-import { tfsEdit, tfsFind, tfsInit, tfsKinds, tfsNew, tfsRead, tfsRoute } from './tfs.mjs'
+import { tfsDrop, tfsEdit, tfsFind, tfsInit, tfsKinds, tfsNew, tfsRead, tfsRoute } from './tfs.mjs'
 import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
 import { ownReview, reviewBrief, reviewDetail, reviewInit, reviewLoad, reviewSize, reviewTick } from './review.mjs'
 import { manageInit, prManage } from './prmanage.mjs'
@@ -30,7 +33,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
-import { helperDo, helperIs, helperOn, helperSays, helperWait, teamsForget, teamsListen, teamsOn, teamsState } from './teams.mjs'
+import { helperDo, helperIs, helperOn, helperSays, helperWait, teamsForget, teamsListen, teamsFresh, teamsSave, teamsMuted, teamsMute, teamsOn, teamsState } from './teams.mjs'
 import { phoneCode, phoneForget, phoneNotify, phoneOn, phoneRem, phoneState, phoneTook, phoneHeard, phoneVoiceTake, phoneWater, phoneDesk, phoneDeskOn, phoneHealth, phoneSaid, phoneWork } from './phone.mjs'
 import { workInit } from './phone-work.mjs'
 import { HIVE_DIR } from './hive-dir.mjs'
@@ -593,6 +596,7 @@ async function players(full) {
 }
 
 teamsListen((m) => emit('teams', m))
+triageInit({ settings: teamsLevel, me: () => profile().name || '', muted: teamsMuted, changed: teamsSave, note: (e) => noteNow(e).catch(() => {}) }); teamsFresh((x, chat) => triage(x, chat, process.env.CORTEX_TEST === '1' ? () => null : undefined).catch(() => {}))
 process.env.LEAD_HUB_PORT = String(PORT); driveListen((d) => emit('drive', d), (d) => emit('drive-look', d))
 /** A ticket, read fresh from TFS, as a new squad task. */
 async function aosAddTicket(id, more = {}) {
@@ -614,7 +618,7 @@ const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idl
   else if (j.do === 'answer' && S.ask?.id === j.id) S = j.yes ? { ...S, phase: 'done', ask: null, say: 'Done', steps: [...S.steps, { text: S.ask.text, state: 'done' }] } : { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   else if (j.do === 'stop') S = { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   return { ok: true, ...S } } } })() : null
-workInit({ review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
+workInit({ agentNow, review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
 /** Something a job wants you to know now: it joins the other notifications on the desktop, and rings a paired phone that has Work on. */
 async function noteNow(e) {
   const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
@@ -623,7 +627,8 @@ async function noteNow(e) {
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
 // one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
 driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
-void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsEdit, tfsRead, tfsFind, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
+if (process.env.CORTEX_TEST !== '1') briefInit({ get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' } }).then((r) => r.json()).catch(() => null), note: (e) => noteNow(e).catch(() => {}) })
+void jobsInit({ screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsEdit, tfsRead, tfsFind, tfsDrop, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
 const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
@@ -896,7 +901,7 @@ http.createServer(async (req, res) => {
       if (req.method === 'GET') return send(res, 200, teamsState())
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break }
-      const j = JSON.parse(body || '{}'); if (j.do === 'open' || j.do === 'send') return send(res, 200, await helperDo(j.do, j)); return send(res, 200, 'on' in j ? teamsOn(j.on === true) : j.forget ? teamsForget() : teamsState())
+      const j = JSON.parse(body || '{}'); if (j.do === 'open' || j.do === 'send') return send(res, 200, await helperDo(j.do, j)); return send(res, 200, 'on' in j ? teamsOn(j.on === true) : Array.isArray(j.mute) ? teamsMute(j.mute) : j.forget ? teamsForget() : teamsState())
     }
     if (req.method === 'GET' && pth === '/api/conn') return send(res, 200, await conn())
     if (req.method === 'POST' && pth === '/api/open') {
@@ -1046,6 +1051,10 @@ http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, results, plan, categories: cats })
       }
       return send(res, 404, { error: 'unknown cadence route' })
+    }
+    if (pth === '/api/brief') { // the morning brief and the nudges: their switches, the hour, and "send it now"
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { ok: false, error: 'missing header' }); if (req.method === 'GET') return send(res, 200, await briefDo())
+      let body = ''; for await (const c of req) { body += c; if (body.length > 2000) break } let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, why: 'bad json' }) } return send(res, 200, await briefDo(j))
     }
     if (pth === '/api/notify' && req.method === 'GET') {
       const u = new URL(req.url, 'http://127.0.0.1'), since = Number(u.searchParams.get('since')) || 0, st = await noteLoad()

@@ -36,7 +36,8 @@ const CASES = [
   ['creat a bug in tfs: save button does nothing', 'work'],
   ['/work tidy the footer in shop', 'work'],
   // ---- plain questions are never work
-  ['what is the status of ticket 51234?', 'answer'],
+  ['what is the status of ticket 51234?', 'work'], // a question about a work item is reasoned about: Cortex reads the ticket itself
+  ['which tickets of pankaj are still open', 'work'], ['undo that', 'work'],
   ['who is blocked today', 'answer'],
   ['how many prs are open', 'answer'],
   // ---- day

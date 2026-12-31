@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { store } from '../core/store'
 import { esc, h } from '../ui/dom'
@@ -68,7 +69,7 @@ register({
     const skRows = Array.from({ length: 9 }, (_, i) => `<li class="rvw-sk" aria-hidden="true"><i class="sav"></i><span><i style="width:${[56, 42, 60, 38, 50, 46, 58, 44, 52][i]}%"></i><i style="width:${[32, 24, 36, 22, 30, 26, 34, 28, 30][i]}%"></i></span></li>`).join('')
     const drawList = () => {
       const o = store.get('org'); mode()
-      if (!o) { patch(rail, `<h1>${li('pr', 17)}Reviews</h1><div class="rvsk"><i style="width:80%"></i><i style="width:64%"></i><i style="width:72%"></i><i style="width:58%"></i></div>`); return patch(list, `<header class="pl-head"><div><h2>Pull requests</h2><p>Reading from Azure DevOps…</p></div></header><ul class="pl-list">${skRows}</ul>`) }
+      if (!o) { patch(rail, `<h1>${li('pr', 17)}Reviews</h1><div class="rvsk"><i style="width:80%"></i><i style="width:64%"></i><i style="width:72%"></i><i style="width:58%"></i></div>`); return patch(list, `<header class="pl-head"><div><h2>Pull requests</h2><p>${pload('Reading from Azure DevOps…', 'xs')}</p></div></header><ul class="pl-list">${skRows}</ul>`) }
       const l = shown(o), repos = [...new Set(o.prs.map((p) => p.repo))].sort(), qn = QUEUES.find(([k]) => k === queue)!, gs = groups(o), gl = queue === 'tasks' ? gs.filter(([, x]) => x.some((p) => hit(o, p))) : [], dl = queue === 'drafts' ? draftList.filter((d) => (!repo || d.repo === repo) && (!who || d.author === who) && (!q || (d.title + ' ' + d.id + ' ' + d.author + ' ' + d.repo).toLowerCase().includes(q))) : [], n = queue === 'tasks' ? gl.length : queue === 'drafts' ? dl.length : l.length, names = [...new Set(o.prs.map((p) => author(o, p)).filter(Boolean))].sort(), filtered = !!(q || repo || who || health)
       const open = recent.map((id) => o.prs.find((p) => p.id === id)).filter((p): p is PullRequest => !!p).slice(0, 5)
       let last = '\u0000'; const rows = (x: PullRequest[]) => x.map((p) => { const k = keyOf(o, p), head = group && k !== last ? `<li class="pl-grp"><b>${esc(k)}</b><em>${x.filter((y) => keyOf(o, y) === k).length}</em></li>` : ''; last = k; return head + row(o, p) }).join('')

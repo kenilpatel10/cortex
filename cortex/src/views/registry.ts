@@ -15,6 +15,8 @@ export interface ViewDef {
   needs?: ('hive' | 'claude')[]
   /** The view draws its own 3D scene (not the shared particle system). The particle canvas is hidden and paused. */
   own3d?: boolean
+  /** Taken out of the navigation for now. Anything that still asks for it lands on the screen named here. */
+  parked?: string
   /** Safety-net view (for example when WebGL is missing). Never shown in the dock. */
   fallback?: boolean
   mount(ctx: ViewCtx): ViewInstance

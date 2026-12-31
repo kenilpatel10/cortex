@@ -5,6 +5,8 @@ import { readBoardAsk } from './boardask'
 import { soundsLikeWork } from './jobs'
 import type { OrgSnapshot } from './models'
 
+/** What Cortex reasons about with its tools, also when it is a question: work items, pull requests, the day, the team, terminals, and what it remembers or should undo. */
+const REASON = /\b(tfs|tickets?|bugs?|tasks?|stor(?:y|ies)|work ?items?|backlog|sprint|fix ?version|assign\w*|team(?:'s)? day|undo|revert that|remember that|forget that|from now on)\b|#\d{2,7}\b/i
 export type Route =
   | { to: 'screen'; text: string } | { to: 'message'; rest: string } | { to: 'board'; ask: NonNullable<ReturnType<typeof readBoardAsk>> }
   | { to: 'work'; text: string; forced: boolean } | { to: 'planday' } | { to: 'day'; text: string } | { to: 'log'; text: string }
@@ -41,5 +43,6 @@ export function route(text: string, o: OrgSnapshot, x: { busy: boolean; hasChat:
   const pl = /^\/?(?:day|plan|my day)(?:\s*[:\-]\s*|\s+)(.+)$/i.exec(t); if (pl && !isQ) return { to: 'day', text: pl[1]! }
   const lg = /^\/?log(?:\s*[:\-]\s*|\s+)(.+)$/i.exec(t); if (lg && !isQ && (slash || !/^(in|out|into|on|off|file|files|level)\b/i.test(lg[1]!))) return { to: 'log', text: lg[1]! }
   const sl = /^\/([a-z]+)\s*([\s\S]*)$/i.exec(t); if (sl) return { to: 'command', name: sl[1]!.toLowerCase(), args: sl[2]! }
+  if (!x.busy && !sl && REASON.test(text)) return { to: 'work', text, forced: false }
   return { to: 'answer' }
 }

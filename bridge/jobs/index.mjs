@@ -9,6 +9,7 @@ import { change, FILE, init, jobs, pub } from './core.mjs'
 import { focus } from './local.mjs'
 import { rulesHelp } from './rules.mjs'
 import { plan, warm } from './plan.mjs'
+import { agentNotes } from './agent.mjs'
 import { finish, more, run, say, serverSteps, watch } from './run.mjs'
 import { serverOff } from './steps/server.mjs'
 import { KINDS } from './kinds/index.mjs'
@@ -35,7 +36,8 @@ export async function jobsDo(b) {
   if (b.do === 'warm') { warm(); return { ok: true } }
   if (b.do === 'about') return jobsAbout()
   if (b.do === 'make') { const k = KINDS.find((x) => x.name === b.kind); return k?.make ? await k.make(b) : { ok: false, why: 'That kind of job cannot be made this way.' } }
-  if (b.do === 'plan') { const t = String(b.text || '').trim().slice(0, 1500); return t ? plan(t, b.ctx, process.env.CORTEX_TEST === '1' ? b.form : undefined) : { ok: false, why: 'Nothing was said.' } }
+  if (b.do === 'notes') return agentNotes(b)
+  if (b.do === 'plan') { const t = String(b.text || '').trim().slice(0, 1500); return t ? plan(t, b.ctx, process.env.CORTEX_TEST === '1' ? b.form : undefined, process.env.CORTEX_TEST === '1' && Array.isArray(b.script) ? b.script : undefined) : { ok: false, why: 'Nothing was said.' } }
   const j = jobs.find((x) => x.id === b.id && x.state !== 'gone'); if (!j) return { ok: false, why: 'That work is no longer here.' }
   const done = (why) => why ? { ok: false, why } : { ok: true }
   if (b.do === 'start') { if (j.state === 'ready') void run(j); return done() }

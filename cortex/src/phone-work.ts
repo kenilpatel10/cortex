@@ -1,6 +1,7 @@
 /** Work on the phone: one button to ask or talk, a Brain home, the jobs, every Claude session, today, and six pages to read.
  *  Same standard as on the computer: the card shows what goes out, it can be changed, it counts down, and what reaches other people waits for a press.
  *  It talks only to /p/work/* of the computer's phone server. */
+import { pload } from './ui/pload'
 import { startOrb, startSky } from './phone-orb'
 import { pi } from './phone-icons'
 import { listen, tidy, voiceCan, VOICE_WHY, type Listening } from './phone-voice'
@@ -66,7 +67,7 @@ function paint(box: HTMLElement, html: string) {
   if (shown.get(box) !== html) { shown.set(box, html); box.innerHTML = html; minis(box) }
 }
 /** The small turning brain shown wherever something is being read. `ld('…')` is the block with a line under it; `minis` starts every one that is new in a box. */
-const ld = (t: string) => `<div class="ld"><canvas data-ld aria-hidden="true"></canvas><p>${t}</p></div>`
+const ld = (t: string) => `<div class="ld">${pload(t, 'lg', { col: true })}</div>`
 function minis(root: ParentNode = document) { root.querySelectorAll<HTMLCanvasElement>('canvas[data-ld]').forEach((c) => { const small = c.classList.contains('ldi'); c.removeAttribute('data-ld'); const o = startOrb(c, { n: small ? 240 : 1500, spin: 14, intro: !small }); o.busy(3); o.on(true) }) }
 
 // ---- job cards: one line until you open it; what needs a decision shows the decision
@@ -223,8 +224,16 @@ function cmd(t: string): string {
   if (pre) out.push(`<pre>${esc(pre.join('\n'))}</pre>`)
   return out.join('')
 }
-let cmShow: 'open' | 'shut' = 'open'
+let cmShow: 'open' | 'shut' = 'open', cmAns = 0, cmText = '', cmArm = { id: 0, k: '', at: 0 }
 const cmAll = new Set<number>()
+const armed = (id: number, k: string) => cmArm.id === id && cmArm.k === k && Date.now() - cmArm.at < 6000
+/** Answer a comment, or close or reopen it. Others see it, so the first press only arms the button. */
+async function cmDo(tid: number, k: 'reply' | 'resolve', open = false) {
+  if (prBusy || !prId) return; if (k === 'reply' && cmText.trim().length < 2) { prMsg = 'Write the answer first.'; return drawPr() }
+  if (!armed(tid, k)) { cmArm = { id: tid, k, at: Date.now() }; drawPr(); return void setTimeout(() => { if (cmArm.id === tid && Date.now() - cmArm.at >= 6000) drawPr() }, 6100) }
+  prBusy = true; prMsg = ''; cmArm = { id: 0, k: '', at: 0 }; drawPr(); const id = prId, r = await call('review', { id, do: k, tid, ...(k === 'reply' ? { text: cmText.trim() } : { open }), sure: true }); prBusy = false; if (prId !== id) return
+  if (!r.ok) { prMsg = r.why ?? 'Azure did not take it.'; return drawPr() } if (k === 'reply') { cmAns = 0; cmText = '' } await openPr(id, true)
+}
 
 // ---- one pull request, in three tabs: Overview (what it is and where it stands), Review (the review hub's own review: start it, keep or drop each finding,
 // make a suggestion a comment) and Comments (what is being discussed). Reading changes nothing. Keep, drop and adopt change only the hub's own notes.
@@ -239,7 +248,7 @@ const tk = (t: string) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>')
 const sevName = (s: string) => s ? s[0] + s.slice(1).toLowerCase() : ''
 const since = (t: number) => (t ? ago(t) + (ago(t) === 'now' ? '' : ' ago') : '')
 async function openPr(id: number, again = false) {
-  if (prId !== id) { prTab = 'over'; prPlan = null; prDone = null; prMsg = ''; fdOpen.clear(); cmShow = 'open'; cmAll.clear() }
+  if (prId !== id) { prTab = 'over'; prPlan = null; prDone = null; prMsg = ''; fdOpen.clear(); cmShow = 'open'; cmAll.clear(); cmAns = 0; cmText = '' }
   prId = id; clearTimeout(prPoll); const p = $('#prd'), box = $('#prb'); p.hidden = false
   if (!again) { p.querySelector('header b')!.textContent = 'PR ' + id; p.querySelector('header small')!.textContent = ''; box.innerHTML = ld('Reading the pull request…'); minis(box); box.scrollTop = 0; $('#pra').hidden = true; $('#prt').hidden = true }
   const r = await call('pr', { id, fresh: again }); if (prId !== id) return
@@ -312,8 +321,9 @@ function drawPr() {
       for (const t of [...list].sort((a, b) => Number(!!a.file) - Number(!!b.file) || a.file.localeCompare(b.file) || a.line - b.line || b.at - a.at)) by.set(t.file, [...(by.get(t.file) ?? []), t])
       const card = (t: (typeof list)[number]) => { const long = t.text.length > 420 || t.text.split('\n').length > 9, sev = /^\s*🔴/u.test(t.text) ? ' bad' : /^\s*🟡/u.test(t.text) ? ' warn' : /^\s*🔵/u.test(t.text) ? ' info' : ''
         return `<div class="cm${sev}"><div class="who">${mug(t.by, '', true)}<b>${esc(t.by)}</b>${t.line ? `<u>line ${t.line}</u>` : ''}<em>${esc(ago(t.at))}</em></div><div class="tx mk${long && !cmAll.has(t.id) ? ' clamp' : ''}">${cmd(t.text)}</div>${long ? `<button class="more" data-cmall="${t.id}">${cmAll.has(t.id) ? 'Show less' : 'Show all of it'}</button>` : ''}`
-          + (t.last ? `<div class="rp"><div class="who">${mug(t.last.by, '', true)}<b>${esc(t.last.by)}</b><em>${t.replies > 1 ? `last of ${t.replies} replies` : 'replied'}</em></div><div class="mk">${cmd(t.last.text)}</div></div>` : '') + '</div>' }
-      return `<div class="seg"><button data-cms="open" aria-pressed="${cmShow === 'open'}">Open<b>${open.length}</b></button><button data-cms="shut" aria-pressed="${cmShow === 'shut'}">Closed<b>${shut}</b></button></div>`
+          + (t.last ? `<div class="rp"><div class="who">${mug(t.last.by, '', true)}<b>${esc(t.last.by)}</b><em>${t.replies > 1 ? `last of ${t.replies} replies` : 'replied'}</em></div><div class="mk">${cmd(t.last.text)}</div></div>` : '')
+          + (t.id ? (cmAns === t.id ? `<div class="ca"><textarea data-cmtext rows="3" placeholder="Your answer" aria-label="Your answer">${esc(cmText)}</textarea><div><button data-cmx>Cancel</button><button class="pri${armed(t.id, 'reply') ? ' arm' : ''}" data-cmsend="${t.id}"${prBusy ? ' disabled' : ''}>${prBusy ? 'Sending…' : armed(t.id, 'reply') ? 'Press again to send' : 'Send to Azure'}</button></div></div>` : `<div class="cb"><button data-cmans="${t.id}">${pi('msg', 14)}Answer</button><button class="${armed(t.id, 'resolve') ? 'arm' : ''}" data-cmres="${t.id}" data-open="${t.open ? '' : '1'}"${prBusy ? ' disabled' : ''}>${armed(t.id, 'resolve') ? 'Press again' : t.open ? pi('check', 14) + 'Close it' : 'Open it again'}</button></div>`) : '') + '</div>' }
+      return msg + `<div class="seg"><button data-cms="open" aria-pressed="${cmShow === 'open'}">Open<b>${open.length}</b></button><button data-cms="shut" aria-pressed="${cmShow === 'shut'}">Closed<b>${shut}</b></button></div>`
         + (list.length ? [...by].map(([file, ts]) => { const cut = file.lastIndexOf('/'); return `<h3 class="cf">${file ? `<b>${esc(file.slice(cut + 1))}</b><small>${esc(cut > 0 ? file.slice(0, cut) : '')}</small>` : '<b class="gen">General</b><small></small>'}<em>${ts.length}</em></h3>${ts.map(card).join('')}` }).join('') : none(cmShow === 'open' ? 'No comment is open on this pull request.' : 'No comment is closed yet.'))
     },
   }
@@ -323,7 +333,9 @@ function drawPr() {
 }
 function prClick(e: Event) {
   const t = e.target as HTMLElement, tab = t.closest<HTMLElement>('[data-prtab]'), a = t.closest<HTMLButtonElement>('[data-rv]'), v = t.closest<HTMLElement>('[data-vote]'), x = prX
-  const cs = t.closest<HTMLElement>('[data-cms]'), ca = t.closest<HTMLElement>('[data-cmall]')
+  const cs = t.closest<HTMLElement>('[data-cms]'), ca = t.closest<HTMLElement>('[data-cmall]'), an = t.closest<HTMLElement>('[data-cmans]'), se = t.closest<HTMLElement>('[data-cmsend]'), re = t.closest<HTMLElement>('[data-cmres]')
+  if (an) { cmAns = Number(an.dataset.cmans); cmText = ''; prMsg = ''; drawPr(); return void document.querySelector<HTMLTextAreaElement>('[data-cmtext]')?.focus() } if (t.closest('[data-cmx]')) { cmAns = 0; cmText = ''; return drawPr() }
+  if (se) return void cmDo(Number(se.dataset.cmsend), 'reply'); if (re) return void cmDo(Number(re.dataset.cmres), 'resolve', re.dataset.open === '1')
   if (cs) { cmShow = cs.dataset.cms as 'open' | 'shut'; drawPr(); $('#prb').scrollTop = 0; return } if (ca) { const n = Number(ca.dataset.cmall); if (cmAll.has(n)) cmAll.delete(n); else cmAll.add(n); return drawPr() }
   if (tab) { prTab = tab.dataset.prtab as PrTab; prMsg = ''; drawPr(); $('#prb').scrollTop = 0; return } if (v) { prVote = v.dataset.vote === '' ? null : Number(v.dataset.vote); prSure = 0; return drawPr() }
   if (!a || a.disabled || !x) return; const k = a.dataset.rv!
@@ -428,7 +440,7 @@ function drawThread(down = false, fresh = 0) {
   $('#scrm').hidden = !scr; $<HTMLInputElement>('#ask input').placeholder = scr ? 'Next step on the screen…' : chat && !rec ? 'Ask or say what to do' : 'Ask, say what to do, or “remind me…”'
   const box = $('#thread'), p = $('.askp'); p.classList.toggle('chat', chat && !rec); p.classList.toggle('rec', rec); vorb?.on(!$('#asks').hidden && !chat && !rec); $('#recent').hidden = !rec; $('[data-rec]').setAttribute('aria-pressed', String(rec)); $('[data-chat]').hidden = !thread.length
   let prev = ''
-  paint(box, thread.map((t, i) => { const j = t.job ? jobs.find((x) => x.id === t.job) : null, nw = fresh && i === thread.length - 1 ? ' new' : '', d = t.at ? new Date(t.at).toDateString() : '', sep = d && d !== prev ? `<div class="dsep">${dayName(t.at!)}</div>` : ''; if (d) prev = d; return sep + (t.you ? `<div class="me${fresh === 1 ? nw : ''}">${esc(t.you)}</div>${t.at ? `<small class="tms">${clock(t.at)}</small>` : ''}` : '') + (t.dk !== undefined ? `<div class="cx job${nw}">${deskHtml(t.dk)}</div>` : t.dl !== undefined ? desk && desk.phase !== 'idle' && desk.task === t.dl && !thread.slice(i + 1).some((x) => x.dl !== undefined) ? `<div class="cx job${nw}">${deskHtml()}</div>` : `<div class="cx">Screen task “${esc(t.dl)}”: finished.</div>` : t.job ? j ? `<div class="cx job${nw}">${cardHtml(j)}</div>` : `<div class="cx">${esc(t.jt ?? 'That job')}: finished and put away.</div>` : `<div class="cx${t.wait ? ' wait' : t.k ? ' conf' + (t.k === 'q' ? ' q' : '') : ''}${nw}">${t.wait ? '<canvas data-ld class="ldi" aria-hidden="true"></canvas>' : t.k ? `<i>${pi(t.k === 'q' ? 'hand' : 'check', 15)}</i>` : ''}${t.wait || t.k ? `<span>${t.html ?? ''}</span>` : t.html ?? ''}</div>`) }).join('') + nextUp(thread[thread.length - 1]))
+  paint(box, thread.map((t, i) => { const j = t.job ? jobs.find((x) => x.id === t.job) : null, nw = fresh && i === thread.length - 1 ? ' new' : '', d = t.at ? new Date(t.at).toDateString() : '', sep = d && d !== prev ? `<div class="dsep">${dayName(t.at!)}</div>` : ''; if (d) prev = d; return sep + (t.you ? `<div class="me${fresh === 1 ? nw : ''}">${esc(t.you)}</div>${t.at ? `<small class="tms">${clock(t.at)}</small>` : ''}` : '') + (t.dk !== undefined ? `<div class="cx job${nw}">${deskHtml(t.dk)}</div>` : t.dl !== undefined ? desk && desk.phase !== 'idle' && desk.task === t.dl && !thread.slice(i + 1).some((x) => x.dl !== undefined) ? `<div class="cx job${nw}">${deskHtml()}</div>` : `<div class="cx">Screen task “${esc(t.dl)}”: finished.</div>` : t.job ? j ? `<div class="cx job${nw}">${cardHtml(j)}</div>` : `<div class="cx">${esc(t.jt ?? 'That job')}: finished and put away.</div>` : `<div class="cx${t.wait ? ' wait' : t.k ? ' conf' + (t.k === 'q' ? ' q' : '') : ''}${nw}">${t.wait ? pload('', 'sm') : t.k ? `<i>${pi(t.k === 'q' ? 'hand' : 'check', 15)}</i>` : ''}${t.wait || t.k ? `<span>${t.html ?? ''}</span>` : t.html ?? ''}</div>`) }).join('') + nextUp(thread[thread.length - 1]))
   { const ac = $('#askc'); ac.querySelectorAll('[data-rt]').forEach((e) => e.remove()); for (const t of rts.slice(0, 4)) { const e = document.createElement('button'); e.dataset.rt = '1'; e.dataset.go = 'q:desk dive ' + t; e.innerHTML = pi('screen', 14) + ' ' + esc(t.length > 26 ? t.slice(0, 25) + '…' : t); ac.insertBefore(e, ac.querySelector('[data-chat]')) } }
   if (down) box.scrollTop = box.scrollHeight
 }
@@ -481,7 +493,7 @@ async function ask(text: string, spoken = false) {
   if (busy) return; busy = true; $<HTMLButtonElement>('#ask button').disabled = true; vorb?.busy(3)
   // the last lines of this conversation go along, so a follow-up is understood
   const said2 = thread.filter((t) => !t.wait && t.you && Date.now() - (t.at ?? 0) < 1800000).slice(-6).map((t) => `You: ${t.you}\nCortex: ${t.dk ?? t.dl ? 'Screen task: ' + (t.dk ?? t.dl) : t.job ? 'Made a job: ' + (t.jt ?? '') : (t.html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)}`).join('\n').slice(-1500)
-  const w: Turn = { you: text, html: STAGE[0], wait: true }; sayTurn(w); let n = 0; const tick = setInterval(() => { w.html = STAGE[Math.min(++n, STAGE.length - 1)]; drawThread() }, 2600)
+  const w: Turn = { you: text, html: STAGE[0], wait: true }; sayTurn(w); let n = 0, live = ''; const tick = setInterval(() => { n++; void call('thinking').then((x) => { if (!w.wait) return; if (x.say) live = x.say; w.html = live ? esc(live) : STAGE[Math.min(Math.floor(n / 2), STAGE.length - 1)]; drawThread() }) }, 1300)
   const r = await call('ask', { text, ...(said2 ? { chat: said2 } : {}), auto: !spoken && $<HTMLInputElement>('#wauto').checked, ...(scr ? { desk: true, auto: !spoken, step: localStorage.getItem('cx.step') === '1' } : {}) }); clearInterval(tick); busy = false; $<HTMLButtonElement>('#ask button').disabled = false; vorb?.busy(0); w.wait = false
   if (r.deskGo) { w.dl = r.deskGo; w.html = undefined; scrSet(true); navigator.vibrate?.(12) } else if (r.deskAsk) { w.dk = r.deskAsk; w.html = undefined } else if (r.job) { w.job = r.job.id; w.jt = r.job.title; w.html = undefined; segPick = false; navigator.vibrate?.(12) } else if (r.list) w.html = listHtml(r.list); else { const t = r.say ?? r.why ?? 'That did not work.'; if (t.length < 170 && !t.includes('\n')) { w.html = esc(t); w.k = /\?\s*$/.test(t) || !r.ok ? 'q' : 'c' } else w.html = md(t) }
   if (spoken && localStorage.getItem('cx.speak') !== '0' && 'speechSynthesis' in window) { const t = (r.deskGo ? 'Started on your screen.' : r.deskAsk ? 'Press Start to work the screen.' : r.job ? r.job.title + (needs(r.job) ? '. It waits for your press.' : '. Started.') : r.list ? r.list.title : r.say ?? r.why ?? '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').slice(0, 420); if (t) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)) } }
@@ -544,6 +556,7 @@ export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: s
   $('[data-pgx]').addEventListener('click', () => { pgName = ''; $('#pg').hidden = true }); $('[data-pgr]').addEventListener('click', () => void openPage(pgName, true))
   $('[data-prx]').addEventListener('click', () => { if (prPlan && !prDone) { prPlan = null; prMsg = ''; drawPr() } else closePr() }); $('[data-prr]').addEventListener('click', () => { if (prId && !prPlan) void openPr(prId, true) })
   $('#prd').addEventListener('click', prClick)
+  $('#prd').addEventListener('input', (e) => { const x = (e.target as HTMLElement).closest<HTMLTextAreaElement>('[data-cmtext]'); if (x) cmText = x.value })
   $('#pg').addEventListener('click', prsClick)
   $('#pg').addEventListener('input', (e) => { const q = (e.target as HTMLElement).closest<HTMLInputElement>('#plq'); if (!q) return; prsQ = q.value; prsMax = 40; drawPrs(true) })
   backLayers()

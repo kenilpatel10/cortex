@@ -4,6 +4,7 @@
  * It is drawn in two places: narrow in the pull request drawer (with its own tabs), and wide on the Reviews screen (which owns the tabs and adds an Overview).
  * Nothing is written to Azure except on a press: Post (after a screen that shows exactly what goes out), Reply, and Resolve.
  */
+import { pload } from './pload'
 import { esc } from './dom'
 import { li } from './lucide'
 import { postJson } from '../core/http'
@@ -121,7 +122,7 @@ function ai(id: string): string {
 // ---- the change itself, file by file. A click on a line opens a box to write a comment there; what you write is a draft until you post it ----
 function changes(id: string, wide = false): string {
   const s = of(id), dis = s.busy ? ' disabled' : '', mine = (s.rv?.last?.findings ?? []).filter((f) => f.mine && f.sev === 'COMMENT')
-  if (s.ch === undefined) return `<div class="rvload">${li('refresh', 14)}Reading the change from Azure DevOps…</div>${sk(3, 'file')}${sk(8, 'diff')}`
+  if (s.ch === undefined) return `<div class="rvload">${pload('Reading the change from Azure DevOps…', 'sm')}</div>${sk(3, 'file')}${sk(8, 'diff')}`
   if (!s.ch) return blank('error', 'The change could not be read', s.chErr || 'Azure DevOps did not answer.', '<button class="act" data-rvdo="rechanges">Try again</button>')
   if (!s.ch.files.length) return blank('none', 'Nothing to show as text', s.ch.left.length ? 'Only built, binary or very large files changed. Open the pull request in Azure to see them.' : 'This pull request changes no file.')
   const box = (key: string, what: string) => s.at2 === key ? `<div class="rvbox"><textarea data-rvdraft rows="3" placeholder="${esc(what)}">${esc(s.draft)}</textarea><div class="acts"><button class="act pri" data-rvdo="note"${dis}>${s.busy === 'note' ? 'Adding…' : 'Add comment'}</button>${key === ':0' ? '' : `<button class="act" data-rvdo="priv" title="For yourself. Kept on this computer and never posted.">${li('lock', 13)}Private note</button>`}<button class="act" data-rvdo="nonote">Cancel</button><small>A comment is kept as a draft and goes to Azure when you post.</small></div></div>` : ''
@@ -145,7 +146,7 @@ function changes(id: string, wide = false): string {
   const groups: [string, FileCh[]][] = s.grp === 'layer' ? LAYERS.map((n): [string, FileCh[]] => [n, list.filter((f) => layerOf(f.path) === n)]).filter(([, l]) => l.length) : s.grp === 'commit' && s.cf ? byCommit().filter(([, l]) => l.length) : [['', list]], pct = Math.round(seenN / (s.ch.files.length || 1) * 100)
   const tree = wide ? `<aside class="rvtree">${find}<div class="rvopts"><label title="Only files with a finding, a comment of yours or a private note"><input type="checkbox" data-rvopt="withNotes"${s.withNotes ? ' checked' : ''}>With notes</label><label title="Leave the test files out of the list"><input type="checkbox" data-rvopt="hideTests"${s.hideTests ? ' checked' : ''}${tests ? '' : ' disabled'}>Hide tests${tests ? `<em>${tests}</em>` : ''}</label></div>
       <div class="rvprog" title="Files you ticked as viewed"><span>${seenN} of ${s.ch.files.length} viewed</span><b>${pct}%</b><i><u style="width:${pct}%"></u></i></div>
-      <div class="rvseg sm"><button class="${s.grp === 'flat' ? 'on' : ''}" data-rvgrp="flat">Files</button><button class="${s.grp === 'layer' ? 'on' : ''}" data-rvgrp="layer" title="Screens first, then what they stand on, the tests last">Layer</button><button class="${s.grp === 'commit' ? 'on' : ''}" data-rvgrp="commit" title="The files under the commit that changed them last, newest commit first">Commit</button></div>${s.grp === 'commit' && !s.cf ? `<p>${s.cf === null ? 'The commits could not be read from Azure DevOps.' : 'Reading the commits…'}</p>` : ''}
+      <div class="rvseg sm"><button class="${s.grp === 'flat' ? 'on' : ''}" data-rvgrp="flat">Files</button><button class="${s.grp === 'layer' ? 'on' : ''}" data-rvgrp="layer" title="Screens first, then what they stand on, the tests last">Layer</button><button class="${s.grp === 'commit' ? 'on' : ''}" data-rvgrp="commit" title="The files under the commit that changed them last, newest commit first">Commit</button></div>${s.grp === 'commit' && !s.cf ? `<p>${s.cf === null ? 'The commits could not be read from Azure DevOps.' : pload('Reading the commits…', 'xs')}</p>` : ''}
       ${groups.map(([n, l]) => `${n ? `<h6 title="${esc(n)}"><span>${esc(n)}</span><em>${l.filter((f) => s.seen.has(f.path)).length}/${l.length}</em></h6>` : ''}<ul>${l.map(item).join('')}</ul>`).join('') || '<p>No file matches.</p>'}</aside>` : ''
   const unread = s.ch.files.some((f) => pass(s, f) && !s.seen.has(f.path))
   return `${wide ? `<div class="rvsplit">${tree}<div class="rvpane">` : ''}<div class="rvtool">${wide ? '' : find}<span class="tot">${list.length === s.ch.files.length ? `${list.length} file${list.length === 1 ? '' : 's'}` : `Showing ${list.length} of ${s.ch.files.length} files`}<b class="add">+${tot('added')}</b><b class="del">−${tot('removed')}</b>${!wide && seenN ? `<em>${seenN} viewed</em>` : ''}</span>

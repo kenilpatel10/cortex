@@ -1,3 +1,4 @@
+import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { avatar } from '../ui/avatar'
 import { store } from '../core/store'
@@ -27,7 +28,7 @@ register({
       let n = 0; return defs.map(([t, ic, tone, f]) => { const a = list.filter(f); const nm = names(); return a.length ? `<section class="tdgrp ${tone}"><h4>${li(ic, 14)}${t}<span>${a.length}</span></h4>${tone === 'bad' ? `<div class="tdchips">${a.map(({ u }) => { const pid = nm.get(u.name.toLowerCase().replace(/[^a-z]/g, '')); return `<button class="tdchip" ${pid ? `data-p="${esc(pid)}"` : 'disabled'} title="${esc(u.name)} has nothing in Cadence for this day">${avatar(u.name, 22)}<b>${esc(u.name)}</b><small>${esc(u.team ?? '')}</small></button>` }).join('')}</div>` : `<div class="tdg">${a.map((x) => card(x, n++)).join('')}</div>`}</section>` : '' }).join('')
     }
     const draw = () => {
-      if (!t) { patch(el, '<header><h2>Team Day</h2></header><p>Loading from Cadence…</p>'); return }
+      if (!t) { patch(el, `<header><h2>Team Day</h2></header>${pload('Reading the team’s day from Cadence…', 'lg', { fill: true })}`); return }
       if (!t.ok) { patch(el, `<header><h2>Team Day</h2></header><p class="cnone">${esc(t.error || 'Cadence is not connected.')} Open My Day to reconnect.</p>`); return }
       const unread = t.users.filter((u) => !u.self && u.readable === false), all = t.users.filter((u) => !u.self && u.readable !== false).map((u) => ({ u, s: sum(u) })), none = all.filter((x) => x.s.state === 'none'), over = all.filter((x) => x.s.state === 'over'), unp = all.filter((x) => x.s.unplanned > 0), planned = all.filter((x) => x.s.count)
       const hrs = planned.reduce((a, x) => a + x.s.planned, 0)

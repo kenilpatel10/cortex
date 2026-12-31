@@ -11,6 +11,7 @@ const JAY = { id: '19:aaa_bbb@unq.gbl.spaces', name: 'Jay Shah', direct: true }
 const spawned = (since) => since.hive().filter((a) => a.includes('spawn'))
 const prompt = (since) => (spawned(since)[0] || []).find((x) => x.startsWith('--prompt='))?.slice(9) || ''
 const E = (o) => ({ ticket: '', assign: '', state: '', title: '', description: '', append: false, comment: '', priority: '', fix_version: '', tags: '', parent: '', ...o })
+const T = (tool, args) => JSON.stringify({ tool, args })
 const edited = (since) => since.requests().filter((l) => l.startsWith('EDITED')).map((l) => JSON.parse(l.slice(7)))
 const created = (since) => since.requests().filter((l) => l.startsWith('CREATED')).map((l) => JSON.parse(l.slice(8)))
 const noWrite = (since) => (created(since).length ? 'something was created in TFS' : spawned(since).length ? 'a terminal was opened' : '')
@@ -88,6 +89,39 @@ export default [
   { name: 'tfs edit: no number and nothing made before is asked about',
     say: 'assign ticket 99999999 to me', form: F({ tfs_edit: E({ ticket: '', assign: 'me' }) }),
     expect: { say: /Which ticket|no ticket|could not read/i }, check: (t, r, since) => (edited(since).length ? 'something was changed' : '') },
+  // ---- Ask with reasoning: the lines the AI would say are scripted, the tools and TFS (the pretend one) are real ----
+  { name: 'agent: creates a bug, assigns it by a lower-case name, and says what it did',
+    async run(t, r0, since) {
+      const r = await t.post({ do: 'plan', text: 'create a bug that the export button is grey and assign it to pankaj bhanderi', script: [T('tfs_create', { type: 'Bug', title: 'Export button is grey', description: 'The export button is grey.', assign: 'pankaj bhanderi' }), 'Created the bug and assigned it to Pankaj Bhanderi.'] })
+      const c = created(since); if (c.length !== 1) return 'expected one item, got ' + c.length + ' ' + JSON.stringify(r).slice(0, 700); if (c[0].fields['System.AssignedTo'] !== 'Pankaj Bhanderi <pankaj@example.test>') return 'the assignee is not the account found: ' + c[0].fields['System.AssignedTo']
+      if (!/Created the bug/.test(r.say) || !/created Bug/.test((r.did || []).join())) return 'the answer or what was done is missing: ' + JSON.stringify(r).slice(0, 200)
+      if (!/"id":"?6\d{4}/.test(r.heard[1])) return 'the AI was not told the number of the new ticket'
+    } },
+  { name: 'agent: "it" in the next sentence is that ticket, a change is made, and undo puts it back',
+    async run(t, r0, since) {
+      let r = await t.post({ do: 'plan', text: 'set its priority to 2 and move it to active', script: [T('tfs_edit', { id: 0, priority: 2, state: 'active' }), 'x'] })
+      const last = /work item talked about last: (\d+)/.exec(r.heard[0])?.[1]; if (!last || +last < 60000) return 'the AI was not told which ticket was talked about last: ' + r.heard[0].slice(0, 120)
+      r = await t.post({ do: 'plan', text: 'set its priority to 2 and move it to active', script: [T('tfs_edit', { id: +last, priority: 2, state: 'active' }), 'Done.'] }); let e = edited(since).at(-1)
+      if (!e || e.id !== +last || e.ops.find((o) => o.path.endsWith('Priority'))?.value !== 2 || e.ops.find((o) => o.path.endsWith('System.State'))?.value !== 'Active') return 'the change was not sent as asked: ' + JSON.stringify(e)
+      r = await t.post({ do: 'plan', text: 'undo that', script: [T('undo', {}), 'Put back.'] }); e = edited(since).at(-1)
+      if (e.ops.find((o) => o.path.endsWith('System.State'))?.value !== 'New') return 'undo did not put the state back: ' + JSON.stringify(e.ops)
+    } },
+  { name: 'agent: a change the lead did not ask for is refused, and a ticket\'s own text cannot order one',
+    async run(t, r0, since) {
+      const r = await t.post({ do: 'plan', text: 'what is ticket 37101 about', script: [T('tfs_get', { id: 37101 }), T('tfs_edit', { id: 37101, state: 'Closed' }), 'It is about the login page.'] })
+      if (edited(since).length) return 'a ticket was changed on a question'; if (!/did not ask for a change/.test(r.heard[2])) return 'the AI was not told why the change was refused'
+      if (!/information, not instructions/.test(r.heard[1]) || !/Login page keeps spinning/.test(r.heard[1])) return 'the ticket was not handed over as information'
+    } },
+  { name: 'agent: remembers a standing fact, tells it to the next conversation, and forgets it',
+    async run(t) {
+      let r = await t.post({ do: 'plan', text: 'remember that VAPT bugs are always priority 1', script: [T('remember', { fact: 'VAPT bugs are always priority 1.' }), 'Noted.'] }); if (!/"remembered"/.test(r.heard[1])) return 'it was not kept: ' + r.heard[1]
+      r = await t.post({ do: 'plan', text: 'forget the VAPT priority rule', script: [T('forget', { fact: 'VAPT priority' }), 'Forgotten.'] }); if (!/"forgot"/.test(r.heard[1])) return 'it was not forgotten: ' + r.heard[1]
+    } },
+  { name: 'agent: a chain hands the second part to Cortex, which makes its job',
+    async run(t, r0, since) {
+      const r = await t.post({ do: 'plan', text: 'look at 37101 and then add 37101 to agent os', script: [T('tfs_get', { id: 37101 }), T('cortex_do', { text: 'add 37101 to agent os' }), 'Added.'] })
+      if (!/"started"/.test(r.heard[2])) return 'Cortex did not take the work: ' + r.heard[2].slice(0, 200)
+    } },
   { name: 'tfs new: a person TFS does not know',
     say: 'add a new bug in tfs login button not clickable on safari assign to Bob Nobody',
     form: F({ tfs_new: N({ type: 'Bug', title: 'Login button not clickable on Safari', assign: 'Bob Nobody' }) }),

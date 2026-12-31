@@ -93,13 +93,31 @@ async function tfsSelf(a) { if (!tfsMe) { const org = a.base.replace(/\/[^/]+$/,
 const sameWord = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '')
 /** Change one work item in TFS, as you: who has it, its state, title, text, priority, fix version, tags, parent, and a comment. check: TFS only says whether it would take it.
  *  `ch`: { assign, state, title, description, append, comment, priority, fixVersion, tags, parent }. Only what is filled is touched. */
-export async function tfsEdit(id, ch, check) {
+/** The full path of a sprint or an area said by its name, as TFS needs it. */
+async function tfsNode(a, kind, name) {
+  const want = sameWord(name), r = await a.call('GET', `/_apis/wit/classificationnodes/${kind}?$depth=8&api-version=5.0`).catch(() => null); if (r?.status !== 200) return { value: String(name) }
+  const all = [], walk = (n, p) => { const here = p ? p + '\\' + n.name : n.name; all.push({ name: n.name, path: here }); for (const c of n.children || []) walk(c, here) }; walk(JSON.parse(r.body), '')
+  const hit = all.filter((n) => sameWord(n.path) === want || sameWord(n.name) === want), near = hit.length ? hit : all.filter((n) => want.length > 2 && sameWord(n.name).includes(want))
+  return near.length === 1 ? { value: near[0].path } : near.length > 1 ? { error: `More than one ${kind === 'iterations' ? 'sprint' : 'area'} fits "${String(name).slice(0, 40)}": ${near.slice(0, 6).map((n) => n.path).join(', ')}.` } : { error: `There is no ${kind === 'iterations' ? 'sprint' : 'area'} called "${String(name).slice(0, 40)}". There are: ${all.slice(-12).map((n) => n.name).join(', ')}.` }
+}
+/** Take away a work item that was created by mistake. TFS keeps it in its recycle bin. */
+export async function tfsDrop(id) {
+  if (!/^\d{1,7}$/.test(String(id || ''))) return { ok: false, error: 'Which ticket?' }; const a = await tfsApi(); if (a.error) return { ok: false, error: a.error }
+  try { const r = await a.call('DELETE', `/_apis/wit/workitems/${id}?api-version=5.0`); TFSQ.clear(); return r.status === 200 ? { ok: true } : { ok: false, error: [401, 403].includes(r.status) ? 'TFS did not let me remove it: your token or role may not delete work items. Close it in TFS instead.' : `TFS did not remove ticket ${id} (${r.status}).` } } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
+}
+export async function tfsEdit(id, ch, check, raw) {
   if (!/^\d{1,7}$/.test(String(id || ''))) return { ok: false, error: 'Which ticket? Give me its number.' }
   const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot change items. Add one in Setup, Connections, TFS work items.' : a.error }
   try {
     const g = await a.call('GET', `/_apis/wit/workitems/${id}?$expand=relations&api-version=5.0`); if (g.status !== 200) return { ok: false, error: g.status === 404 ? `There is no ticket ${id} in TFS.` : `I could not read ticket ${id} in TFS.` }
     const it = JSON.parse(g.body), F = it.fields || {}, type = String(F['System.WorkItemType'] || 'item'), ops = [], did = [], set = (k, v) => ops.push({ op: 'add', path: '/fields/' + k, value: v }), now = (k) => { const v = F[k]; return v && typeof v === 'object' ? String(v.displayName || '') : String(v ?? '') }
+    const was = {}, own = (k) => { const v = F[k]; return v && typeof v === 'object' ? (v.uniqueName ? `${v.displayName} <${v.uniqueName}>` : String(v.displayName || '')) : String(v ?? '') }
+    if (raw) { const M = { assign: 'System.AssignedTo', state: 'System.State', title: 'System.Title', priority: 'Microsoft.VSTS.Common.Priority', fixVersion: 'Custom.FixVersion', tags: 'System.Tags', sprint: 'System.IterationPath', area: 'System.AreaPath' }
+      for (const [k, f] of Object.entries(M)) if (k in ch) { set(f, k === 'priority' ? Number(ch[k]) || '' : ch[k]); did.push(k === 'assign' ? 'assigned to ' + (String(ch[k]).replace(/ <.*/, '') || 'nobody') : `${k === 'fixVersion' ? 'fix version' : k} ${String(ch[k]).slice(0, 60) || 'empty'}`) }
+      if ('descHtml' in ch) { set(ch.descKey || 'System.Description', ch.descHtml); did.push('its earlier description') } }
+    else {
     if (ch.assign) {
+      was.assign = own('System.AssignedTo')
       if (/^(nobody|no one|none|unassign(ed)?|remove)$/i.test(ch.assign)) { set('System.AssignedTo', ''); did.push('Take it away from ' + (now('System.AssignedTo') || 'whoever has it')) }
       else if (ch.assign === 'me') { const me = await tfsSelf(a); if (!me) return { ok: false, error: 'I could not find out who you are in TFS.' }; set('System.AssignedTo', me); did.push('Assign it to you') }
       else { const w = await tfsWho(a, ch.assign); if (w.error) return { ok: false, error: w.error }; set('System.AssignedTo', w.value); did.push('Assign it to ' + w.name) }
@@ -109,23 +127,25 @@ export async function tfsEdit(id, ch, check) {
       const want = sameWord(ch.state), ALIAS = { done: ['closed', 'done', 'resolved'], close: ['closed', 'done'], closed: ['closed', 'done'], finish: ['closed', 'done'], finished: ['closed', 'done'], complete: ['closed', 'done'], completed: ['closed', 'done'], resolve: ['resolved', 'closed'], fixed: ['resolved', 'closed'], start: ['active', 'inprogress', 'doing', 'committed'], started: ['active', 'inprogress', 'doing'], open: ['active', 'new', 'todo', 'open'], reopen: ['active', 'new', 'todo', 'reopened'], inprogress: ['inprogress', 'active', 'doing'], todo: ['todo', 'new'] }
       const st = all.find((x) => sameWord(x) === want) || (ALIAS[want] || []).map((n) => all.find((x) => sameWord(x) === n)).find(Boolean) || all.find((x) => want.length > 2 && (sameWord(x).includes(want) || want.includes(sameWord(x)))) || (all.length ? '' : String(ch.state).slice(0, 40))
       if (!st) return { ok: false, error: `A ${type} has no state called "${String(ch.state).slice(0, 40)}". It has: ${all.join(', ')}.` }
-      if (st !== now('System.State')) { set('System.State', st); did.push(`Move it from ${now('System.State') || 'its state'} to ${st}`) }
+      if (st !== now('System.State')) { was.state = now('System.State'); set('System.State', st); did.push(`Move it from ${now('System.State') || 'its state'} to ${st}`) }
     }
-    if (ch.title) { set('System.Title', String(ch.title).slice(0, 250)); did.push(`Rename it to "${String(ch.title).slice(0, 120)}"`) }
+    if (ch.title) { was.title = now('System.Title'); set('System.Title', String(ch.title).slice(0, 250)); did.push(`Rename it to "${String(ch.title).slice(0, 120)}"`) }
     if (ch.description) {
       const add = html(String(ch.description).slice(0, 8000)), key = /bug/i.test(type) && F['Microsoft.VSTS.TCM.ReproSteps'] != null && !F['System.Description'] ? 'Microsoft.VSTS.TCM.ReproSteps' : 'System.Description', old = String(F[key] || '')
-      set(key, ch.append && old ? old + '<div><br></div>' + add : add); if (/bug/i.test(type) && key === 'System.Description' && !ch.append) set('Microsoft.VSTS.TCM.ReproSteps', add); did.push(ch.append && old ? 'Add to its description' : old ? 'Replace its description' : 'Write its description')
+      was.descHtml = old; was.descKey = key; set(key, ch.append && old ? old + '<div><br></div>' + add : add); if (/bug/i.test(type) && key === 'System.Description' && !ch.append) set('Microsoft.VSTS.TCM.ReproSteps', add); did.push(ch.append && old ? 'Add to its description' : old ? 'Replace its description' : 'Write its description')
     }
-    if (/^[1-4]$/.test(String(ch.priority || ''))) { set('Microsoft.VSTS.Common.Priority', Number(ch.priority)); did.push('Set priority ' + ch.priority) }
-    if (/^\d{1,2}(\.\d{1,3}){1,3}$/.test(ch.fixVersion || '')) { set('Custom.FixVersion', ch.fixVersion); did.push('Set fix version ' + ch.fixVersion) }
-    if (ch.tags) { const have = now('System.Tags').split(';').map((x) => x.trim()).filter(Boolean), more = String(ch.tags).split(/[;,]/).map((x) => x.trim().slice(0, 40)).filter((x) => x && !have.some((h) => h.toLowerCase() === x.toLowerCase())); if (more.length) { set('System.Tags', [...have, ...more].join('; ')); did.push('Add the tag' + (more.length > 1 ? 's ' : ' ') + more.join(', ')) } }
+    if (/^[1-4]$/.test(String(ch.priority || ''))) { was.priority = now('Microsoft.VSTS.Common.Priority'); set('Microsoft.VSTS.Common.Priority', Number(ch.priority)); did.push('Set priority ' + ch.priority) }
+    if (/^\d{1,2}(\.\d{1,3}){1,3}$/.test(ch.fixVersion || '')) { was.fixVersion = now('Custom.FixVersion'); set('Custom.FixVersion', ch.fixVersion); did.push('Set fix version ' + ch.fixVersion) }
+    if (ch.tags) { const have = now('System.Tags').split(';').map((x) => x.trim()).filter(Boolean), more = String(ch.tags).split(/[;,]/).map((x) => x.trim().slice(0, 40)).filter((x) => x && !have.some((h) => h.toLowerCase() === x.toLowerCase())); if (more.length) { was.tags = now('System.Tags'); set('System.Tags', [...have, ...more].join('; ')); did.push('Add the tag' + (more.length > 1 ? 's ' : ' ') + more.join(', ')) } }
     if (/^\d{1,7}$/.test(ch.parent || '')) {
       if ((it.relations || []).some((r) => r.rel === 'System.LinkTypes.Hierarchy-Reverse')) return { ok: false, error: `Ticket ${id} already has a parent. Take that link away in TFS first.` }
       const p = await a.call('GET', `/_apis/wit/workitems/${ch.parent}?fields=System.Title&api-version=5.0`); if (p.status !== 200) return { ok: false, error: `I could not read ticket ${ch.parent} to put this one under it.` }
       ops.push({ op: 'add', path: '/relations/-', value: { rel: 'System.LinkTypes.Hierarchy-Reverse', url: `${a.base}/_apis/wit/workItems/${ch.parent}` } }); did.push(`Put it under ${ch.parent}`)
     }
+    for (const [k, kind, f, word] of [['sprint', 'iterations', 'System.IterationPath', 'sprint'], ['area', 'areas', 'System.AreaPath', 'area']]) if (ch[k]) { const n = await tfsNode(a, kind, ch[k]); if (n.error) return { ok: false, error: n.error }; if (n.value !== now(f)) { was[k] = now(f); set(f, n.value); did.push(`Move it to ${word} ${n.value.split('\\').pop()}`) } }
     if (ch.comment) { set('System.History', html(String(ch.comment).slice(0, 4000))); did.push('Add a comment') }
-    const head = { id: String(id), type, title: String(F['System.Title'] || '').slice(0, 250), url: `${a.base}/_workitems/edit/${id}` }
+    }
+    const head = { id: String(id), type, title: String(F['System.Title'] || '').slice(0, 250), url: `${a.base}/_workitems/edit/${id}`, before: was }
     if (!ops.length) return { ok: false, error: did.length ? '' : `Nothing to change on ${type} ${id}: it is already like that.` }
     const r = await a.call('PATCH', `/_apis/wit/workitems/${id}?api-version=5.0${check ? '&validateOnly=true' : ''}`, ops, 'application/json-patch+json'); let j = null; try { j = JSON.parse(r.body) } catch {}
     if (r.status === 200 && j) { if (!check) TFSQ.clear(); return { ok: true, checked: !!check, did, ...head, state: j.fields?.['System.State'] || now('System.State') } }
@@ -144,7 +164,7 @@ export async function tfsRead(id) {
     if (g.status !== 200) return { ok: false, error: g.status === 404 ? `There is no ticket ${id}.` : `Ticket ${id} could not be read (${g.status}).` }
     const it = JSON.parse(g.body), F = it.fields || {}, rel = (k) => (it.relations || []).filter((r) => r.rel === k).map((r) => +String(r.url).split('/').pop()).filter(Boolean); let comments = []
     try { comments = (JSON.parse(c.body).comments || []).map((x) => ({ by: who(x.createdBy), at: String(x.createdDate || '').slice(0, 10), text: plain(x.text).slice(0, 500) })) } catch {}
-    return { ok: true, item: { ...line(id, F), area: F['System.AreaPath'], sprint: F['System.IterationPath'], tags: F['System.Tags'] || '', createdBy: who(F['System.CreatedBy']), created: String(F['System.CreatedDate'] || '').slice(0, 10), description: plain(F['System.Description'] || F['Microsoft.VSTS.TCM.ReproSteps']).slice(0, 2500), parent: rel('System.LinkTypes.Hierarchy-Reverse')[0] || null, children: rel('System.LinkTypes.Hierarchy-Forward').slice(0, 30), url: `${a.base}/_workitems/edit/${id}`, comments } }
+    return { ok: true, item: { ...line(id, F), url: `${a.base}/_workitems/edit/${id}`, area: F['System.AreaPath'], sprint: F['System.IterationPath'], tags: F['System.Tags'] || '', createdBy: who(F['System.CreatedBy']), created: String(F['System.CreatedDate'] || '').slice(0, 10), description: plain(F['System.Description'] || F['Microsoft.VSTS.TCM.ReproSteps']).slice(0, 2500), parent: rel('System.LinkTypes.Hierarchy-Reverse')[0] || null, children: rel('System.LinkTypes.Hierarchy-Forward').slice(0, 30), url: `${a.base}/_workitems/edit/${id}`, comments } }
   } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
 }
 /** Work items that fit: words in the title, who has them, state, kind, fix version. Newest change first. Only reads. */
@@ -163,7 +183,7 @@ export async function tfsFind(q) {
     const ids = (JSON.parse(r.body).workItems || []).map((x) => x.id), top = Math.min(40, Math.max(1, +q.top || 20)); if (!ids.length) return { ok: true, total: 0, items: [] }
     const FL = 'System.Title,System.WorkItemType,System.State,System.AssignedTo,Microsoft.VSTS.Common.Priority,System.ChangedDate,Custom.FixVersion', read = (f) => a.call('GET', `/_apis/wit/workitems?ids=${ids.slice(0, top).join(',')}&fields=${f}&errorPolicy=omit&api-version=5.0`)
     let g = await read(FL); if (g.status === 400) g = await read(FL.replace(',Custom.FixVersion', '')) // a project without the fix version field still lists its items
-    return { ok: true, total: ids.length, items: g.status === 200 ? (JSON.parse(g.body).value || []).map((x) => line(x.id, x.fields || {})) : [] }
+    return { ok: true, total: ids.length, items: g.status === 200 ? (JSON.parse(g.body).value || []).map((x) => ({ ...line(x.id, x.fields || {}), url: `${a.base}/_workitems/edit/${x.id}` })) : [] }
   } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
 }
 /** Every /api/tfs/... request. All of them only read. */
