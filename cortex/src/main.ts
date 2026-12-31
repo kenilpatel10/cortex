@@ -46,6 +46,7 @@ import { startPhone } from './core/phone'
 import { mountHub } from './ui/hub'
 import { startTeams } from './core/teams'
 import { mountIsle } from './ui/isle'
+import { mountHover } from './ui/hover'
 import { fullFor, mountEdges } from './ui/edges'
 import { mountJobs } from './ui/jobs'
 import { pullLimits } from './core/claude'
@@ -95,7 +96,7 @@ let showTk = 0
 async function show(id: string) {
   // a newer call wins: an older one still waiting (the dive out, the intro) must not mount its screen on top afterwards
   const tk = ++showTk
-  // a screen that is parked, or a 3D screen switched off in Preferences, is never drawn: whatever asked for it gets the screen that stands in
+  // a screen that is parked, or a 3D screen switched off in Settings, is never drawn: whatever asked for it gets the screen that stands in
   const park = getView(id); if (park?.parked) id = park.parked; else if (off3d(id)) id = 'brain'
   const want = getView(id); if (want?.needs && !want.needs.every(hasCap)) id = 'brain' // its program is not on this computer
   const asked = getView(id), def = (asked && !(asked.fallback && engine) ? asked : engine ? getView('brain') : getView('classic'))!
@@ -117,7 +118,7 @@ async function show(id: string) {
 /** One flat row of screens: icons, with the name shown on the one you are in. Keys: 1–8, or G then a letter. */
 const GO_KEY: Record<string, string> = Object.fromEntries(GO.map(([k, v]) => [v, k.toUpperCase()]))
 const tabs = views().filter((v) => !v.fallback && !v.parked)
-/** A 3D screen the person switched off in Preferences. */
+/** A 3D screen the person switched off in Settings. */
 function off3d(id: string) { return !!getView(id)?.own3d && (store.get('settings').hide ?? []).includes(id) }
 /** The screens in the navigation right now, in order: this is what the number keys count. */
 const shownTabs = () => tabs.filter((v) => !gated(v) && !off3d(v.id))
@@ -133,22 +134,23 @@ function paintTabs() {
 // A screen whose program is missing on this computer (Terminals, Works without Hivemind) is taken out of the dock, and leaving it on lands you back on Brain.
 const gated = (v: { needs?: ('hive' | 'claude')[] }) => !!(v.needs && !v.needs.every(hasCap))
 onCaps(paintTabs)
-// Shortcuts: one quiet icon at the top right.
-const helpTop = h('button', 'helptop', icon('help')); helpTop.title = 'Keyboard shortcuts (?)'; helpTop.setAttribute('aria-label', 'Keyboard shortcuts'); helpTop.onclick = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true })); app.appendChild(helpTop)
+// At the foot of the navigation: Settings and the shortcuts. They are not screens, so the number keys pass them by.
+{ const foot = (cls: string, ic: string, name: string, key: string, run: () => void) => { const b = h('button', 'tab ' + cls, `${icon(ic)}<span>${name}</span>`); b.title = `${name} ( ${key} )`; b.setAttribute('aria-label', name); b.onclick = run; dock.append(b) }; dock.append(h('i', 'dsep')); foot('preftop', 'settings', 'Settings', ',', () => dispatchEvent(new CustomEvent('cortex:prefs'))); foot('helptop', 'help', 'Shortcuts', '?', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))) }
 // A number on Triage: how many of your tickets nobody has started.
 onTriage(() => { const n = myItems().filter(isOpen).length, e = dock.querySelector<HTMLElement>('button[data-v=triage] em'); if (e) { e.textContent = String(n); e.hidden = !n } })
 addEventListener('keydown', (e) => { const n = Number(e.key), v = shownTabs()[n - 1]; if (v && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && (e.target.matches('input,textarea,select') || e.target.isContentEditable))) void show(v.id) })
-/** The first dock tab is the home screen: it takes the name and icon of the layout chosen in Preferences. */
+/** The first dock tab is the home screen: it takes the name and icon of the layout chosen in Settings. */
 function paintHome() { const b = dock.querySelector<HTMLElement>('button[data-v=brain]'), lean = store.get('settings').home === 'lean'; if (!b) return; const name = lean ? 'Home' : 'Brain'; b.innerHTML = `${icon(lean ? 'grid' : 'brain')}<span>${name}</span><em hidden></em>`; b.setAttribute('aria-label', name); b.title = `${name} · 1` }
 paintHome(); paintTabs()
 mountPair(app)
 mountSetup(app)
-mountPrefs(app, (key, s) => {
-  if (key === 'anim') { engine?.setAnimLevel(s.anim); return }
-  if (key === 'hide') return paintTabs()
-  if (key === 'bars' || key === 'side') return fullFor()
-  paintHome(); paintTabs(); void show('brain')
+mountPrefs((keys) => {
+  if (keys.includes('anim')) engine?.setAnimLevel(store.get('settings').anim)
+  if (keys.includes('hide')) paintTabs()
+  if (keys.includes('bars') || keys.includes('side')) fullFor()
+  if (keys.includes('home')) { paintHome(); paintTabs(); void show('brain') }
 })
+mountHover()
 mountKeys(app, (v) => void show(v), () => shownTabs().map((t) => t.id), () => curId)
 mountFront()
 // the team is read once at the start; when it changes in Setup the people list is laid out again
@@ -185,7 +187,7 @@ const paintSync = () => {
   if (o?.source !== 'bridge') { patch(sync, `<i class="${s.state}"></i>${o ? 'sample data' : '…'} · ${s.state}`); sync.title = s.error ?? ''; sync.dataset.a = 'conn'; return }
   const age = o.azureAt ? Date.now() - o.azureAt : Infinity, cls = fresh.running ? 'syncing' : age > 60 * 60000 || !fresh.hubUp && age > 15 * 60000 ? 'error' : age > 10 * 60000 ? 'warn' : 'ok'
   patch(sync, `<i class="${s.state === 'error' ? 'error' : cls}"></i><button class="synctxt" data-a="conn" title="Connections">Azure ${fresh.running ? 'syncing' + (fresh.phase ? ': ' + fresh.phase.toLowerCase().slice(0, 28) : '…') : isFinite(age) ? ageTxt(age) : 'never'}</button><span class="sep">·</span><span title="${fresh.stream === 'live' ? 'Terminals and changes are pushed the moment they happen' : 'Live stream unavailable: checking every minute'}">${fresh.stream === 'live' ? 'terminals live' : 'polling'}</span><button class="syncbtn" data-sync title="${fresh.direct ? 'Read Azure DevOps again now' : fresh.hubUp ? 'Ask Lead Review Hub to sync Azure now' : 'Lead Review Hub is not running on :4317'}" ${fresh.running ? 'disabled' : ''}>↻</button>`)
-  sync.title = cls === 'ok' ? '' : fresh.direct ? (fresh.hubUp ? 'Azure data is getting old. ↻ reads Azure DevOps again now.' : 'Azure DevOps does not answer. Check the address and token in Setup, Connections.') : fresh.hubUp ? 'Azure data is getting old. Lead Review Hub syncs on its own timer; ↻ asks it to sync now.' : 'Lead Review Hub is not running, so Azure data cannot refresh. Start Lead Review Hub again on the computer that runs it.'
+  sync.title = cls === 'ok' ? '' : fresh.direct ? (fresh.hubUp ? 'Azure data is getting old. ↻ reads Azure DevOps again now.' : 'Azure DevOps does not answer. Check the address and token in Settings, Connections.') : fresh.hubUp ? 'Azure data is getting old. Lead Review Hub syncs on its own timer; ↻ asks it to sync now.' : 'Lead Review Hub is not running, so Azure data cannot refresh. Start Lead Review Hub again on the computer that runs it.'
 }
 sync.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-sync]')) { void syncNow().then((r) => { if (!r.ok) { sync.title = r.why ?? ''; paintSync() } }) } })
 onFresh(paintSync)

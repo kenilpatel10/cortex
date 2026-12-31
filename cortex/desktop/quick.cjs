@@ -28,7 +28,7 @@ function watch() {
   if (poll) return; poll = setInterval(() => {
     if (!win || win.isDestroyed() || !win.isVisible()) { clearInterval(poll); poll = null; inside = null; return }
     const p = screen.getCursorScreenPoint(), b = win.getBounds(), on = !!rect && p.x >= b.x + rect.x - 6 && p.x <= b.x + rect.x + rect.w + 6 && p.y >= b.y + rect.y - 2 && p.y <= b.y + rect.y + rect.h + 6
-    if (on !== inside) { inside = on; try { win.setIgnoreMouseEvents(!on) } catch { /* the window is going away */ } }
+    if (on !== inside) { inside = on; win.webContents.send('quick:over', on); try { win.setIgnoreMouseEvents(!on) } catch { /* the window is going away */ } }
   }, 45)
 }
 /** Bring the island up. Pressed again while it is in front, the page decides: put it away, or shrink it if it holds an answer. `voice` starts listening at once. */
@@ -72,6 +72,7 @@ function init(d) {
   ipcMain.on('quick:open', (e, turns) => { if (!mine(e)) return; win.hide(); D.toMain('cortex:ask-full', Array.isArray(turns) ? turns.slice(-6).map((t) => ({ q: String(t?.q ?? '').slice(0, 2000), a: String(t?.a ?? '').slice(0, 12000) })) : []) })
   // Cortex's own window has an island of its own under the notch: while that window is in front the sign steps back, and returns to the notch when you leave Cortex
   const away = (on) => { if (on) { parked = at.stay; if (win && !win.isDestroyed() && win.isVisible() && !win.isFocused()) win.hide() } else if (parked && at.stay) { parked = false; open(false, 'sign') } }
-  return { away, stay: () => at.stay, setStay: (on) => { at.stay = !!on; save(); if (on) open(false, 'sign'); else if (win && !win.isDestroyed() && !win.isFocused()) win.hide() }, sign: () => { if (at.stay) open(false, 'sign') }, open, probe: () => ({ inside, rect }), keys: () => ({ ask: keys.ask ? nice(keys.ask) : '', voice: keys.voice ? nice(keys.voice) : '' }) }
+  const setPlace = (where) => { if (!['top', 'center', 'bottom'].includes(where)) return; at = { ...at, mode: where, x: 0, y: 0 }; save(); if (win && !win.isDestroyed() && win.isVisible()) { place(true); win.webContents.send('quick:lay', lay) } }
+  return { away, place: () => at.mode, setPlace, stay: () => at.stay, setStay: (on) => { at.stay = !!on; save(); if (on) open(false, 'sign'); else if (win && !win.isDestroyed() && !win.isFocused()) win.hide() }, sign: () => { if (at.stay) open(false, 'sign') }, open, probe: () => ({ inside, rect }), keys: () => ({ ask: keys.ask ? nice(keys.ask) : '', voice: keys.voice ? nice(keys.voice) : '' }) }
 }
 module.exports = { init }

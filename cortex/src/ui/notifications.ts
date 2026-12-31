@@ -1,6 +1,6 @@
 import { glowBorder } from './glow'
 import { patch } from './patch'
-import { KIND_LABEL, KIND_OF, askDesktop, clearAll, groups, desktop, desktopState, markRead, notes, onAlert, onNotes, prefs, setPref, unread } from '../core/notify'
+import { KIND_OF, askDesktop, clearAll, groups, desktop, markRead, notes, onAlert, onNotes, prefs, unread } from '../core/notify'
 import type { Group, Kind, Note } from '../core/notify'
 import { store } from '../core/store'
 import { openEntity } from './drawer'
@@ -43,19 +43,17 @@ export function mountNotifications(app: HTMLElement): void {
     if (n.type === 'ci.failed' || n.type === 'pr.vote' || n.type === 'reviewer.added') { const l = (p.votes ?? []).filter((v) => v.vote === 0 && !v.name.includes('[') && v.name !== o.me && (n.type !== 'reviewer.added' || n.title.startsWith(v.name + ' '))); if (n.type !== 'ci.failed' && l.length) return { label: l.length === 1 ? `Nudge ${l[0]!.name.split(' ')[0]}` : `Nudge ${l.length} pending reviewers`, send: () => teamsSend(l.map((v) => ({ name: v.name, text: nudgeText(p, v.name), done: log(`Nudged ${v.name} on #${p.id}`) }))) } }
     return null
   }
-  const badge = () => { const c = unread(openPrs()); document.querySelectorAll<HTMLElement>('[data-bell] .nbadge').forEach((b) => { b.textContent = c > 99 ? '99+' : String(c); b.hidden = !c }) }
+  const badge = () => { const c = unread(openPrs()); document.querySelectorAll<HTMLElement>('[data-bell] .nbadge').forEach((b) => { b.textContent = c > 99 ? '99+' : String(c); b.hidden = !c }); document.documentElement.toggleAttribute('data-news', !!c) }
   const draw = () => {
     badge(); if (panel.hidden) return
-    const p = prefs(), list = groups(openPrs()).filter((g) => !filter || [g.top, ...g.older].some((n) => KIND_OF(n.type) === filter)), dk = desktopState()
+    const list = groups(openPrs()).filter((g) => !filter || [g.top, ...g.older].some((n) => KIND_OF(n.type) === filter))
     const line = (n: Note, cls = '') => `<li class="${n.tone} ${cls}" data-id="${esc(n.id)}" tabindex="0" role="button"><i>${li(ICON[n.type] ?? 'bell', 18)}</i><div><b>${esc(n.title)}</b><span>${esc(n.body)}</span>${cls !== 'nold' && quick(n) ? `<button class="mini tsqn" data-quick="${esc(n.id)}">${esc(quick(n)!.label)}</button>` : ''}</div><time>${ago(n.at)}</time></li>`
     const item = (g: Group) => line(g.top, g.fresh && g.mine ? 'nnew' : '') + (g.older.length ? expanded.has(g.key) ? g.older.map((n) => line(n, 'nold')).join('') + `<li class="nmore"><button data-grp="${esc(g.key)}">Hide earlier</button></li>` : `<li class="nmore"><button data-grp="${esc(g.key)}">${g.older.length} earlier ${g.top.type.startsWith('teams.') ? 'in this chat' : 'on this PR'}</button></li>` : '')
     const part = (title: string, a: Group[]) => (a.length ? `<li class="nhead">${title}<em>${a.length}</em></li>${a.map(item).join('')}` : '')
     patch(panel, `<header><b>Notifications</b><span class="sp"></span>${undoClear ? '<button data-unclear>Undo clear</button>' : list.length ? '<button data-clear title="Empty this list">Clear</button>' : ''}<button data-readall class="ic" title="Mark all read" aria-label="Mark all read">${li('check-all', 16)}</button><button data-x aria-label="Close">${li('x', 15)}</button></header>
       <div class="nfilter">${['', 'teams', 'review', 'mine', 'lead', 'remind'].map((k) => `<button data-f="${k}" aria-pressed="${filter === k}">${({ '': 'All', teams: 'Teams', review: 'Reviews', mine: 'My PRs', lead: 'Lead review', remind: 'Reminders' } as Record<string, string>)[k]}</button>`).join('')}</div>
       <ul>${part('For you', list.filter((g) => g.mine)) + part('Lead Review runs', list.filter((g) => !g.mine)) || '<li class="nempty">Nothing new. New PRs to review, reviewer changes, Lead Review runs and your task reminders show up here.</li>'}</ul>
-      <details class="nset"><summary>What to notify me about</summary>${(Object.keys(KIND_LABEL) as Kind[]).map((k) => `<label><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''}> ${KIND_LABEL[k]}</label>`).join('')}
-        <label><input type="checkbox" data-pref="nudges" ${p.nudges ? 'checked' : ''}> Day nudges (plan, midday check, close day)</label><label><input type="checkbox" data-pref="sound" ${p.sound ? 'checked' : ''}> Chime</label><label><input type="checkbox" data-pref="glow" ${p.glow ? 'checked' : ''}> Glowing screen border</label>
-        <label><input type="checkbox" data-pref="desktop" ${p.desktop ? 'checked' : ''}> Desktop alerts</label>${dk === 'default' ? '<button data-allow>Allow desktop alerts</button>' : dk === 'denied' ? '<small>Desktop alerts are blocked in this window’s settings.</small>' : ''}</details>`)
+      <button class="nsetgo" data-nset>${li('settings', 14)}Notification settings</button>`)
   }
   /** The notch: one pill at the top centre that swells open with the details, holds, then shrinks away. Alerts queue and play one after another. */
   const notch = h('div', 'notch'); notch.setAttribute('role', 'status'); notch.setAttribute('aria-live', 'polite'); app.append(notch)
@@ -100,10 +98,10 @@ export function mountNotifications(app: HTMLElement): void {
 
   panel.addEventListener('click', (e) => {
     const t = e.target as HTMLElement, b = t.closest<HTMLElement>('button'), li = t.closest<HTMLElement>('li[data-id]')
-    if (b) { const d = b.dataset; if ('x' in d) panel.hidden = true; else if ('clear' in d) { undoClear = clearAll(); draw() } else if ('unclear' in d) { undoClear?.(); undoClear = null; draw() } else if (d.quick) { const n = notes().find((x) => x.id === d.quick); if (n) quick(n)?.send() } else if (d.grp) { if (!expanded.delete(d.grp)) expanded.add(d.grp); draw() } else if ('readall' in d) markRead(); else if (d.f !== undefined) { filter = d.f as Kind | ''; draw() } else if ('allow' in d) void askDesktop(); return }
+    if (b) { const d = b.dataset; if ('x' in d) panel.hidden = true; else if ('nset' in d) { panel.hidden = true; dispatchEvent(new CustomEvent('cortex:setup', { detail: 'alerts' })) } else if ('clear' in d) { undoClear = clearAll(); draw() } else if ('unclear' in d) { undoClear?.(); undoClear = null; draw() } else if (d.quick) { const n = notes().find((x) => x.id === d.quick); if (n) quick(n)?.send() } else if (d.grp) { if (!expanded.delete(d.grp)) expanded.add(d.grp); draw() } else if ('readall' in d) markRead(); else if (d.f !== undefined) { filter = d.f as Kind | ''; draw() } else if ('allow' in d) void askDesktop(); return }
     if (li) { const n = notes().find((x) => x.id === li.dataset.id); if (n) go(n) }
   })
-  panel.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.pref) { setPref(t.dataset.pref as never, t.checked); draw() } })
+  addEventListener('cortex:bell', () => { panel.hidden = false; undoClear = null; draw(); setTimeout(() => { if (!panel.hidden) markRead() }, 1200) })
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); panel.hidden = true } else if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('li[data-id]')) { e.preventDefault(); (e.target as HTMLElement).click() } })
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement

@@ -353,7 +353,8 @@ async function ask(text: string) {
   paint()
 }
 const stopSpeech = () => { try { speechSynthesis.cancel() } catch { /* none */ } speaking = false }
-export function open(m: Mode = mode) { mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') void jobDo({ do: 'warm' }); if (m === 'ask') requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
+/** `glance`: it came out under the pointer, so the keyboard stays where it was. */
+export function open(m: Mode = mode, glance = false) { mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') void jobDo({ do: 'warm' }); if (m === 'ask' && !glance) requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
 export function close() { panel.hidden = true; stopSpeech(); pressed() }
 const pressed = () => document.querySelectorAll<HTMLElement>('.isl [data-open]').forEach((b) => b.setAttribute('aria-pressed', String(!panel.hidden && b.dataset.open === mode)))
 

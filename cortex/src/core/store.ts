@@ -1,7 +1,7 @@
 import type { ActivityEvent, OrgSnapshot } from './models'
 
 export type ViewId = string
-export interface Settings { view: ViewId; particles: number; anim: 'full' | 'reduced' | 'off'; accent: string; refreshSec: number; home?: '3d' | 'lean'; /** the notch bar and the navigation on the working screens: slide away (the usual), or stay */ bars?: 'hide' | 'show'; /** where the navigation stands; right when not set */ side?: 'left' | 'right'; /** 3D screens switched off: not in the navigation, never drawn */ hide?: string[] }
+export interface Settings { view: ViewId; particles: number; anim: 'full' | 'reduced' | 'off'; accent: string; refreshSec: number; home?: '3d' | 'lean'; /** the notch bar and the navigation on the working screens: slide away. 'hover' (when not set): the navigation slides away on every screen; 'hide': only on the working screens; 'show': never */ bars?: 'hover' | 'hide' | 'show'; /** where the navigation stands; right when not set */ side?: 'left' | 'right'; /** 3D screens switched off: not in the navigation, never drawn */ hide?: string[]; /** the colours: a base and an accent (core/theme.ts) */ theme?: string; tint?: string; /** the notch opens under the pointer, unless 'off' */ hover?: 'on' | 'off'; hoverMs?: 'quick' | 'normal' | 'slow'; /** what is taken out of the notch: water, teams, brief, ask, voice, bell */ notch?: string[] }
 export interface AppState {
   org: OrgSnapshot | null
   activity: ActivityEvent[]

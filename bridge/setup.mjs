@@ -58,7 +58,7 @@ const CONNS = [
   ...connDefs(), // GitHub, Keka and any file you add
   { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', open: () => ({ label: 'Open Teams in Chrome', url: 'https://teams.microsoft.com' }), fields: [] },
   { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: process.platform === 'darwin' ? 'Needs the DeskDive program beside Cortex. macOS must allow Cortex under Screen & System Audio Recording and under Accessibility (System Settings, Privacy & Security).' : 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
-  { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Its steps are under Setup, Phone.', fields: [] },
+  { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Its steps are under Settings, Phone.', fields: [] },
 ]
 /** Any link from Azure DevOps or TFS, cut down to the address of the project: what comes before the first part that starts with "_". */
 export function azAddress(v) {
@@ -137,7 +137,7 @@ const connById = (id) => CONNS.find((c) => c.id === id)
 export function connectStart(id) {
   const c = connById(id); if (!c || !c.capture) return { ok: false, why: 'That connection cannot be connected from the browser.' }
   const o = typeof c.open === 'function' ? c.open(read(c.id + '.json', {})) : c.open, url = o && o.url
-  if (!url) return { ok: false, why: (o && o.hint) || 'Add its address in Setup first.' }
+  if (!url) return { ok: false, why: (o && o.hint) || 'Add its address in Settings first.' }
   let host; try { host = new URL(url).host } catch { return { ok: false, why: 'Its address is not a web address.' } }
   armed = { id, url, host, token: randId(), field: c.capture.field, at: c.capture.at, born: Date.now() }; lastCookie = ''; delete lastCap[id]
   return { ok: true, url, host }

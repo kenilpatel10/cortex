@@ -11,7 +11,7 @@ const snapshot = () => { try { const sn = JSON.parse(readFileSync(path.join(DIR,
 export async function kekaLeave() {
   if (K.v && Date.now() - K.at < 120000) return K.v
   const keep = (v) => { K.v = v; K.at = Date.now(); return v }, cfg = cfgOf('keka')
-  if (!full(cfg)) { const sn = snapshot(); return keep(sn ? { configured: true, ok: true, snapshot: true, at: sn.at || 0, range: [sn.from, sn.to], leaves: sn.leaves } : { configured: false, ok: false, leaves: [], hint: 'Keka is not connected yet. Add it in Setup, Connections, Keka.' }) }
+  if (!full(cfg)) { const sn = snapshot(); return keep(sn ? { configured: true, ok: true, snapshot: true, at: sn.at || 0, range: [sn.from, sn.to], leaves: sn.leaves } : { configured: false, ok: false, leaves: [], hint: 'Keka is not connected yet. Add it in Settings, Connections, Keka.' }) }
   try {
     if (!K.tok || Date.now() - K.tokAt > 50 * 60000) {
       const r = await fetch('https://login.keka.com/connect/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'kekaapi', scope: 'kekaapi', client_id: cfg.clientId, client_secret: cfg.clientSecret, api_key: cfg.apiKey }), signal: AbortSignal.timeout(8000) })

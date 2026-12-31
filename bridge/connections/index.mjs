@@ -44,7 +44,7 @@ const cache = new Map(), cell = (v) => (typeof v === 'number' || typeof v === 'b
 /** The rows of one list, kept for a minute. Only the columns the list names (and the keys its links use) leave the bridge. */
 export async function connRows(id, listId, fresh = false) {
   const c = find(id), l = c?.lists.find((x) => x.id === listId); if (!l) return { ok: false, error: 'That list is not known.' }
-  const cfg = cfgOf(id); if (!isSet(c, cfg)) return { ok: false, unset: true, error: `${c.name} is not connected yet. Add it in Setup, Connections.` }
+  const cfg = cfgOf(id); if (!isSet(c, cfg)) return { ok: false, unset: true, error: `${c.name} is not connected yet. Add it in Settings, Connections.` }
   const key = id + '/' + listId, had = cache.get(key); if (had && !fresh && Date.now() - had.at < 60000) return had
   try {
     const keys = [...new Set(l.columns.flatMap((x) => [x.k, x.href]).filter(Boolean))], raw = await l.rows(cfg)

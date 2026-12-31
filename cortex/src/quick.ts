@@ -4,6 +4,7 @@ import { postJson } from './core/http'
 import { onEvent } from './core/events'
 import { pload } from './ui/pload'
 import { dictate, type Dictation } from './voice/voice'
+import { followTheme } from './core/theme'
 import { startOrb } from './phone-orb'
 
 interface Step { text: string }
@@ -14,7 +15,7 @@ interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?:
 interface Turn { q: string; a: string; bad?: boolean; job?: Job; gone?: string; wait?: boolean; step?: string; did?: string[]; cards?: Card[]; said?: boolean }
 interface Note { type: string; tone?: string; title: string; body?: string; ask?: string; url?: string }
 interface Lay { at: string; notch: boolean; nh: number; nw: number; stay?: boolean }
-interface Shell { peek(): void; hide(): void; rest(): void; focus(): void; rect(r: { x: number; y: number; w: number; h: number } | null): void; place(where: string): void; open(turns: { q: string; a: string }[]): void; onShow(f: (d: Lay & { voice: boolean; again: boolean; mini: boolean }) => void): void; onLay(f: (d: Lay) => void): void; onBlur(f: () => void): void }
+interface Shell { peek(): void; hide(): void; rest(): void; focus(): void; rect(r: { x: number; y: number; w: number; h: number } | null): void; place(where: string): void; open(turns: { q: string; a: string }[]): void; onShow(f: (d: Lay & { voice: boolean; again: boolean; mini: boolean }) => void): void; onLay(f: (d: Lay) => void): void; onBlur(f: () => void): void; onOver?(f: (on: boolean) => void): void }
 const shell = (window as unknown as { cortexQuick?: Shell }).cortexQuick, $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!
 const stage = $('#stage'), isle = $('#isle'), card = $('#card'), box = $<HTMLInputElement>('#q'), out = $('#out'), micB = $('#mic'), goB = $('#go'), minB = $('#min'), orb = $('#orb'), lv = $('#lv'), fullB = $('#full'), mst = $('#mst'), mdot = $('#mdot'), toast = $('#toast')
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -33,6 +34,7 @@ function md(src: string): string {
   }
   if (code) o.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>'); table(); flush(); return o.join('')
 }
+followTheme()
 let turns: Turn[] = [], busy: AbortController | null = null, ear: Dictation | null = null, spoken = false, tick = 0
 // ---- the island: closed (the notch, or nothing), mini (the small sign) or open. Its size is set here; the stylesheet moves it there
 type State = 'closed' | 'mini' | 'open' | 'note'
@@ -67,7 +69,7 @@ function go(to: State, quiet = false, soft = false) {
   clearTimeout(byeT); const from = state; state = to
   // out of nothing: start from the notch's own shape, then grow
   if (from === 'closed' && to !== 'closed') { state = 'closed'; snap = true; fit(); void isle.offsetWidth; snap = false; fit(); void isle.offsetWidth; state = to; if (to === 'open') brain.intro() }
-  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); shell?.focus(); box.focus() }
+  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); if (!soft) { shell?.focus(); box.focus() } }
   else if (to === 'note') { fit(); if (from === 'closed') burst() }
   else if (to === 'mini') { box.blur(); fit(); if (!soft) shell?.rest() }
   else { fit(); byeT = window.setTimeout(() => { if (state === 'closed') shell?.hide() }, 380) }
@@ -122,7 +124,19 @@ function talk() {
   void mine.done.then((r) => { if (ear !== mine) return; ear = null; lv.style.transform = ''; orb.style.transform = ''; box.classList.remove('hearing', 'settle'); box.placeholder = 'Ask Cortex anything'; const said = (r.text ?? '').trim(); if (r.error) { box.value = ''; turns.push({ q: 'Voice', a: r.error, bad: true }); return paint() } if (!said) { box.value = ''; return paint() } box.value = said; spoken = true; paint(); window.setTimeout(() => void ask(said), 260) })
 }
 const hush = () => { if (ear) { const e = ear; ear = null; e.cancel(); lv.style.transform = ''; orb.style.transform = ''; box.value = ''; box.classList.remove('hearing', 'settle'); box.placeholder = 'Ask Cortex anything' } }
-minB.innerHTML = IC.min; minB.addEventListener('click', (e) => { e.stopPropagation(); go('mini') }); isle.addEventListener('mouseenter', () => { hot = true; if (state === 'mini') fit() }); isle.addEventListener('mouseleave', () => { hot = false; if (state === 'mini') fit() })
+minB.innerHTML = IC.min; minB.addEventListener('click', (e) => { e.stopPropagation(); go('mini') }); 
+// ---- it opens under the pointer: rest on the sign and it comes out (the alerts that wait, or the ask bar), move away and it goes back in. A click or a key keeps it
+let glance = false, overT = 0
+const prefsNow = () => { try { return JSON.parse(localStorage.getItem('cortex.settings.v1') || '{}') as { hover?: string; hoverMs?: 'quick' | 'normal' | 'slow' } } catch { return {} } }
+const stayOpen = () => { if (!glance) return; glance = false; clearTimeout(overT); shell?.focus(); if (state === 'open') box.focus() }
+const pointer = (on: boolean) => {
+  if (on === hot) return; hot = on; clearTimeout(overT)
+  if (on && state === 'mini') { fit(); const p = prefsNow(); if (p.hover === 'off') return; overT = window.setTimeout(() => { if (!hot || state !== 'mini') return; glance = true; if (notes.length && !fresh && !busy) showNotes(true); else go('open', true, true) }, { quick: 150, normal: 280, slow: 550 }[p.hoverMs ?? 'normal'] ?? 280) }
+  else if (!on && glance) overT = window.setTimeout(() => { if (hot || !glance) return; glance = false; if (!box.value && !busy && !ear && (state === 'open' || state === 'note')) go('mini', true, true) }, 420)
+  else if (state === 'mini') fit()
+}
+isle.addEventListener('mouseenter', () => pointer(true)); isle.addEventListener('mouseleave', () => pointer(false)); shell?.onOver?.(pointer)
+isle.addEventListener('pointerdown', stayOpen, true); addEventListener('keydown', stayOpen, true)
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && state === 'note') { e.stopImmediatePropagation(); go('mini', true, true) } }, true)
 isle.addEventListener('click', (e) => { if (state === 'note') return noteClick(e.target as Element); if (state !== 'mini') return; if ((e.target as Element).closest('[data-away]')) { turns = []; fresh = false; return go('closed') }
   // alerts wait: the sign opens them first. Otherwise it opens the ask bar

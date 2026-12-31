@@ -17,7 +17,7 @@ import type { OrgSnapshot, PullRequest } from '../core/models'
 /**
  * Lean home: a welcoming dashboard of cards, no WebGL. A hero with your first thing to do, five numbers, then your review queue,
  * your day, blocked work, your tickets and the team. Everything is clickable: a PR or person opens its detail, headings open the full screen.
- * Chosen in Preferences (the 3D Brain stays the default). Not a dock tab: it stands in for the home tab.
+ * Chosen in Settings (the 3D Brain stays the default). Not a dock tab: it stands in for the home tab.
  */
 const days = (n: number) => (n === 0 ? 'today' : `${n}d`)
 const ageTone = (n: number) => (n >= 10 ? 'bad' : n >= 5 ? 'warn' : '')

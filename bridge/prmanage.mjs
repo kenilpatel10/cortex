@@ -12,7 +12,7 @@ const branch = (v) => cut(v, 200).replace(/^refs\/heads\//, '')
 /** The pull request, where it lives, and the way to ask: or why not. */
 async function at(id) {
   const f = await D.find(id); if (!f.p) return { why: f.why }; const a = await tfsApi(), w = azWhere(f.p)
-  return a.error || !w?.root ? { why: 'Azure DevOps is not connected. Add its address and token in Setup, Connections.' } : { p: f.p, a, w }
+  return a.error || !w?.root ? { why: 'Azure DevOps is not connected. Add its address and token in Settings, Connections.' } : { p: f.p, a, w }
 }
 const get = (x, p, root = x.w.root, v = '5.0') => x.a.call('GET', `${p}${p.includes('?') ? '&' : '?'}api-version=${v}`, null, undefined, root)
 /** Why Azure refused, in its own words when it gave any (a branch rule that is not met says which). */

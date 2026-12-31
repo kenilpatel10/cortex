@@ -1,5 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import type { Terminal } from '@xterm/xterm'
+import { plain } from '../../core/theme'
 import type { SearchAddon } from '@xterm/addon-search'
 import { HDR } from '../../core/http'
 import type { Line, Msg } from './line'
@@ -9,6 +10,8 @@ export interface Term { fit(): void; focus(): void; find(q: string, back?: boole
 /** Answers a terminal gives by itself to questions in the output (its type, colours, cursor place). They are not typed by you, so they are not sent. */
 const AUTO = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\d+(?:;\d+)*t|\x1b\[[IO]|\x1b\][\d;]+[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
 const THEME = { background: '#0b0f18', foreground: '#dbe3f0', cursor: '#6ea8ff', cursorAccent: '#0b0f18', selectionBackground: 'rgba(110,168,255,.32)', black: '#1b2230', red: '#f2686f', green: '#4ade9a', yellow: '#f5b04a', blue: '#6ea8ff', magenta: '#b892ff', cyan: '#56cfe0', white: '#c9d3e3', brightBlack: '#667389', brightRed: '#ff8a90', brightGreen: '#7af0b8', brightYellow: '#ffc979', brightBlue: '#94c0ff', brightMagenta: '#cdb2ff', brightCyan: '#86e4f0', brightWhite: '#f3f7ff' }
+/** The terminal's own colours, with the ground and the cursor of the theme you chose. */
+const colours = () => { const g = plain('var(--term)'), a = plain('var(--acc)'); return { ...THEME, background: g, cursorAccent: g, cursor: a } }
 
 /** A link goes straight to your browser. Agents often print links whose address is hidden behind their text: without this the terminal asks first and then opens nothing. */
 export const openLink = (url: string) => { if (/^(https?|mailto):/i.test(url)) window.open(url, '_blank') }
@@ -18,7 +21,7 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const [{ Terminal: T }, { FitAddon }, { SearchAddon: S }, { WebLinksAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-search'), import('@xterm/addon-web-links')])
   await Promise.race([Promise.all(['13px', 'bold 13px'].map((f) => document.fonts.load(`${f} "JetBrains Mono"`))), new Promise((r) => setTimeout(r, 900))]).catch(() => []) // the letters are measured once, so their font has to be there first
   const wrap = document.createElement('div'); wrap.className = 'dkx'; host.replaceChildren(wrap)
-  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.12, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, linkHandler, theme: THEME })
+  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.12, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, linkHandler, theme: colours() })
   const fa = new FitAddon(), se: SearchAddon = new S(); t.loadAddon(fa); t.loadAddon(se); t.loadAddon(new WebLinksAddon((_e, url) => openLink(url))); t.open(wrap)
   let live = false, over = false, mine = { cols: 80, rows: 24 }, timer = 0
   const want = () => { const d = host.clientWidth > 40 && host.clientHeight > 30 ? fa.proposeDimensions() : undefined; return d && d.cols > 0 ? { cols: Math.max(20, Math.min(400, d.cols)), rows: Math.max(5, Math.min(200, d.rows)) } : null }

@@ -5,7 +5,7 @@ import type { Member, OrgSnapshot } from './models'
 /**
  * Triage: the TFS work items assigned to you (read only), and for each one who should probably take it.
  * The suggestion is built only from things that can be checked, and every reason is shown:
- *  - module ownership (the table from Setup, Team areas),
+ *  - module ownership (the table from Settings, Team areas),
  *  - who changed that area of the code lately (git history of the repos checked out here),
  *  - who has an open pull request on the same subject,
  *  - who handled similar tickets before (TFS history),
@@ -13,7 +13,7 @@ import type { Member, OrgSnapshot } from './models'
  */
 export interface Module { owner: string; name: string; kw: { w: string; wt: number }[] }
 export const MODULES: Module[] = []
-/** The table is yours: it is filled in under Setup, Team areas, and kept on this computer. */
+/** The table is yours: it is filled in under Settings, Team areas, and kept on this computer. */
 export const setModules = (l: Module[]): void => { MODULES.splice(0, MODULES.length, ...l.filter((x) => x.owner && x.kw.length)) }
 
 export interface TItem { id: string; title: string; type: string; state: string; priority?: number; area?: string; iteration?: string; fixVersion?: string; changed?: string; created?: string; tags?: string; assignee?: string }
@@ -56,7 +56,7 @@ export async function loadMine(force = false): Promise<void> {
   if (!force && mineAt && Date.now() - mineAt < 90000) return
   loading = (async () => {
     const r = await j<{ ok: boolean; configured?: boolean; error?: string; items: TItem[] }>('/api/tfs/mine')
-    mineAt = Date.now(); mineErr = r?.ok ? undefined : r?.configured === false ? 'No token yet. Add one in Setup, Connections, Azure DevOps.' : r?.error ?? 'TFS is not reachable.'
+    mineAt = Date.now(); mineErr = r?.ok ? undefined : r?.configured === false ? 'No token yet. Add one in Settings, Connections, Azure DevOps.' : r?.error ?? 'TFS is not reachable.'
     if (r?.ok) mine = r.items; loading = null; tell()
   })(); return loading
 }

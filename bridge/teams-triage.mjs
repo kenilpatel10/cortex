@@ -3,7 +3,7 @@
 //   1 later     worth seeing when you open the chat; no alert
 //   2 needs you  asks you something or needs your action today
 //   3 urgent    production, a customer, a blocker, a deadline now
-// What you are told about is set in Setup, Assistant: important and urgent (default), urgent only, or nothing.
+// What you are told about is set in Settings, Assistant: important and urgent (default), urgent only, or nothing.
 import { claude } from './drive.mjs'
 
 const SMALL = /^(?:(?:hi+|hello+|hey+|hii+|helo|yo|gm|gn|good (?:morning|afternoon|evening|night|day)|morning|thanks?(?: you| a lot| so much)?|thank u|thx|tysm|ty|ok(?:ay)?|okk+|k+|done|noted|sure|yes|yeah|yep|ya|no|nope|welcome|np|great|nice|cool|fine|perfect|super|got it|understood|hmm+|lol|haha+|bye|see you|tc|take care|are you there|u there|you there|there|free|busy|ping|call me|can we talk|available|one sec|1 min|wait|coming|on it|will do|will check|checking|let me check)\b[\s,.!?]*(?:sir|bro|bhai|ji|team|all|everyone|guys|dear|[a-z]{2,12})?[\s,.!?]*){1,3}$/i

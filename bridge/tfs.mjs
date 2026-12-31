@@ -41,7 +41,7 @@ const html = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').repla
 /** Make one new work item in TFS, as you. check: TFS only says whether it would take it, and nothing is made. The same request pressed twice makes one item. */
 export function tfsNew(f, check, key) { if (check || !key) return tfsMake(f, check); if (!tfsMaking.has(key)) tfsMaking.set(key, tfsMake(f, false).then((r) => { if (!r.ok) tfsMaking.delete(key); return r })); return tfsMaking.get(key) }
 async function tfsMake(f, check) {
-  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot create items. Add one in Setup, Connections, TFS work items.' : a.error }
+  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot create items. Add one in Settings, Connections, TFS work items.' : a.error }
   try {
     const kinds = await tfsKinds(), want = String(f.type || '').toLowerCase().replace(/[^a-z]/g, ''), same = (k) => k.toLowerCase().replace(/[^a-z]/g, '')
     const type = kinds.find((k) => same(k) === want) || kinds.find((k) => want && (same(k).includes(want) || want.includes(same(k)))) || (kinds.length ? '' : f.type)
@@ -107,7 +107,7 @@ export async function tfsDrop(id) {
 }
 export async function tfsEdit(id, ch, check, raw) {
   if (!/^\d{1,7}$/.test(String(id || ''))) return { ok: false, error: 'Which ticket? Give me its number.' }
-  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot change items. Add one in Setup, Connections, TFS work items.' : a.error }
+  const a = await tfsApi(); if (a.error) return { ok: false, error: a.error === 'No TFS token set' ? 'There is no TFS token on this computer yet, so I cannot change items. Add one in Settings, Connections, TFS work items.' : a.error }
   try {
     const g = await a.call('GET', `/_apis/wit/workitems/${id}?$expand=relations&api-version=5.0`); if (g.status !== 200) return { ok: false, error: g.status === 404 ? `There is no ticket ${id} in TFS.` : `I could not read ticket ${id} in TFS.` }
     const it = JSON.parse(g.body), F = it.fields || {}, type = String(F['System.WorkItemType'] || 'item'), ops = [], did = [], set = (k, v) => ops.push({ op: 'add', path: '/fields/' + k, value: v }), now = (k) => { const v = F[k]; return v && typeof v === 'object' ? String(v.displayName || '') : String(v ?? '') }

@@ -216,6 +216,13 @@ app.whenReady().then(async () => {
   // macOS keeps its own switch for the microphone: ask it first, so the question appears the first time you talk instead of a silent refusal
   const micOk = async () => { if (process.platform !== 'darwin') return true; try { return systemPreferences.getMediaAccessStatus('microphone') === 'granted' || await systemPreferences.askForMediaAccess('microphone') } catch { return true } }
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => { const ok = ['notifications', 'clipboard-sanitized-write', 'media', 'fullscreen'].includes(perm) && wc.getURL().startsWith(`http://127.0.0.1:${PORT}/`); if (ok && perm === 'media') void micOk().then(cb); else cb(ok) })
+  ipcMain.handle('cortex:desk', (e, k, v) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return null
+    if (k === 'stay') quick?.setStay(v === true); else if (k === 'place') quick?.setPlace(String(v)); else if (k === 'wall') wall?.set(v === true); else if (k === 'login') setAutostart(v === true)
+    else if (k === 'links' && BROWSERS.some(([a]) => a === v)) { try { fs.writeFileSync(linkFile(), JSON.stringify({ app: v })) } catch { /* the default browser stays */ } }
+    if (k) buildTrayMenu?.()
+    return { stay: quick?.stay() ?? true, place: quick?.place() ?? 'top', wall: wall?.on() ?? false, login: autostartOn(), canLogin: canAutostart, links: linkApp(), browsers: BROWSERS, ask: quickKeys().ask, voice: quickKeys().voice, lost: keysLost, mac: MAC }
+  })
   ipcMain.on('cortex:show', showWindow); ipcMain.on('cortex:aside', () => { if (win && !win.isDestroyed()) win.minimize() }) // out of the way, so the app behind is in front
   // Ctrl+Alt+L opens the log, Ctrl+Alt+Space the capture box. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --capture / --log instead.
   // macOS: Ctrl+Option+L and Ctrl+Option+C (Cmd+Option+L and Cmd+Option+Space are Finder's own, and Ctrl+Option+Space changes the keyboard language). A held shortcut repeats like any held key there, so only the first press counts.

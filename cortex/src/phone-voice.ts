@@ -4,7 +4,7 @@ export type VoiceCan = 'ok' | 'insecure' | 'unsupported'
 /** An iPhone or iPad (an iPad says it is a Mac, but has a touch screen). Some words and steps differ there. */
 export const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 export const voiceCan = (): VoiceCan => !isSecureContext ? 'insecure' : !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' ? 'unsupported' : 'ok'
-export const VOICE_WHY: Record<Exclude<VoiceCan, 'ok'>, string> = { insecure: 'Talking needs the secure address. Open the https address from Preferences on your computer and pair there.', unsupported: IOS ? 'This browser cannot record. Open Cortex in Safari, or update iOS.' : 'This browser cannot record. Use Chrome.' }
+export const VOICE_WHY: Record<Exclude<VoiceCan, 'ok'>, string> = { insecure: 'Talking needs the secure address. Open the https address from Settings, Phone, on your computer and pair there.', unsupported: IOS ? 'This browser cannot record. Open Cortex in Safari, or update iOS.' : 'This browser cannot record. Use Chrome.' }
 export interface Listening { stop: () => void; cancel: () => void; done: Promise<{ text?: string; error?: string }> }
 const why = (e: unknown) => { const n = (e as DOMException)?.name; return n === 'NotAllowedError' ? (IOS ? 'The microphone is blocked for Cortex. Allow it in Settings, under Safari, Microphone, or tap “aA” in the address bar, then Website Settings.' : 'The microphone is blocked for Cortex. Allow it in the site settings of this page.') : n === 'NotFoundError' ? 'No microphone was found.' : 'The microphone could not be opened.' }
 /** What the speech engine writes for noise, and the "hey Cortex" people say first. */

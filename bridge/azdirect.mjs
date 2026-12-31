@@ -22,7 +22,7 @@ const pool = async (list, n, f) => { let i = 0; await Promise.all(Array.from({ l
 /** One read. An older TFS that does not know the version asked for is asked again without it. */
 const get = async (a, p, v, root) => { const q = p.includes('?') ? '&' : '?'; let r = await a.call('GET', `${p}${q}api-version=${v}`, null, undefined, root); if (r.status === 400 || r.status === 404) { const r2 = await a.call('GET', p, null, undefined, root); if (r2.status === 200) r = r2 } return r }
 /** Why a read was refused, in words that say what to do. */
-export const azSay = (s, what = 'Azure DevOps') => [401, 203, 302].includes(s) ? `${what} refused the token. It has expired or was removed: make a new one in Setup, Connections, Azure DevOps.` : s === 403 ? `The token is not allowed to do that. Make a new one with Code (read & write), Work Items (read & write) and Build (read) ticked.` : s === 404 ? `${what} does not know that address. Check the address in Setup, Connections, Azure DevOps.` : `${what} answered ${s}.`
+export const azSay = (s, what = 'Azure DevOps') => [401, 203, 302].includes(s) ? `${what} refused the token. It has expired or was removed: make a new one in Settings, Connections, Azure DevOps.` : s === 403 ? `The token is not allowed to do that. Make a new one with Code (read & write), Work Items (read & write) and Build (read) ticked.` : s === 404 ? `${what} does not know that address. Check the address in Settings, Connections, Azure DevOps.` : `${what} answered ${s}.`
 const netSay = (e) => 'Azure DevOps could not be reached: ' + (e?.code || e?.message || 'no answer')
 
 /** Who the token belongs to. Asked at the organisation (or collection), which is one step above the project. */
@@ -72,7 +72,7 @@ async function fill(a, need, me) {
 
 /** The open pull requests, in the shape the rest of Cortex already reads. */
 export async function azDirect() {
-  const a = await tfsApi(); if (a.error) return { ok: false, src: 'azure', error: a.configured === false ? 'Pull requests are not connected yet. Add your Azure DevOps address and token in Setup, Connections.' : 'The Azure DevOps address is not set yet. Add it in Setup, Connections.' }
+  const a = await tfsApi(); if (a.error) return { ok: false, src: 'azure', error: a.configured === false ? 'Pull requests are not connected yet. Add your Azure DevOps address and token in Settings, Connections.' : 'The Azure DevOps address is not set yet. Add it in Settings, Connections.' }
   try {
     const all = []
     for (let skip = 0; skip < 1000; skip += 200) {

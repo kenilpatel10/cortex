@@ -242,9 +242,9 @@ function gitArgs(tokens) {
 // ---- Agentic-OS + other connections: read-only. The AOS database is opened read-only and only squad tables are read (no users' secrets). ----
 const AOS_DIR = process.env.AOS_DIR || path.join(os.homedir(), 'demo', 'agentic-os-research', 'app')
 const CDIR = process.env.CORTEX_DIR || (process.env.HOME || '') + '/.cortex' // sign-in files and saved days. The tests use an empty folder
-const AOS_URL = process.env.AOS_URL || '' // set in Setup, Connections, Agent OS
-const CAD_URL = process.env.CADENCE_URL || '' // set in Setup, Connections, Cadence
-const tfsBase0 = () => process.env.TFS_BASE || '' // set in Setup, Connections, Azure DevOps; read each time, so a change there needs no restart
+const AOS_URL = process.env.AOS_URL || '' // set in Settings, Connections, Agent OS
+const CAD_URL = process.env.CADENCE_URL || '' // set in Settings, Connections, Cadence
+const tfsBase0 = () => process.env.TFS_BASE || '' // set in Settings, Connections, Azure DevOps; read each time, so a change there needs no restart
 async function hubStatus() { const cfg = await hubCfg(); if (!cfg.remote && !existsSync(LRH_DB)) return { up: false, url: '', remote: false, direct: true }; if (!cfg.remote) return { up: await probeUp('http://127.0.0.1:4317'), url: cfg.url, remote: false }; const r = await hubReq('GET', '/api/sync'); return { up: r.ok, url: cfg.url, remote: true, signin: r.status === 401 } }
 const probeUp = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(900), redirect: 'manual' }); return r.status < 500 } catch { return false } }
 let aosCache = { at: 0, data: null }
@@ -333,7 +333,7 @@ async function azureRemote(cfg) {
   const [prs, sync, me] = await Promise.all([hubReq('GET', '/api/prs'), hubReq('GET', '/api/sync'), hubReq('GET', '/api/me')])
   // the hub is away (off the network, switched off): pull requests are read straight from Azure DevOps with your own token when there is one, and it says so
   if (!prs.ok && prs.status === 0) { const d = await azDirect().catch(() => null); if (d?.ok) { const out = { ...d, hub: { url: cfg.url, remote: true, up: false }, note: 'The review hub is not reachable, so these come straight from Azure DevOps.' }; azCache = { at: Date.now(), data: out }; return out } }
-  if (!prs.ok) return { ok: false, error: prs.status === 401 ? 'Could not sign in to the shared Lead Review Hub at ' + cfg.url + '. Check your work email in Setup, Connections, Pull requests and reviews.' : (prs.error || 'Hub error ' + prs.status), hub: { url: cfg.url, remote: true, signin: prs.status === 401 } }
+  if (!prs.ok) return { ok: false, error: prs.status === 401 ? 'Could not sign in to the shared Lead Review Hub at ' + cfg.url + '. Check your work email in Settings, Connections, Pull requests and reviews.' : (prs.error || 'Hub error ' + prs.status), hub: { url: cfg.url, remote: true, signin: prs.status === 401 } }
   const rows = Array.isArray(prs.json) ? prs.json : [], out = [], repos = {}; let drafts = 0, meName = me.json?.name || me.json?.displayName || me.json?.user?.name || null
   for (const d of rows) {
     repos[d.repoId] = d.repoName
@@ -375,7 +375,7 @@ export async function prDetail(id) {
 }
 /** The hub's own review of one open pull request, from the phone: start one, stop it, keep or drop a finding, make a suggestion a comment, see what would be posted, and post it.
  *  Every call names the pull request, and a review that is not of that pull request is refused. Only post() writes to Azure, and only what the phone chose and pressed twice for. */
-const hubSay = (r, what) => azCache.data?.src === 'azure' ? 'AI reviews run on Lead Review Hub, and none is connected. Add its address in Setup, Connections, Azure DevOps.' : r.status === 401 ? 'The review hub asks you to sign in. Check Setup, Connections, Pull requests and reviews.' : !r.status ? 'The review hub could not be reached from your computer.' : cut(r.json?.message || r.json?.error, 300) || `${what} did not work (${r.status}).`
+const hubSay = (r, what) => azCache.data?.src === 'azure' ? 'AI reviews run on Lead Review Hub, and none is connected. Add its address in Settings, Connections, Azure DevOps.' : r.status === 401 ? 'The review hub asks you to sign in. Check Settings, Connections, Pull requests and reviews.' : !r.status ? 'The review hub could not be reached from your computer.' : cut(r.json?.message || r.json?.error, 300) || `${what} did not work (${r.status}).`
 async function prFor(id) {
   if (!isOn('azure')) return { why: 'Azure DevOps is switched off in Setup.' }
   const az = await azure(); if (!az?.ok) return { why: az?.error || 'Pull requests could not be read.' }
@@ -868,7 +868,7 @@ http.createServer(async (req, res) => {
       const pr = String(j.pr ?? ''), rid = j.rid; if (!/^\d{1,9}$/.test(pr)) return send(res, 200, { ok: false, why: 'Which pull request?' })
       const r = j.do === 'start' ? await review.start(pr, j.mode) : j.do === 'cancel' ? await review.cancel(pr, rid) : j.do === 'mark' ? await review.mark(pr, rid, j.fid, j.state || '', j.why) : j.do === 'edit' ? ((await usesHub()) ? { ok: false, why: 'With a review hub switched on, findings are edited on its page.' } : await ownReview.edit(pr, rid, j.fid, j)) : j.do === 'adopt' ? await review.adopt(pr, rid, j.sid) : j.do === 'preview' ? await review.preview(pr, rid)
         // reading the change and reviewing by hand is Cortex's own; with a review hub switched on, that is done on the hub's page
-        : ['changes', 'manual', 'note', 'unnote', 'reply', 'resolve'].includes(j.do) ? ((await usesHub()) ? { ok: false, why: 'With a review hub switched on, read and comment on its page. Switch it off in Setup, Connections, Azure DevOps to do it here.' } : j.do === 'changes' ? await ownReview.changes(pr) : j.do === 'manual' ? await ownReview.manual(pr) : j.do === 'note' ? await ownReview.note(pr, j) : j.do === 'unnote' ? await ownReview.unnote(pr, rid, j.fid) : j.do === 'reply' ? await ownReview.reply(pr, j.tid, j.text) : await ownReview.resolve(pr, j.tid, j.open === true))
+        : ['changes', 'manual', 'note', 'unnote', 'reply', 'resolve'].includes(j.do) ? ((await usesHub()) ? { ok: false, why: 'With a review hub switched on, read and comment on its page. Switch it off in Settings, Connections, Azure DevOps to do it here.' } : j.do === 'changes' ? await ownReview.changes(pr) : j.do === 'manual' ? await ownReview.manual(pr) : j.do === 'note' ? await ownReview.note(pr, j) : j.do === 'unnote' ? await ownReview.unnote(pr, rid, j.fid) : j.do === 'reply' ? await ownReview.reply(pr, j.tid, j.text) : await ownReview.resolve(pr, j.tid, j.open === true))
         : j.do === 'post' ? (j.confirm === true ? await review.post(pr, rid, j.keys, j.vote ?? null) : { ok: false, why: 'Posting needs your press on the screen that shows what will be posted.' }) : { ok: false, why: 'Not something a review can do.' }
       return send(res, 200, r)
     }
@@ -881,7 +881,7 @@ http.createServer(async (req, res) => {
       const pr = String(j.pr ?? ''), one = /^\d{1,9}$/.test(pr), what = String(j.do || ''), WRITES = ['reviewer', 'workitem', 'draft', 'autocomplete', 'complete', 'abandon', 'approve', 'describe', 'vote'], OWN = ['bulk', 'auto', 'cross', 'crossget', 'setrules', 'forget']
       if (!isOn('azure')) return send(res, 200, { ok: false, why: 'Azure DevOps is switched off in Setup.' })
       if (WRITES.includes(what) && j.confirm !== true) return send(res, 200, { ok: false, why: 'That changes the pull request on Azure, so it needs your press on the box that says what will happen.' })
-      if (OWN.includes(what) && (await usesHub())) return send(res, 200, { ok: false, why: 'With a review hub switched on, that is done on the hub\'s page. Switch it off in Setup, Connections, Azure DevOps to do it here.' })
+      if (OWN.includes(what) && (await usesHub())) return send(res, 200, { ok: false, why: 'With a review hub switched on, that is done on the hub\'s page. Switch it off in Settings, Connections, Azure DevOps to do it here.' })
       if (!one && !['people', 'approve', 'bulk', 'cross', 'crossget', 'drafts', 'rules', 'setrules', 'forget'].includes(what)) return send(res, 200, { ok: false, why: 'Which pull request?' })
       const r = what === 'rules' ? { ...(await ownReview.rules()), hub: await usesHub(), repos: [...new Set(((await azure())?.prs || []).map((p) => p.repo).filter(Boolean))].sort() } : what === 'setrules' ? await ownReview.setRules(j.rules) : what === 'forget' ? await ownReview.forget(j.rid, j.fid) : what === 'drafts' ? prManage.drafts() : what === 'commitfiles' ? await prManage.commitFiles(pr) : what === 'owners' ? await prManage.owners(pr, j.paths) : what === 'describe' ? await prManage.describe(pr, j) : what === 'vote' ? await prManage.vote(pr, j) : what === 'facts' ? await prManage.facts(pr) : what === 'people' ? prManage.people(j.q) : what === 'reviewer' ? await prManage.reviewer(pr, j) : what === 'workitem' ? await prManage.workItem(pr, j) : what === 'draft' ? await prManage.draft(pr)
         : what === 'autocomplete' ? await prManage.auto(pr, j) : what === 'complete' ? await prManage.complete(pr, j) : what === 'abandon' ? await prManage.abandon(pr) : what === 'approve' ? await prManage.approve(j.prs)
@@ -987,11 +987,11 @@ http.createServer(async (req, res) => {
     if (pth.startsWith('/api/cadence/')) {
       // Cadence connection. The login session is a file you create yourself (~/.cortex/cadence.json); it never goes through the browser or chat.
       const cfg = await cadCfg()
-      if (!cfg.cookie) return send(res, 200, { configured: false, hint: 'Cadence is not connected yet. Add it in Setup, Connections, Cadence.' })
+      if (!cfg.cookie) return send(res, 200, { configured: false, hint: 'Cadence is not connected yet. Add it in Settings, Connections, Cadence.' })
       if (pth === '/api/cadence/status') {
         const me = await cadReq(cfg, 'GET', '/api/auth/session'), cats = await cadReq(cfg, 'GET', '/api/categories')
         const ok = me.ok && me.json?.user && cats.ok
-        return send(res, 200, { configured: true, ok: !!ok, user: me.json?.user?.name || me.json?.user?.email || null, categories: cats.ok ? cats.json : [], error: ok ? undefined : (me.status === 401 || cats.status === 401 || !me.json?.user ? 'The Cadence sign-in ended. Sign in to Cadence again, then put the new cookie in Setup, Connections, Cadence.' : (me.error || 'Cadence did not answer')), url: cfg.url })
+        return send(res, 200, { configured: true, ok: !!ok, user: me.json?.user?.name || me.json?.user?.email || null, categories: cats.ok ? cats.json : [], error: ok ? undefined : (me.status === 401 || cats.status === 401 || !me.json?.user ? 'The Cadence sign-in ended. Sign in to Cadence again, then put the new cookie in Settings, Connections, Cadence.' : (me.error || 'Cadence did not answer')), url: cfg.url })
       }
       const u = new URL(req.url, 'http://127.0.0.1'), date = u.searchParams.get('date') || ''
       if (pth === '/api/cadence/day' && req.method === 'GET') {

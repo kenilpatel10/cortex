@@ -92,7 +92,7 @@ async function work(r, p, w, prev) {
   const st = { stop: false, ai: null }; RUN.set(r.id, st); const tell = (ph) => { r.phase = ph; (r.log ||= []).push({ at: Date.now(), text: cut(ph, 200) }); if (r.log.length > 60) r.log.shift(); void save(); D.changed() }
   try {
     r.status = 'running'; r.startedAt = new Date().toISOString(); tell('Reading the change from Azure DevOps')
-    const a = await tfsApi(); if (a.error) throw new Error('Azure DevOps is not connected. Add its address and token in Setup, Connections.')
+    const a = await tfsApi(); if (a.error) throw new Error('Azure DevOps is not connected. Add its address and token in Settings, Connections.')
     const m = await material(a, w, st); if (st.stop || !m) return; r.commit = m.commit; r.files = m.files.slice(0, 300)
     r.lines = { added: (m.diff.match(/^\+(?!\+\+ )/gm) || []).length, removed: (m.diff.match(/^-(?!-- )/gm) || []).length }
     if (!m.diff.trim()) throw new Error(m.left.length ? 'Nothing in this pull request can be reviewed as text (only built, binary or very large files changed).' : 'This pull request changes nothing.')
@@ -222,7 +222,7 @@ async function crossWork(c, api, prs) {
   } catch (e) { c.status = 'failed'; c.phase = cut(e?.message || e, 300) }
   finally { st.ai?.end(); await save(); D.changed() }
 }
-async function azure(p) { const a = await tfsApi(), w = azWhere(p); return a.error || !w?.root ? { why: 'Azure DevOps is not connected. Add its address and token in Setup, Connections.' } : { a, w } }
+async function azure(p) { const a = await tfsApi(), w = azWhere(p); return a.error || !w?.root ? { why: 'Azure DevOps is not connected. Add its address and token in Settings, Connections.' } : { a, w } }
 export const ownReview = {
   /** What the pull request changes, file by file, to read on the screen. Read only. */
   async changes(id) {
@@ -260,13 +260,13 @@ export const ownReview = {
   },
   async start(id, mode) {
     const a = await D.find(id); if (!a.p) return { ok: false, why: a.why }; await reviewLoad()
-    if ((await tfsApi()).error) return { ok: false, why: 'Reviews need your Azure DevOps address and token. Add them in Setup, Connections, Azure DevOps.' }
+    if ((await tfsApi()).error) return { ok: false, why: 'Reviews need your Azure DevOps address and token. Add them in Settings, Connections, Azure DevOps.' }
     return begin(a.p, mode)
   },
   /** A quick (or full) review of several pull requests, one after the other: at most 25, and one that already has a review of its newest commit is left alone. */
   async bulk(ids, mode) {
     const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((x) => /^\d{1,9}$/.test(x)).slice(0, 25); if (!list.length) return { ok: false, why: 'Which pull requests?' }; await reviewLoad()
-    if ((await tfsApi()).error) return { ok: false, why: 'Reviews need your Azure DevOps address and token. Add them in Setup, Connections, Azure DevOps.' }
+    if ((await tfsApi()).error) return { ok: false, why: 'Reviews need your Azure DevOps address and token. Add them in Settings, Connections, Azure DevOps.' }
     let started = 0, current = 0; const failed = []
     for (const id of list) {
       const a = await D.find(id); if (!a.p) { failed.push(id); continue }
@@ -283,7 +283,7 @@ export const ownReview = {
   /** Do the pull requests of one ticket fit together? The front end's calls against the back end's answers. Read only; the result is kept until it is run again. */
   async cross(ids) {
     const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((x) => /^\d{1,9}$/.test(x)).sort().slice(0, 4); if (list.length < 2) return { ok: false, why: 'A cross-stack check needs at least two pull requests of the same ticket.' }; await reviewLoad()
-    const api = await tfsApi(); if (api.error) return { ok: false, why: 'Azure DevOps is not connected. Add its address and token in Setup, Connections.' }
+    const api = await tfsApi(); if (api.error) return { ok: false, why: 'Azure DevOps is not connected. Add its address and token in Settings, Connections.' }
     const prs = []; for (const id of list) { const a = await D.find(id); if (!a.p) return { ok: false, why: a.why }; const w = azWhere(a.p); if (!w?.root) return { ok: false, why: `I could not find pull request ${id} on Azure DevOps.` }; prs.push({ p: a.p, w }) }
     const k = list.join('+'); if (S.cross[k]?.status === 'running') return { ok: true, check: crossOut(S.cross[k]) }
     const c = (S.cross[k] = { ids: list.map(Number), status: 'running', phase: 'Reading the changes', at: Date.now(), summary: '', issues: [], commits: {} }); await save(); void crossWork(c, api, prs); return { ok: true, check: crossOut(c) }
