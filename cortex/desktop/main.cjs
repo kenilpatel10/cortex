@@ -3,7 +3,7 @@
 //  - keeps running in the background (tray) when the window is closed, so reminders and PR / Lead Review notifications still arrive
 //  - can start when you log in to the computer (tray menu: "Start at login")
 //  - rebuilds the app in the background when the source is newer than the build, then reloads
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell, session, ipcMain, globalShortcut, systemPreferences, desktopCapturer, dialog } = require('electron')
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell, session, ipcMain, globalShortcut, systemPreferences, desktopCapturer, dialog, Notification } = require('electron')
 /* The desktop matches a window to its launcher by this class; without it the dock shows the default Electron icon. */
 if (process.platform === 'linux') { app.commandLine.appendSwitch('class', 'cortex'); try { app.setDesktopName('cortex.desktop') } catch { /* older Electron */ } }
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process')
@@ -228,11 +228,20 @@ app.whenReady().then(async () => {
   tidyAutostart(); session.fromPartition('persist:signin').clearStorageData().catch(() => {}) // sign-in pages of an older Cortex kept their cookies on disk
   await ensureBridge(); void ensureHub()
   try { await serve() } catch (e) { dialog.showErrorBox('Cortex cannot start', e.code === 'EADDRINUSE' ? `Port ${PORT} on this computer is already used by another program (maybe another Cortex). Close it and start Cortex again.` : String(e.message || e)); quitting = true; return app.quit() }
-  wall = require('./wall.cjs').init({ port: PORT }); buildTray(); createWindow(); started = true; setTimeout(() => { if (!win || !win.isFocused()) quick?.sign(); else quick?.away(true) }, 4000); setTimeout(askScreenAccess, 3000); void teams.resume(path.join(__dirname, 'icon.png'), BPORT); rebuildIfStale(); if (process.argv.includes('--capture')) captureWindow(); if (process.argv.includes('--log')) setTimeout(openLog, 4000)
+  wall = require('./wall.cjs').init({ port: PORT }); buildTray(); if (MAC) macMenu(); createWindow(); started = true; setTimeout(() => { if (!win || !win.isFocused()) quick?.sign(); else quick?.away(true) }, 4000); setTimeout(askScreenAccess, 3000); void teams.resume(path.join(__dirname, 'icon.png'), BPORT); rebuildIfStale(); if (process.argv.includes('--capture')) captureWindow(); if (process.argv.includes('--log')) setTimeout(openLog, 4000)
   watchdog = setInterval(() => { void ensureBridge(); void ensureHub() }, 15000)
   // first run: turn on start-at-login (it can be switched off from the tray menu, and that choice is kept)
   try { const flag = path.join(os.homedir(), '.cortex', 'desktop-setup'); if (!fs.existsSync(flag) && canAutostart) { fs.mkdirSync(path.dirname(flag), { recursive: true }); fs.writeFileSync(flag, '1'); setAutostart(true) } } catch { /* ignore */ }
 })
+/** macOS: ⌘Q puts the window away and Cortex goes on in the menu bar. When another app closes, Cortex can come to the front under your fingers, and a ⌘Q meant for that app used to end it. */
+function away() {
+  if (!tray) { quitting = true; return app.quit() } const f = BrowserWindow.getFocusedWindow(); if (f && f !== win) f.close(); if (win && !win.isDestroyed()) win.hide()
+  try { const told = path.join(app.getPath('userData'), 'quit-told'); if (fs.existsSync(told)) return; fs.writeFileSync(told, '1'); const n = new Notification({ title: 'Cortex is still running', body: 'It stays in the menu bar. To end it, click its icon there and choose Quit Cortex.' }); n.on('click', showWindow); n.show() } catch { /* only a hint */ }
+}
+const macMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
+  { label: 'Cortex', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { label: 'Close Cortex, Keep It Running', accelerator: 'Command+Q', click: away }, { label: 'Quit Cortex', accelerator: 'Alt+Command+Q', click: () => { quitting = true; app.quit() } }] },
+  { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+]))
 app.on('window-all-closed', () => { if (!tray) app.quit() })
 app.on('activate', () => { if (started) showWindow() }) // macOS: a click on Cortex in the Dock, or opening it again, brings the window back
 app.on('before-quit', () => { quitting = true; clearInterval(watchdog); try { globalShortcut.unregisterAll() } catch { /* ignore */ } })

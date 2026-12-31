@@ -154,6 +154,8 @@ export function mountHub(app: HTMLElement): void {
     el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-label', 'Water reminder'); app.append(el); cupFill(); void el.offsetWidth; el.classList.add('open')
     const cv = el.querySelector('canvas')!; cv.ondblclick = done2; cv.onclick = (e) => { ripple(e.offsetX / cv.clientWidth, -0.03); el.classList.remove('hintp'); void el.offsetWidth; el.classList.add('hintp') }; cv.onkeydown = (e) => { if (e.key === 'Enter') done2() }
     el.querySelector<HTMLElement>('.wlater')!.onclick = () => { laterWater(); closeIsle() }
+    // on a working screen the glass does not stay over your work: it goes back in by itself, and asks again later
+    const leave = () => { if (isle !== el || el.classList.contains('sip') || !document.documentElement.hasAttribute('data-full')) return; if (el.matches(':hover,:focus-within')) { setTimeout(leave, 3000); return } laterWater(); closeIsle() }; if (!quiet) setTimeout(leave, 12000)
     if (!quiet) { void ping(0.6, 0); desktop({ id: 'water' + Date.now(), at: Date.now(), type: 'reminder.water', tone: 'info', title: 'Time for some water', body: `${w.n} of ${w.goal} glasses today` }) }
   }
   const nudge = () => { if (!isle && !isleBusy() && thirsty() && !document.querySelector('.notch.show')) showWater() }

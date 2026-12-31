@@ -39,7 +39,7 @@ import { phoneCode, phoneForget, phoneNotify, phoneOn, phoneRem, phoneState, pho
 import { workInit } from './phone-work.mjs'
 import { HIVE_DIR } from './hive-dir.mjs'
 import { cleanName, termArgs, termNew, termOptions, termSessions } from './terms.mjs'
-import { deck } from './deck.mjs'
+import { deck, deckReady } from './deck.mjs'
 
 const run = promisify(execFile)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -1248,6 +1248,6 @@ http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' })
   } catch (e) { if (!res.headersSent) send(res, 500, { error: String(e.message || e) }); else try { res.end() } catch {} }
-}).listen(PORT, '127.0.0.1', () => console.log(`Lead Hub bridge: http://127.0.0.1:${PORT}  (read-only; writes: focus a terminal, open Claude in a known repo)`))
+}).listen(PORT, '127.0.0.1', () => (deckReady(sh), console.log(`Lead Hub bridge: http://127.0.0.1:${PORT}  (read-only; writes: focus a terminal, open Claude in a known repo)`)))
 // Cortex stops the bridge with a signal: leave the normal way, so what it started (the sign over your apps, DeskDive, the Teams listener) is stopped too
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(0))

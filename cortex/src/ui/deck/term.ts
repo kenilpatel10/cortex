@@ -8,7 +8,7 @@ import type { Line, Msg } from './line'
 export interface Term { fit(): void; focus(): void; find(q: string, back?: boolean): void; font(px: number): void; claim(): void; text(): string; stop(): void }
 /** Answers a terminal gives by itself to questions in the output (its type, colours, cursor place). They are not typed by you, so they are not sent. */
 const AUTO = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\d+(?:;\d+)*t|\x1b\[[IO]|\x1b\][\d;]+[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
-const THEME = { background: '#0a0d14', foreground: '#d5deec', cursor: '#6ea8ff', cursorAccent: '#0a0d14', selectionBackground: 'rgba(110,168,255,.32)', black: '#1b2230', red: '#f2686f', green: '#4ade9a', yellow: '#f5b04a', blue: '#6ea8ff', magenta: '#b892ff', cyan: '#56cfe0', white: '#c9d3e3', brightBlack: '#667389', brightRed: '#ff8a90', brightGreen: '#7af0b8', brightYellow: '#ffc979', brightBlue: '#94c0ff', brightMagenta: '#cdb2ff', brightCyan: '#86e4f0', brightWhite: '#f3f7ff' }
+const THEME = { background: '#0b0f18', foreground: '#dbe3f0', cursor: '#6ea8ff', cursorAccent: '#0b0f18', selectionBackground: 'rgba(110,168,255,.32)', black: '#1b2230', red: '#f2686f', green: '#4ade9a', yellow: '#f5b04a', blue: '#6ea8ff', magenta: '#b892ff', cyan: '#56cfe0', white: '#c9d3e3', brightBlack: '#667389', brightRed: '#ff8a90', brightGreen: '#7af0b8', brightYellow: '#ffc979', brightBlue: '#94c0ff', brightMagenta: '#cdb2ff', brightCyan: '#86e4f0', brightWhite: '#f3f7ff' }
 
 /** A link goes straight to your browser. Agents often print links whose address is hidden behind their text: without this the terminal asks first and then opens nothing. */
 export const openLink = (url: string) => { if (/^(https?|mailto):/i.test(url)) window.open(url, '_blank') }
@@ -16,21 +16,25 @@ export const linkHandler = { activate: (_e: MouseEvent, url: string) => openLink
 
 export async function openTerm(host: HTMLElement, id: string, line: Line, o: { font: number; typed(d: string): void; state(s: 'live' | 'ended' | 'none', why?: string): void; note(m: string): void }): Promise<Term> {
   const [{ Terminal: T }, { FitAddon }, { SearchAddon: S }, { WebLinksAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-search'), import('@xterm/addon-web-links')])
+  await Promise.race([Promise.all(['13px', 'bold 13px'].map((f) => document.fonts.load(`${f} "JetBrains Mono"`))), new Promise((r) => setTimeout(r, 900))]).catch(() => []) // the letters are measured once, so their font has to be there first
   const wrap = document.createElement('div'); wrap.className = 'dkx'; host.replaceChildren(wrap)
-  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.18, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, linkHandler, theme: THEME })
+  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.12, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, linkHandler, theme: THEME })
   const fa = new FitAddon(), se: SearchAddon = new S(); t.loadAddon(fa); t.loadAddon(se); t.loadAddon(new WebLinksAddon((_e, url) => openLink(url))); t.open(wrap)
   let live = false, over = false, mine = { cols: 80, rows: 24 }, timer = 0
   const want = () => { const d = host.clientWidth > 40 && host.clientHeight > 30 ? fa.proposeDimensions() : undefined; return d && d.cols > 0 ? { cols: Math.max(20, Math.min(400, d.cols)), rows: Math.max(5, Math.min(200, d.rows)) } : null }
   // when another window holds the session at its own size, the whole screen is drawn at that size and scaled to fit, so no part is cut off
-  const scale = () => { const s = wrap.querySelector<HTMLElement>('.xterm-screen'); wrap.style.transform = ''; if (!s || (t.cols === mine.cols && t.rows === mine.rows)) return; const k = Math.min(1, host.clientWidth / (s.offsetWidth || 1), host.clientHeight / (s.offsetHeight || 1)); if (k < 1) wrap.style.transform = `scale(${k})` }
+  const scale = () => { const s = wrap.querySelector<HTMLElement>('.xterm-screen'); wrap.style.transform = ''; if (!s || (t.cols === mine.cols && t.rows === mine.rows)) return; const k = Math.min(2.6, host.clientWidth / (s.offsetWidth || 1), host.clientHeight / (s.offsetHeight || 1)); if (k < 0.995 || k > 1.03) wrap.style.transform = `scale(${k})` }
   const claim = () => { const d = want(); if (!d || over) return; mine = d; if (t.cols !== d.cols || t.rows !== d.rows) { t.resize(d.cols, d.rows); if (live) line.size(id, d.cols, d.rows) } scale() }
+  // the window you are working in decides the size: another one that shows the same session (Hivemind) only borrows it. A few tries, so two windows never fight over it
+  let tries: number[] = [], back = 0; const mineAgain = (ms = 220) => { clearTimeout(back); back = window.setTimeout(() => { if (over || !live || !document.hasFocus() || !host.clientWidth) return; const d = want(), t0 = Date.now(); if (!d || (t.cols === d.cols && t.rows === d.rows)) return; tries = tries.filter((x) => t0 - x < 15000); if (tries.length > 3) return; tries.push(t0); claim() }, ms) }
+  const onFocus = () => { tries = []; mineAgain(120) }; addEventListener('focus', onFocus)
   const fit = () => { clearTimeout(timer); timer = window.setTimeout(claim, 70) }
   const on = (m: Msg) => {
     if (over) return
     if (m.t === 'attached' && m.error) { live = false; o.state('none', m.error); return }
-    if (m.t === 'attached' || m.t === 'resync') { live = true; o.state('live'); if (m.cols && m.rows) t.resize(m.cols, m.rows); t.write('\x1bc' + (m.replay ?? ''), () => { t.scrollToBottom(); scale() }) }
+    if (m.t === 'attached' || m.t === 'resync') { live = true; o.state('live'); if (m.cols && m.rows) t.resize(m.cols, m.rows); t.write('\x1bc' + (m.replay ?? ''), () => { t.scrollToBottom(); scale(); mineAgain() }) }
     else if (m.t === 'data' && m.data) t.write(m.data)
-    else if (m.t === 'size' && m.cols && m.rows) { if (t.cols !== m.cols || t.rows !== m.rows) t.resize(m.cols, m.rows); scale() }
+    else if (m.t === 'size' && m.cols && m.rows) { if (t.cols !== m.cols || t.rows !== m.rows) t.resize(m.cols, m.rows); scale(); mineAgain() }
     else if (m.t === 'exit') { live = false; o.state('ended') }
   }
   mine = want() ?? mine; t.resize(mine.cols, mine.rows); line.on(id, on, mine.cols, mine.rows)
@@ -44,5 +48,5 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const onOver = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
   wrap.addEventListener('paste', onPaste, true); wrap.addEventListener('drop', onDrop); wrap.addEventListener('dragover', onOver)
   const ro = new ResizeObserver(fit); ro.observe(host); void document.fonts?.ready.then(fit)
-  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); ro.disconnect(); line.off(id); t.dispose(); wrap.remove() } }
+  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); line.off(id); t.dispose(); wrap.remove() } }
 }

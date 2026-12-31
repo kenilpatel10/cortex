@@ -46,6 +46,7 @@ import { startPhone } from './core/phone'
 import { mountHub } from './ui/hub'
 import { startTeams } from './core/teams'
 import { mountIsle } from './ui/isle'
+import { fullFor, mountEdges } from './ui/edges'
 import { mountJobs } from './ui/jobs'
 import { pullLimits } from './core/claude'
 import { mountVoice } from './voice/voice'
@@ -63,7 +64,7 @@ try { engine = new ParticleEngine(canvas) } catch { engine = null } // no WebGL:
 const motionFlag = () => { document.documentElement.dataset.motion = store.get('settings').anim }; motionFlag(); store.on('settings', motionFlag)
 if (engine) engine.setAnimLevel(lowPower ? 'reduced' : store.get('settings').anim)
 initWorkspace(app, engine)
-mountAssistant(app); mountHub(app); mountVoice(); startPhone(); mountQuickLog(app); mountNotifications(app); mountPalette(app); startNotify(); startReminders(); startTriageWatch(); mountExclusive(); mountIsle(app); mountJobs(app); startWorks(); startTeams(); void pullLimits(); setInterval(() => void pullLimits(), 30000)
+mountAssistant(app); mountHub(app); mountVoice(); startPhone(); mountQuickLog(app); mountNotifications(app); mountPalette(app); startNotify(); startReminders(); startTriageWatch(); mountExclusive(); mountIsle(app); mountEdges(app); mountJobs(app); startWorks(); startTeams(); void pullLimits(); setInterval(() => void pullLimits(), 30000)
 addEventListener('cortex:view', ((e: CustomEvent<string>) => void show(e.detail)) as EventListener)
 if (engine) engine.setCount(store.get('settings').particles || 'auto')
 
@@ -110,7 +111,7 @@ async function show(id: string) {
   const particles = !leanUI && !!(useGL && def.particleShape)
   canvas.style.opacity = particles ? '1' : '0'; canvas.style.pointerEvents = particles ? '' : 'none'; engine?.setPaused(!particles)
   if (particles) { const first = !introDone && def.id === 'brain' && calm && !new URLSearchParams(location.search).has('nointro'); if (first) { await intro(); if (tk !== showTk) return } else if (wsOpen()) resumeTo(def.particleShape!); else { if (calm && prev && prev !== def.id) { engine!.scaleTo(0.45, 0); void engine!.scaleTo(1, 0.9) } void engine!.morphTo(def.particleShape!) } } else if (!wsOpen()) engine?.scaleTo(1, 0)
-  inst = eff.mount({ root: overlay, stage, engine: engine! })
+  fullFor(shown); inst = eff.mount({ root: overlay, stage, engine: engine! })
   paintDock(shown)
 }
 /** One flat row of screens: icons, with the name shown on the one you are in. Keys: 1–8, or G then a letter. */
@@ -145,6 +146,7 @@ mountSetup(app)
 mountPrefs(app, (key, s) => {
   if (key === 'anim') { engine?.setAnimLevel(s.anim); return }
   if (key === 'hide') return paintTabs()
+  if (key === 'bars' || key === 'side') return fullFor()
   paintHome(); paintTabs(); void show('brain')
 })
 mountKeys(app, (v) => void show(v), () => shownTabs().map((t) => t.id), () => curId)

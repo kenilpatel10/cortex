@@ -4,6 +4,7 @@ const dir = process.env.FAKE_HIVE_DIR, a = process.argv.slice(2), has = (...w) =
 const file = dir + '/tiles.json', tiles = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
 appendFileSync(dir + '/hive.log', JSON.stringify(a) + '\n')
 const out = (o) => { console.log(JSON.stringify(o)); process.exit(0) }
+if (a[0] === 'ctl' && existsSync(dir + '/closed')) { console.error(JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'not running' } })); process.exit(3) } // the Hivemind app is closed
 if (has('list-workspaces')) out({ workspaces: [{ repo: process.env.FAKE_HIVE_REPO, title: 'shop' }] })
 if (has('agents', 'list')) out({ agents: [{ id: 'claude', error: null, disabled: false, found: '/bin/claude' }] })
 if (has('sessions')) out({ agent: 'claude', resumable: true, sessions: [{ id: '11111111-2222-3333-4444-555555555555', title: 'Old work', updated: 1700000000000 }] })

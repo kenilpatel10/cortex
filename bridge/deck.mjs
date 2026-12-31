@@ -11,15 +11,20 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { mkdir, open, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { HIVE_DIR } from './hive-dir.mjs'
+import { canStart, cleanEnv, keepEngine, startEngine } from './engine.mjs'
 import { projects } from './jobs/local.mjs'
 import { MODELS, MODES, cleanName, termNew, termSessions } from './terms.mjs'
 
 const CDIR = process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), SOCK = process.env.CORTEX_PTY_SOCK || path.join(HIVE_DIR, 'pty-daemon.sock'), STORE = path.join(CDIR, 'deck.json')
 const ID = /^(?:hm:tile-[a-z0-9-]+|cx-[a-z0-9-]+)$/i, OWN = /^cx-/, UUID = /^[0-9a-f-]{36}$/i
-const APP = [path.join(os.homedir(), '.hivemind-app', 'hivemind.app'), '/Applications/hivemind.app']
+// tests bring their own pretend service: nothing real is started for them
+const AUTO = process.env.CORTEX_ENGINE === '1' || (!process.env.CORTEX_PTY_SOCK && !process.env.CORTEX_TEST)
 const parse = (r) => { try { return JSON.parse(r.out) } catch { return {} } }
 const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return n >= lo && n <= hi ? n : d }
 let own = {}; try { own = JSON.parse(readFileSync(STORE, 'utf8')) || {} } catch { /* none yet */ }
+// what the Hivemind app last said about its own sessions, so they keep their names and projects while it is closed
+const SEEN = path.join(CDIR, 'deck-seen.json'); let seen = {}, seenAs = ''; try { seenAs = readFileSync(SEEN, 'utf8'); seen = JSON.parse(seenAs) || {} } catch { /* none yet */ }
+const keepSeen = () => { const t = JSON.stringify(seen); if (t === seenAs) return; seenAs = t; try { mkdirSync(CDIR, { recursive: true }); writeFileSync(SEEN, t, { mode: 0o600 }) } catch { /* only names */ } }
 const keepOwn = () => { try { mkdirSync(CDIR, { recursive: true }); writeFileSync(STORE, JSON.stringify(own, null, 1), { mode: 0o600 }) } catch { /* names are lost, sessions are not */ } }
 
 // ---------- the terminal service ----------
@@ -61,23 +66,36 @@ async function fromApp(sh) {
   return (app.busy ??= Promise.all(['tiles', 'agents', 'frames'].map((x) => sh('hive', ['ctl', x, '--json'], undefined, 8000))).then(([t, a, f]) => { app = { at: Date.now(), up: t.ok, tiles: parse(t).tiles || [], agents: parse(a).agents || [], frames: parse(f).frames || [], busy: null }; return app }, () => { app = { ...app, at: Date.now(), up: false, busy: null }; return app }))
 }
 const screenState = { working: 'working', waiting: 'waiting', idle: 'idle' }
+/** What an agent is doing, read from its own screen: for the ones Cortex started, which report to nobody. */
+export function stateOf(text) {
+  const t = String(text || '').split('\n').filter((l) => l.trim()).slice(-14).join('\n')
+  return choicesOf(text) || /enter to (confirm|select|submit|continue)|\(y\/n\)|do you want to (proceed|make this edit)/i.test(t) ? 'waiting' : /(esc|ctrl\+c) to interrupt/i.test(t) ? 'working' : 'idle'
+}
+const was = new Map()
+async function ownStates(ids) {
+  await Promise.all(ids.map(async (id) => { const n = stateOf(await screenOf(id)), o = was.get(id); if (!o) was.set(id, { s: n, at: own[id]?.at || Date.now() }); else if (n !== o.s && !(n === 'idle' && o.s === 'done')) { was.set(id, { s: n === 'idle' && o.s === 'working' ? 'done' : n, at: Date.now() }) } }))
+  for (const k of was.keys()) if (!ids.includes(k)) was.delete(k)
+}
 export async function deckList(sh) {
-  const [a, l] = await Promise.all([fromApp(sh), ask({ t: 'list', detail: true })]), live = new Map((l?.detail || []).map((x) => [x.id, x])), out = [], fr = new Map(a.frames.map((f) => [f.id, f.name])), ag = new Map(a.agents.map((x) => [x.tile, x]))
+  let [a, l] = await Promise.all([fromApp(sh), ask({ t: 'list', detail: true })])
+  if (!l && AUTO && (await keepEngine(SOCK, sh)).ok) l = await ask({ t: 'list', detail: true })
+  await ownStates((l?.detail || []).filter((x) => own[x.id]?.agent && x.state === 'live').map((x) => x.id))
+  const live = new Map((l?.detail || []).map((x) => [x.id, x])), out = [], fr = new Map(a.frames.map((f) => [f.id, f.name])), ag = new Map(a.agents.map((x) => [x.tile, x]))
   const row = (id, x) => { const p = live.get(id), s = mon.st.get(id) || {}, line = mon.line.get(id); return { id, cwd: p?.cwd || '', background: s.background || 0, subagents: (s.subagents || []).length, compacting: !!s.compacting, says: mon.says.get(id) || '', live: !!p, ...x, line: String(x.line || line || '').slice(0, 300) } }
   for (const t of a.up ? a.tiles : []) { if (t.kind === 'tool') continue; const id = 'hm:' + t.tile, g = ag.get(t.tile) || {}; out.push(row(id, { tile: t.tile, kind: t.kind === 'agent' ? 'agent' : 'shell', agent: t.agent || g.agent || '', name: g.name || t.name || t.tile, frame: t.frame, group: fr.get(t.frame) || '', state: g.state || t.state || 'idle', since: g.since || 0, session: g.session || '', wait: g.waiting ? { kind: g.waiting.kind || '', tool: g.waiting.tool?.name || '', about: String(g.waiting.tool?.about || g.waiting.asks || '').slice(0, 600) } : undefined, line: g.line, asleep: (g.state || t.state) === 'asleep' })) }
   // the screen can already be asking while the last status still says it works: the question counts
   for (const x of out) if (x.state === 'working' && mon.st.get(x.id)?.screen === 'waiting') x.state = 'waiting'
-  const seen = new Set(out.map((x) => x.id))
+  const have = new Set(out.map((x) => x.id)); if (a.up && l) { seen = Object.fromEntries(out.filter((x) => x.tile).map((x) => [x.id, { name: x.name, group: x.group, agent: x.agent, kind: x.kind, session: x.session }])); keepSeen() }
   for (const p of live.values()) {
-    if (seen.has(p.id) || !ID.test(p.id) || p.state === 'exited') continue
-    const o = own[p.id], s = mon.st.get(p.id) || {}, cmd = path.basename(p.cmd || ''), isAgent = OWN.test(p.id) ? !!o?.agent : true
-    out.push(row(p.id, { tile: OWN.test(p.id) ? '' : p.id.slice(3), kind: isAgent ? 'agent' : 'shell', agent: o?.agent || (isAgent ? cmd : ''), name: o?.name || clean(p.title) || (isAgent ? cmd : path.basename(p.cwd || '') || 'Shell'), frame: '', group: '', state: isAgent ? s.state || screenState[s.screen] || 'idle' : 'shell', since: s.since || o?.at || 0, session: s.session || o?.session || '' }))
+    if (have.has(p.id) || !ID.test(p.id) || p.state === 'exited') continue
+    const k = seen[p.id], o = own[p.id] || k, s = mon.st.get(p.id) || {}, cmd = path.basename(p.cmd || ''), isAgent = OWN.test(p.id) ? !!o?.agent : k ? k.kind === 'agent' : true, zz = p.state === 'frozen' || !!p.asleep, w = was.get(p.id)
+    out.push(row(p.id, { tile: OWN.test(p.id) ? '' : p.id.slice(3), kind: isAgent ? 'agent' : 'shell', agent: o?.agent || (isAgent ? cmd : ''), name: o?.name || clean(p.title) || (isAgent ? cmd : path.basename(p.cwd || '') || 'Shell'), frame: '', group: k?.group || '', ...(zz ? { asleep: true, live: false } : {}), state: zz ? 'asleep' : !isAgent ? 'shell' : w ? w.s : s.state || screenState[s.screen] || 'idle', since: (w ? w.at : s.since) || o?.at || 0, session: s.session || o?.session || '' }))
   }
   // a session's group: its folder's name, so shells sit beside the agents of the same project
   const byCwd = new Map(); for (const x of out) if (x.group && x.cwd && !byCwd.has(x.cwd)) byCwd.set(x.cwd, x.group)
   for (const x of out) x.group ||= byCwd.get(x.cwd) || path.basename(x.cwd || '') || 'Other'
   if (l) { let gone = false; for (const k of Object.keys(own)) if (!live.has(k) && Date.now() - own[k].at > 60000) { delete own[k]; gone = true } if (gone) keepOwn() }
-  return { ok: true, engine: !!l, app: a.up, canStart: APP.some((p) => existsSync(p)), sessions: out, frames: a.frames.map((f) => ({ id: f.id, name: f.name })) }
+  return { ok: true, engine: !!l, app: a.up, canStart: canStart(), sessions: out, frames: a.frames.map((f) => ({ id: f.id, name: f.name })) }
 }
 
 // ---------- live panes ----------
@@ -124,13 +142,25 @@ async function answer(id, n, sig) {
 }
 
 // ---------- start and steer ----------
-const cleanEnv = () => { const e = {}; for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|HIVEMIND|HIVE_|CORTEX|npm_|ELECTRON|VSCODE|NODE_OPTIONS$|GIT_|PORT$)/i.test(k)) e[k] = v; return { ...e, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: e.LANG || 'en_US.UTF-8' } }
 /** Starts a shell in the terminal service. It keeps running when Cortex is closed, like every other session. */
 async function startShell(cwd, name) {
   const id = 'cx-' + Date.now().toString(36) + randomBytes(3).toString('hex'), cmd = process.env.SHELL && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh'
   const r = await ask({ t: 'attach', id, spec: { cwd, cmd, args: ['-l'], cols: 110, rows: 30, env: cleanEnv() } }, 8000)
   if (!r || r.error || !(r.pid > 0)) return { ok: false, error: r?.error || 'The terminal service did not answer.' }
   own[id] = { name: cleanName(name) || '', at: Date.now(), cwd }; keepOwn(); monitor().w({ t: 'detach', id }); return { ok: true, id }
+}
+/** Starts an agent straight in the engine, for when the Hivemind app is closed. Its program is run directly, with its words as separate arguments: no shell reads them. */
+const onPath = (c) => String(process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, c)).find((f) => path.isAbsolute(f) && existsSync(f)) || ''
+async function startAgent(sh, j, folder) {
+  const agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 4000), id = 'cx-' + Date.now().toString(36) + randomBytes(3).toString('hex')
+  if (agent !== 'claude' && agent !== 'codex') return { ok: false, error: 'Cortex can start Claude and Codex by itself. Open Hivemind once for other agents.' }
+  if (!MODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
+  if (resume && !UUID.test(resume)) return { ok: false, error: 'That past session is not known.' }
+  const cmd = onPath(agent); if (!cmd) return { ok: false, error: `${agent === 'claude' ? 'Claude Code' : 'Codex'} was not found on this computer.` }
+  const session = resume || (agent === 'claude' ? randomUUID() : ''), args = agent === 'claude' ? [...(resume ? ['--resume', resume] : ['--session-id', session]), ...(mode ? ['--permission-mode', mode] : []), ...(model ? ['--model', model] : [])] : resume ? ['resume', resume] : []; if (prompt && !resume) args.push('--', prompt)
+  if (AUTO) { const e = await startEngine(SOCK, sh); if (!e.ok) return e }
+  const r = await ask({ t: 'attach', id, spec: { cwd: folder, cmd, args, cols: 110, rows: 30, env: cleanEnv() } }, 8000); if (!r || r.error || !(r.pid > 0)) return { ok: false, error: r?.error || 'The engine did not answer.' }
+  own[id] = { name: cleanName(j.name) || cleanName(prompt.split('\n')[0]).slice(0, 60) || '', at: Date.now(), cwd: folder, agent, session }; keepOwn(); monitor().w({ t: 'detach', id }); return { ok: true, id }
 }
 const git = (root, args, ms = 20000, input) => new Promise((r) => { const p = execFile('git', ['--no-pager', '-c', 'core.quotepath=off', '-C', root, ...args], { timeout: ms, maxBuffer: 24 * 1024 * 1024, env: { ...process.env, GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GIT_EXTERNAL_DIFF: undefined, GIT_OPTIONAL_LOCKS: args[0] === 'status' || args[0] === 'diff' ? '0' : '1' } }, (e, o, x) => r({ ok: !e, code: e?.code ?? 0, out: String(o || ''), err: String(x || (e && e.message) || '').trim().slice(0, 1200) })); if (input !== undefined) p.stdin.end(input) })
 const BRANCH = /^(?!-)(?!.*(?:\.\.|@\{|\/\/|\.lock$|[/.]$))[\w./#-]{1,120}$/
@@ -144,7 +174,8 @@ async function worktree(folder, branch) {
 async function start(sh, j) {
   const known = await folders(); let folder = String(j.folder || ''); if (!known.has(folder)) return { ok: false, error: 'That folder is not one of your projects.' }
   if (j.branch) { const w = await worktree(folder, String(j.branch).trim()); if (!w.ok) return w; folder = w.dir; extra.add(folder) }
-  if (j.kind === 'shell') return startShell(folder, j.name)
+  if (j.kind === 'shell') { if (AUTO) { const e = await startEngine(SOCK, sh); if (!e.ok) return e } return startShell(folder, j.name) }
+  app.at = 0; if (!(await fromApp(sh)).up) return startAgent(sh, j, folder)
   const r = await termNew(sh, { ...j, folder }, [{ path: folder }]); app.at = 0
   return r.ok ? { ok: true, id: 'hm:' + r.tile } : r
 }
@@ -152,24 +183,30 @@ async function start(sh, j) {
 async function team(sh, j) {
   const items = (Array.isArray(j.items) ? j.items : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 8), prompt = String(j.prompt || '').trim(); if (!items.length || !prompt) return { ok: false, error: 'Write the task, and at least one line to split it by.' }
   const ids = [], errs = []
-  for (const it of items) { const r = await start(sh, { ...j, kind: 'agent', resume: '', branch: j.apart ? 'team/' + it.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : '', name: it.slice(0, 60), prompt: prompt.includes('{item}') ? prompt.replaceAll('{item}', it) : `${prompt}\n\n${it}` }); if (r.ok) { ids.push(r.id); if (/^hm:tile-/.test(j.to || '')) await sh('hive', ['ctl', 'connect', r.id.slice(3), j.to.slice(3), '--json'], undefined, 15000) } else errs.push(`${it}: ${r.error}`) }
+  for (const it of items) { const r = await start(sh, { ...j, kind: 'agent', resume: '', branch: j.apart ? 'team/' + it.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : '', name: it.slice(0, 60), prompt: prompt.includes('{item}') ? prompt.replaceAll('{item}', it) : `${prompt}\n\n${it}` }); if (r.ok) { ids.push(r.id); if (/^hm:tile-/.test(j.to || '') && app.up && /^hm:/.test(r.id)) await sh('hive', ['ctl', 'connect', r.id.slice(3), j.to.slice(3), '--json'], undefined, 15000) } else errs.push(`${it}: ${r.error}`) }
+  if (j.to && !app.up) errs.push('Their replies are not passed on: that needs the Hivemind app open')
   return { ok: !!ids.length, ids, error: errs.join(' · ') }
 }
-const said = (r) => (/UNAVAILABLE/.test(r.err || '') ? 'The Hivemind engine is not running. Start it from the bar at the top.' : (() => { try { return JSON.parse(r.err).error.message } catch { return r.err || 'Hivemind did not answer.' } })())
+const said = (r) => (/UNAVAILABLE/.test(r.err || '') ? 'This one needs the Hivemind app open.' : (() => { try { return JSON.parse(r.err).error.message } catch { return r.err || 'Hivemind did not answer.' } })())
 async function act(sh, j) {
   const id = String(j.id || ''); if (!ID.test(id)) return { ok: false, error: 'That session is not known.' }
   const list = (await deckList(sh)).sessions, s = list.find((x) => x.id === id); if (!s) return { ok: false, error: 'That session is not there any more.' }
   const tile = s.tile, ctl = async (...a) => { const r = await sh('hive', ['ctl', ...a, '--json'], undefined, 20000); app.at = 0; return r.ok ? { ok: true, r: parse(r) } : { ok: false, error: said(r) } }
-  if (j.op === 'rename') { const n = cleanName(j.name); if (!n) return { ok: false, error: 'Write a name.' }; if (OWN.test(id)) { own[id] = { ...(own[id] || { at: Date.now() }), name: n }; keepOwn(); return { ok: true } } return ctl('rename', tile, n) }
+  if (j.op === 'rename') { const n = cleanName(j.name); if (!n) return { ok: false, error: 'Write a name.' }; if (OWN.test(id)) { own[id] = { ...(own[id] || { at: Date.now() }), name: n }; keepOwn(); return { ok: true } } if (!app.up) { seen[id] = { ...(seen[id] || { group: s.group, agent: s.agent, kind: s.kind, session: s.session }), name: n }; keepSeen(); return { ok: true } } return ctl('rename', tile, n) }
   if (j.op === 'close') { if (OWN.test(id) || !app.up) { monitor().w({ t: 'kill', id }); delete own[id]; keepOwn(); return { ok: true } } return ctl('close', tile) }
-  if (OWN.test(id)) return { ok: false, error: 'A plain shell cannot do that.' }
+  if (s.kind === 'shell' && j.op !== 'wake') return { ok: false, error: 'A plain shell cannot do that.' }
+  // without the app, or for an agent it does not know, the engine and the terminal itself do it
+  if (OWN.test(id) || !app.up) {
+    if (j.op === 'sleep') { if (/^(waiting|working)$/.test(s.state)) return { ok: false, error: 'It is busy or waiting for you, so it was left as it is.' }; const r = await ask({ t: 'sleep', id }, 10000); return r && !r.error ? { ok: true } : { ok: false, error: r?.error || 'The engine did not answer.' } }
+    if (j.op === 'wake') { const r = await ask({ t: 'attach', id, wake: true, spec: { cwd: s.cwd, cmd: s.agent || 'claude', args: [], cols: 110, rows: 30, env: cleanEnv() } }, 12000); monitor().w({ t: 'detach', id }); return r?.pid > 0 ? { ok: true } : { ok: false, error: r?.error || 'It did not wake.' } }
+    if (j.op === 'send') { const t = String(j.text || '').trim().slice(0, 20000); if (!t) return { ok: false, error: 'Write a message.' }; const w = monitor(); if (j.interrupt) { w.w({ t: 'write', id, data: '\x1b' }); await new Promise((r) => setTimeout(r, 250)) } w.w({ t: 'write', id, data: t, paste: true }); await new Promise((r) => setTimeout(r, 200)); w.w({ t: 'write', id, data: '\r' }); return { ok: true } }
+    return { ok: false, error: OWN.test(id) ? 'Passing replies on works for agents started while the Hivemind app is open.' : 'Passing replies on needs the Hivemind app open.' }
+  }
   if (j.op === 'sleep' || j.op === 'wake') { const r = await ctl(j.op, tile), k = r.r?.skipped?.[0]; return k && !k.already ? { ok: false, error: /^(waiting|working)/.test(k.why || '') ? 'It is busy or waiting for you, so it was left as it is.' : String(k.why || 'Hivemind left it as it is.') } : r }
   if (j.op === 'connect' || j.op === 'disconnect') { const to = list.find((x) => x.id === j.to && x.kind === 'agent' && x.tile && x.id !== id); return to ? ctl(j.op, tile, to.tile) : { ok: false, error: 'Choose another agent.' } }
   if (j.op === 'send') { const t = String(j.text || '').trim().slice(0, 20000); return t ? ctl('send', ...(j.interrupt ? ['--interrupt'] : []), tile, t.replace(/^-+/, '')) : { ok: false, error: 'Write a message.' } }
   return { ok: false, error: 'That is not something a session can do.' }
 }
-/** Starts Hivemind without bringing its window forward: only its engine is needed. */
-async function engine() { const a = APP.find((p) => existsSync(p)); if (process.platform !== 'darwin' || !a) return { ok: false, error: 'Hivemind is not installed where Cortex looks for it.' }; await new Promise((r) => execFile('open', ['-g', '-j', a], () => r())); app.at = 0; return { ok: true } }
 
 // ---------- the project of a session ----------
 const extra = new Set()
@@ -245,6 +282,15 @@ async function find(root, q, inText) {
 
 // ---------- the conversation ----------
 /** A Claude conversation, read from Claude's own file: instant, and with its whole recent history. */
+/** Earlier Claude conversations of a folder, from Claude's own files: for when the Hivemind app is closed. */
+async function pastOf(folder) {
+  const dir = path.join(os.homedir(), '.claude', 'projects', folder.replace(/[^A-Za-z0-9]/g, '-')), fs = await Promise.all((await readdir(dir).catch(() => [])).filter((f) => UUID.test(f.slice(0, -6)) && f.endsWith('.jsonl')).map(async (f) => ({ id: f.slice(0, -6), f: path.join(dir, f), at: (await stat(path.join(dir, f))).mtimeMs })))
+  const rows = await Promise.all(fs.sort((a, b) => b.at - a.at).slice(0, 20).map(async ({ id, f, at }) => {
+    const fh = await open(f, 'r'), b = Buffer.alloc(200000), { bytesRead } = await fh.read(b, 0, b.length, 0); await fh.close(); let title = ''
+    for (const l of b.toString('utf8', 0, bytesRead).split('\n')) { let j; try { j = JSON.parse(l) } catch { continue } const c = j.type === 'user' && !j.isMeta ? j.message?.content : '', t = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x) => x.type === 'text')?.text || '' : ''; if (t && !t.startsWith('<')) { title = t.replace(/\s+/g, ' ').slice(0, 120); break } }
+    return title ? { id, title, at } : null }))
+  return { ok: true, resumable: true, sessions: rows.filter(Boolean) }
+}
 async function chat(sh, id, since, most = 1500000) {
   const s = (await deckList(sh)).sessions.find((x) => x.id === id); if (!s) return { items: [], note: 'That session is not there any more.' }; let sid = s.session
   if (!UUID.test(sid || '')) try { sid = JSON.parse(await readFile(path.join(HIVE_DIR, 'tile-sessions', Buffer.from(id).toString('base64url') + '.json'), 'utf8')).session_id } catch { /* none */ }
@@ -283,7 +329,7 @@ export async function deck(req, res, { sh, send }) {
       if (at === 'ask') return ok({ ok: true, ask: ID.test(q('id')) ? choicesOf(await screenOf(q('id'))) : null })
       if (at === 'chat') return ok(ID.test(q('id')) ? await chat(sh, q('id'), Number(q('since')) || 0) : { items: [], note: 'That session is not known.' })
       if (at === 'options') { const [a, ps] = await Promise.all([sh('hive', ['agents', 'list', '--found', '--json']), projects()]), f = await folders(), names = new Map(ps.map((x) => [x.path, x.name])); return ok({ ok: true, agents: (parse(a).agents || []).filter((x) => x.id && !x.error && !x.disabled).map((x) => x.id), folders: [...f].map((x) => ({ path: x, name: names.get(x) || path.basename(x) })).sort((x, y) => x.name.localeCompare(y.name)), modes: MODES, models: MODELS }) }
-      if (at === 'sessions') return ok(await termSessions(sh, q('agent'), q('folder'), [...await folders()].map((x) => ({ path: x }))))
+      if (at === 'sessions') { const f = await folders(), r = await termSessions(sh, q('agent'), q('folder'), [...f].map((x) => ({ path: x }))); return ok(!r.ok && q('agent') === 'claude' && f.has(q('folder')) ? await pastOf(q('folder')) : r) }
       if (at === 'tree') return ok(await tree(q('root'), q('dir')))
       if (at === 'file') return ok(await readOne(q('root'), q('path')))
       if (at === 'changes') return ok(await changes(q('root')))
@@ -299,10 +345,12 @@ export async function deck(req, res, { sh, send }) {
       if (at === 'team') return ok(await team(sh, j))
       if (at === 'answer') return ok(ID.test(j.id || '') ? await answer(j.id, j.n, String(j.sig || '')) : { ok: false, error: 'That session is not known.' })
       if (at === 'act') return ok(await act(sh, j))
-      if (at === 'engine') return ok(await engine())
+      if (at === 'engine') return ok(await startEngine(SOCK, sh))
       if (at === 'save') return ok(await saveOne(j))
       if (at === 'git') return ok(await gitDo(j))
     }
     return send(res, 404, { error: 'not found' }), true
   } catch (e) { if (!res.headersSent) send(res, 200, { ok: false, error: String(e.message || e) }); return true }
 }
+/** Called once when Cortex starts: the sessions are ready before the screen is opened. */
+export const deckReady = (sh) => { if (AUTO) void keepEngine(SOCK, sh).catch(() => {}) }

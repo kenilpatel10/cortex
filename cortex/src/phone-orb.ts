@@ -3,7 +3,7 @@
  *  Drag to turn it. It stops while it is not on screen, and for good once its canvas is taken out of the page.
  *  `n`: how many dots (fewer for the small loading brain). `intro`: the dots fly in from all sides and form the brain. `spin`: turns faster, for loading. */
 const TEAM = [[167, 155, 255], [106, 169, 255], [255, 180, 84], [90, 209, 230], [255, 122, 184]] as const
-export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boolean; spin?: number; dust?: boolean; /** part of the room the brain takes (1 = all) */ scale?: number; /** dot size, for a very small brain */ dot?: number } = {}): { busy: (n: number) => void; on: (v: boolean) => void; intro: () => void; /** the dots have all arrived */ formed: () => boolean; /** how far it has turned; give a value to set it, so one brain can take over from another without a jump */ rot: (r?: number) => number } {
+export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boolean; spin?: number; dust?: boolean; /** part of the room the brain takes (1 = all) */ scale?: number; /** dot size, for a very small brain */ dot?: number; /** the most pictures a second */ fps?: number } = {}): { busy: (n: number) => void; on: (v: boolean) => void; intro: () => void; /** the dots have all arrived */ formed: () => boolean; /** how far it has turned; give a value to set it, so one brain can take over from another without a jump */ rot: (r?: number) => number } {
   const N = opt.n ?? 7200, LINKS = N > 3000 ? 16 : 0, spin = opt.spin ?? 1, scale = opt.scale ?? 1, dot = opt.dot ?? 1
   const g = cv.getContext('2d')!; let seed = 11; const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
   const X = new Float32Array(N), Y = new Float32Array(N), Z = new Float32Array(N), S = new Float32Array(N), REG = new Uint8Array(N)
@@ -32,7 +32,7 @@ export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boole
   let rot = 0.9, tilt = -0.3, vel = 0, level = 0, want = 0, live = false, raf = 0, last = 0, w = 0, h = 0, time = 0
   const size = () => { const d = Math.min(devicePixelRatio || 1, 2); w = cv.clientWidth; h = cv.clientHeight; cv.width = Math.round(w * d); cv.height = Math.round(h * d); g.setTransform(d, 0, 0, d, 0, 0) }
   const frame = (t: number) => {
-    raf = 0; if (!cv.isConnected) live = false; if (!live) return; const dt = Math.min(50, t - last || 16); last = t; time += dt * 0.001; if (cv.clientWidth !== w || cv.clientHeight !== h) size()
+    raf = 0; if (!cv.isConnected) live = false; if (!live) return; if (opt.fps && last && t - last < 1000 / opt.fps - 3) { raf = requestAnimationFrame(frame); return } const dt = Math.min(50, t - last || 16); last = t; time += dt * 0.001; if (cv.clientWidth !== w || cv.clientHeight !== h) size()
     level += (want - level) * Math.min(1, dt / 140); rot += dt * (0.00016 + 0.0005 * level) * spin + vel + (1 - it) * dt * 0.0012; vel *= 0.94; if (it < 1) it = Math.min(1, it + dt / 1500); const e = 1 - Math.pow(1 - it, 3), f = 1 - e
     const cy = Math.cos(rot), sy = Math.sin(rot), cx = Math.cos(tilt), sx = Math.sin(tilt), R = Math.min(w * 0.5, h * 0.6) * scale * (1 + 0.06 * level), ox = w / 2, oy = h / 2 + R * 0.16
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.clearRect(0, 0, w, h)
