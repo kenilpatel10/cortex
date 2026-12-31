@@ -49,7 +49,8 @@ export async function triage(x, chat, fake) {
   const need = s === 'urgent' ? 3 : s === 'off' ? 9 : 2; if (v.level < need || D.muted(chat?.id)) return v
   // a run of messages in one chat rings once in a minute, unless it turned urgent
   const key = chat?.id || x.title, last = rang.get(key); if (last && Date.now() - last.at < 60000 && v.level <= last.level) return v; rang.set(key, { at: Date.now(), level: v.level })
-  await D.note({ type: 'teams.msg', key: key + ':' + x.id, tone: v.level === 3 ? 'bad' : 'warn', title: v.level === 3 ? `Urgent: ${x.title}` : tag ? `You were tagged in ${x.title}` : direct ? `${x.title} needs you` : x.title, body: String(x.text).slice(0, 300), lines: [v.why, v.ask ? `Say: “${v.ask}”` : ''].filter(Boolean), ...(v.ask ? { ask: v.ask } : {}), chat: chat?.id || '' })
+  // a message sent straight to you is about its sender: with "only my team" on, it rings for team members. An urgent one always rings
+  await D.note({ type: 'teams.msg', ...(direct ? { who: x.title } : {}), always: v.level === 3, key: key + ':' + x.id, tone: v.level === 3 ? 'bad' : 'warn', title: v.level === 3 ? `Urgent: ${x.title}` : tag ? `You were tagged in ${x.title}` : direct ? `${x.title} needs you` : x.title, body: String(x.text).slice(0, 300), lines: [v.why, v.ask ? `Say: “${v.ask}”` : ''].filter(Boolean), ...(v.ask ? { ask: v.ask } : {}), chat: chat?.id || '' })
   return v
 }
 export function triageInit(deps) { D = deps }

@@ -1,4 +1,6 @@
 import { pload } from './pload'
+import { store } from '../core/store'
+import { pullAlerts, saveAlerts, type Alerts } from '../core/myteam'
 import { esc as escText, h } from './dom'
 import { li } from './lucide'
 import { setModules } from '../core/triage'
@@ -57,7 +59,7 @@ export function mountSetup(app: HTMLElement): void {
       ${rr.drops.length ? `<ul class="rrl">${rr.drops.map((x) => `<li><b class="sev ${esc(x.sev.toLowerCase())}">${esc(x.sev[0] + x.sev.slice(1).toLowerCase())}</b><span>${esc(x.title)}<small>#${x.pr} · ${esc(x.file)}${x.why ? ' · ' + esc(x.why) : ''}</small></span><button class="act" data-rrforget="${x.rid}:${esc(x.fid)}"${rrBusy ? ' disabled' : ''}>Forget</button></li>`).join('')}</ul>` : '<p class="sempty">Nothing dropped yet.</p>'}`
   }
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
-  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['brain', 'Assistant', 'zap'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
+  const TABS = [['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['brain', 'Assistant', 'zap'], ['alerts', 'Alerts and my team', 'bell'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
   let ai: Ai | null = null // what you changed on the Reviews and voice tab and did not save yet
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
@@ -126,6 +128,37 @@ export function mountSetup(app: HTMLElement): void {
       <h4 class="phh">What it remembers about your team</h4>${memo === null ? pload('Reading…', 'sm') : memo.length ? `<ul class="phones">${memo.map((m, i) => `<li><b style="font-weight:400">${esc(m)}</b><small><button class="mini" data-memo="${i}">Forget</button></small></li>`).join('')}</ul>` : '<p class="shelp">Nothing yet. Tell it a standing rule, like “remember that VAPT bugs are always priority 1”, and it uses that from then on.</p>'}
       <h4 class="phh">Things you can say</h4><div class="saylist">${SAY.map(([t, l]) => `<div><b>${t}</b>${l.map((x) => `<span>${esc(x)}</span>`).join('')}</div>`).join('')}</div>`
   }
+  // ---- Alerts and my team: who your team is, which repositories' pull requests ring, and a switch for every kind of alert. Each change is saved at once
+  let al: Alerts | null = null, alAsked = false, alNote = ''
+  const alLoad = async () => { al = await pullAlerts(); if (!box.hidden && tab === 'alerts') draw() }
+  const alSave = async (b: Parameters<typeof saveAlerts>[0]) => { if (!al) return; al = await saveAlerts(b, al); alNote = al.ok ? 'Saved' : (al.error ?? 'That did not save.'); draw() }
+  const alView = () => {
+    if (!alAsked) { alAsked = true; void alLoad() }
+    if (!al) return `<h3>Alerts and my team</h3>${pload('Reading the settings…', 'sm')}`
+    const a = al, groups = [...new Set(a.kinds.map((k) => k.group))], more = a.known.people.filter((p) => !a.team.some((t) => t.toLowerCase() === p.name.toLowerCase())), names = [...new Set([...more.map((p) => p.name), ...(store.get('org')?.members ?? []).map((m) => m.name)])].filter((n) => n !== a.me && !a.team.includes(n)).sort()
+    const repos = [...a.known.repos, ...a.repos.filter((r) => !a.known.repos.some((k) => k.name === r)).map((name) => ({ name, n: 0 }))]
+    return `<h3>Alerts and my team</h3><p class="slead">Say once who your team is and what should reach you. This decides what rings on this computer, at the notch and on your phone. It hides nothing: every screen still shows everyone and every pull request.</p>
+      <h4 class="phh">My team</h4><p class="shelp" style="margin:0 0 8px">These people come first on People, Team Day and the other screens, and Team Day gets a “My team” filter.</p>
+      <div class="alchips">${a.team.length ? a.team.map((t) => `<span class="alchip">${esc(t)}<button data-alrm="${esc(t)}" aria-label="Remove ${esc(t)}">×</button></span>`).join('') : '<span class="shelp">Nobody yet.</span>'}</div>
+      <div class="aladd"><input type="text" data-aladd list="al-people" placeholder="Add a person: type a name" autocomplete="off"><datalist id="al-people">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist><button class="act" data-aladdgo>Add</button></div>
+      <label class="sck"><input type="checkbox" data-alteam ${a.teamOnly ? 'checked' : ''} ${a.team.length ? '' : 'disabled'}><span>Alerts about people: only my team<small class="shelp">A pull request to review, a push after your review or a direct Teams message rings only when it is from someone on your team. Your own pull requests, your tickets and urgent Teams messages always ring.</small></span></label>
+      <h4 class="phh">Pull request alerts</h4><p class="shelp" style="margin:0 0 8px">${a.repos.length ? `Only pull requests in ${a.repos.length === 1 ? 'this repository' : 'these ' + a.repos.length + ' repositories'} ring. The Reviews screen still lists all of them.` : 'Pull requests in every repository ring. Pick one or more to hear only about those.'}</p>
+      <div class="alchips">${repos.length ? repos.map((r) => `<button class="alrepo" data-alrepo="${esc(r.name)}" aria-pressed="${a.repos.includes(r.name)}">${esc(r.name)}${r.n ? `<small>${r.n}</small>` : ''}</button>`).join('') : '<span class="shelp">No repository is known yet. Connect Azure DevOps first.</span>'}</div>
+      <h4 class="phh">Which alerts you get</h4><div class="algroups">${groups.map((g) => `<div><b>${esc(g)}</b>${a.kinds.filter((k) => k.group === g).map((k) => `<label class="sck"><input type="checkbox" data-alkind="${esc(k.id)}" ${a.off.includes(k.id) ? '' : 'checked'}><span>${esc(k.name)}</span></label>`).join('')}</div>`).join('')}</div>
+      ${alNote ? `<div class="sa"><span class="${al.ok ? 'sok' : 'serr'}">${esc(alNote)}</span></div>` : ''}`
+  }
+  const alAdd = () => { const i = box.querySelector<HTMLInputElement>('[data-aladd]'), v = i?.value.trim(); if (v && al && !al.team.some((t) => t.toLowerCase() === v.toLowerCase())) void alSave({ team: [...al.team, v] }) }
+  box.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-alrm],[data-alrepo],[data-aladdgo]'); if (!b || !al) return
+    if (b.dataset.alrm !== undefined) void alSave({ team: al.team.filter((t) => t !== b.dataset.alrm) }); else if (b.dataset.alrepo !== undefined) { const r = b.dataset.alrepo; void alSave({ repos: al.repos.includes(r) ? al.repos.filter((x) => x !== r) : [...al.repos, r] }) } else alAdd()
+  })
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('[data-aladd]')) { e.preventDefault(); alAdd() } })
+  box.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement; if (!al) return
+    if (t.dataset.alteam !== undefined) void alSave({ teamOnly: t.checked }); else if (t.dataset.alkind) void alSave({ off: t.checked ? al.off.filter((x) => x !== t.dataset.alkind) : [...al.off, t.dataset.alkind] })
+    // a name picked from the list is added at once
+    else if (t.dataset.aladd !== undefined && al.known.people.some((p) => p.name === t.value.trim())) alAdd()
+  })
   // ---- Phone: the steps to connect one, in order, each with its state. It asks the bridge while it is on screen.
   let ph: Phone | null = null, phBusy = '', phAsked = false
   const phPull = async () => { if (box.hidden || tab !== 'phone') return; const p = await pullPhone(); if (!p) return; const was = JSON.stringify([ph?.on, ph?.ts, ph?.away, ph?.urls, ph?.phones.length, ph?.push, ph?.desk, ph?.error]); ph = p; if (!box.hidden && tab === 'phone' && was !== JSON.stringify([p.on, p.ts, p.away, p.urls, p.phones.length, p.push, p.desk, p.error])) draw() }
@@ -176,6 +209,7 @@ export function mountSetup(app: HTMLElement): void {
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
     if (tab === 'phone') return phView()
     if (tab === 'brain') return asView()
+    if (tab === 'alerts') return alView()
     if (tab === 'ai') {
       const a = ai ?? st.ai ?? { review: 'opus', quick: 'sonnet', names: '' }, pick = (k: 'review' | 'quick') => `<select data-ai="${k}">${[['opus', 'Opus: the most careful, slower'], ['sonnet', 'Sonnet: fast, good for most changes'], ['haiku', 'Haiku: the fastest, for a first look']].map(([v, t]) => `<option value="${v}"${a[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
       return `<h3>Reviews and voice</h3><p class="slead">How Cortex reviews pull requests, and the names it should get right when you speak. Reviews are done by Claude on this computer with your Azure DevOps token; nothing is posted until you choose what and press Post.</p>

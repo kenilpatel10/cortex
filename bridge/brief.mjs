@@ -28,8 +28,8 @@ async function nudges() {
   const [az, mine] = await Promise.all([D.get('/api/azure'), D.get('/api/tfs/mine')]); if (!az?.ok) return
   const first = !st.seen, seen = st.seen || { push: {}, reply: {}, p1: [] }, next = { push: {}, reply: {}, p1: seen.p1 }
   for (const p of az.prs || []) {
-    if (p.myVote < 0 && p.commit) { next.push[p.id] = p.commit; if (!first && seen.push[p.id] && seen.push[p.id] !== p.commit) await D.note({ type: 'nudge.push', key: p.id + ':' + p.commit.slice(0, 8), tone: 'info', title: `${p.author || 'The author'} pushed to #${p.id} after your review`, body: String(p.title || '').slice(0, 120), url: p.url }) }
-    const n = +p.threads?.awaitingMe || 0; next.reply[p.id] = n; if (!first && n > (seen.reply[p.id] || 0)) await D.note({ type: 'nudge.reply', key: p.id + ':' + n, tone: 'warn', title: `An answer waits for you on #${p.id}`, body: String(p.title || '').slice(0, 120), url: p.url })
+    if (p.myVote < 0 && p.commit) { next.push[p.id] = p.commit; if (!first && seen.push[p.id] && seen.push[p.id] !== p.commit) await D.note({ type: 'nudge.push', key: p.id + ':' + p.commit.slice(0, 8), tone: 'info', title: `${p.author || 'The author'} pushed to #${p.id} after your review`, body: String(p.title || '').slice(0, 120), url: p.url, repo: p.repo, who: p.author }) }
+    const n = +p.threads?.awaitingMe || 0; next.reply[p.id] = n; if (!first && n > (seen.reply[p.id] || 0)) await D.note({ type: 'nudge.reply', key: p.id + ':' + n, tone: 'warn', title: `An answer waits for you on #${p.id}`, body: String(p.title || '').slice(0, 120), url: p.url, repo: p.repo })
   }
   if (mine?.ok) { const p1 = (mine.items || []).filter((i) => +i.priority === 1), ids = p1.map((i) => String(i.id)); if (!first) for (const i of p1) if (!seen.p1.includes(String(i.id))) await D.note({ type: 'nudge.p1', key: String(i.id), tone: 'bad', title: `Priority 1 ${i.type || 'ticket'} ${i.id} is yours`, body: String(i.title || '').slice(0, 120) }); next.p1 = ids }
   st.seen = next; save()

@@ -1,6 +1,7 @@
 // Your phone. Always: water, and notes, ideas and reminders you write ON the phone. With the second switch "Work from the phone" also the jobs (phone-work.mjs).
 // This server has no route to PRs, tickets, people, leave, chats or anything else in the bridge.
 // Off until you switch it on in Preferences. It answers only a paired phone; pairing needs the 6-digit code shown on the computer (10 minutes, 5 tries).
+import { alertOk } from './alert-rules.mjs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -125,7 +126,7 @@ const tick = async () => {
   try {
     const now = Date.now(), due = st.rem.filter((r) => r.at <= now)
     if (due.length) { st.rem = st.rem.filter((r) => r.at > now); save(); for (const r of due) if (now - r.at < 3600000) await phoneNotify({ title: 'Reminder', body: r.t, tag: r.id, tab: 'home' }) }
-    if (st.work) await workWatch((n) => phoneNotify(n, { work: true }))
+    if (st.work) await workWatch((n) => alertOk({ type: /^job-/.test(n.tag) ? 'phone.job' : /^ses-/.test(n.tag) ? 'phone.session' : n.tag === 'desk' ? 'phone.screen' : /^review/.test(n.tag) ? 'phone.review' : '' }) ? phoneNotify(n, { work: true }) : 0)
   } catch { /* the next round tries again */ } ticking = false
 }
 setInterval(() => void tick(), Number(process.env.CORTEX_PHONE_TICK) || 5000).unref()

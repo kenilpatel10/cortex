@@ -21,6 +21,7 @@ import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
 import { agentNow } from './jobs/agent.mjs'
 import { briefDo, briefInit, teamsLevel } from './brief.mjs'
 import { triage, triageInit } from './teams-triage.mjs'
+import { KINDS, alertOk, alertRules, alertSet } from './alert-rules.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
 import { tfsDrop, tfsEdit, tfsFind, tfsInit, tfsKinds, tfsNew, tfsRead, tfsRoute } from './tfs.mjs'
 import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
@@ -525,7 +526,8 @@ const VOTE = { 10: 'approved', 5: 'approved with suggestions', '-5': 'is waiting
 const FINAL = new Set(['done', 'failed', 'interrupted', 'cancelled'])
 async function notifyScan() {
   const st = await noteLoad(), out = []
-  const push = (e) => { const ev = { id: e.type + ':' + e.key + ':' + Date.now() + ':' + out.length, at: Date.now(), ...e }; st.events.unshift(ev); out.push(ev) }
+  // what the alert settings switch off is not kept either: it never shows, on any screen
+  const push = (e) => { if (!alertOk(e)) return; const ev = { id: e.type + ':' + e.key + ':' + Date.now() + ':' + out.length, at: Date.now(), ...e }; st.events.unshift(ev); out.push(ev) }
   azCache.at = 0; const a = await azure()
   if (a?.ok) {
     const me = a.me, cur = {}
@@ -533,7 +535,7 @@ async function notifyScan() {
       const k = p.rid + ':' + p.id, mine = p.author === me, owed = p.isMyReview && p.myVote === 0
       cur[k] = { rv: p.reviewers.map((r) => [r.name, r.vote]), isRev: p.isMyReview, ci: p.ci }
       if (!st.prs) continue
-      const o = st.prs[k], base = { key: k, pr: { id: p.id, rid: p.rid }, url: p.url }
+      const o = st.prs[k], base = { key: k, pr: { id: p.id, rid: p.rid }, url: p.url, repo: p.repo, ...(mine ? {} : { who: p.author }) }
       if (!o) { if (owed) push({ ...base, type: 'review.requested', tone: 'warn', title: 'New PR to review', body: `${p.author || 'Someone'}: ${p.title}` }); continue }
       if (!o.isRev && p.isMyReview) push({ ...base, type: 'review.requested', tone: 'warn', title: 'You were added as a reviewer', body: `${p.title} (by ${p.author || 'someone'})` })
       const had = new Map(o.rv)
@@ -546,7 +548,7 @@ async function notifyScan() {
   if (a?.src === 'lrh-remote') {
     const first = !st.rv, seen = st.rv || {}
     for (const p of a.prs) {
-      const base0 = { pr: { id: p.id, rid: p.rid }, url: p.url }, t = String(p.title || '').slice(0, 110), who = p.author ? ` (by ${p.author})` : ''
+      const base0 = { pr: { id: p.id, rid: p.rid }, url: p.url, repo: p.repo }, t = String(p.title || '').slice(0, 110), who = p.author ? ` (by ${p.author})` : ''
       for (const r of [p.review?.active && { ...p.review.active, status: p.review.active.status || 'running' }, p.review?.last].filter(Boolean)) {
         const k = String(r.id), prev = seen[k]; seen[k] = r.status; if (first || prev === r.status) continue
         const base = { ...base0, key: 'rv' + r.id, review: r.id }, c = typeof r.counts === 'object' && r.counts ? r.counts : {}, auto = r.trigger === 'auto' ? ' · auto' : ''
@@ -621,7 +623,7 @@ const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idl
 workInit({ agentNow, review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
 /** Something a job wants you to know now: it joins the other notifications on the desktop, and rings a paired phone that has Work on. */
 async function noteNow(e) {
-  const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
+  if (!alertOk(e)) return; const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
   st.events.unshift(ev); st.events.length = Math.min(st.events.length, 200); emit('notify', { events: [ev] }); await noteSave(); void phoneNotify({ title: e.title, body: e.body, tag: String(e.key) }, { work: true }).catch(() => {})
 }
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
@@ -1055,6 +1057,13 @@ http.createServer(async (req, res) => {
     if (pth === '/api/brief') { // the morning brief and the nudges: their switches, the hour, and "send it now"
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { ok: false, error: 'missing header' }); if (req.method === 'GET') return send(res, 200, await briefDo())
       let body = ''; for await (const c of req) { body += c; if (body.length > 2000) break } let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, why: 'bad json' }) } return send(res, 200, await briefDo(j))
+    }
+    // the alert settings: your team, the repositories whose pull requests ring, and a switch for every kind of alert
+    if (pth === '/api/alerts') {
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { ok: false, error: 'missing header' })
+      if (req.method === 'POST') { let body = ''; for await (const c of req) { body += c; if (body.length > 60000) break } let b; try { b = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, error: 'bad json' }) } const r = alertSet(b); return send(res, r.ok ? 200 : 500, r) }
+      const a = azCache.data?.ok ? azCache.data : null, prs = a?.prs || [], count = (xs) => { const m = new Map(); for (const x of xs) if (x) m.set(x, (m.get(x) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1]).map(([name, n]) => ({ name, n })) }
+      return send(res, 200, { ok: true, ...alertRules(), kinds: KINDS, me: a?.me || profile().name || '', known: { repos: count(prs.map((p) => p.repo)), people: count(prs.flatMap((p) => [p.author, ...(p.reviewers || []).map((r) => r.name)])).filter((p) => p.name !== a?.me).slice(0, 300) } })
     }
     if (pth === '/api/notify' && req.method === 'GET') {
       const u = new URL(req.url, 'http://127.0.0.1'), since = Number(u.searchParams.get('since')) || 0, st = await noteLoad()

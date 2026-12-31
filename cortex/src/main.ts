@@ -10,6 +10,7 @@ import './views/brain'
 import './views/lean'
 import { mountPrefs } from './ui/prefs'
 import { mountFront } from './core/front'
+import { hasTeam, isMine, mineFirst, pullAlerts } from './core/myteam'
 import { mountPair } from './ui/pair'
 import { mountSetup } from './ui/setup'
 import './views/office'
@@ -148,6 +149,8 @@ mountPrefs(app, (key, s) => {
 })
 mountKeys(app, (v) => void show(v), () => shownTabs().map((t) => t.id), () => curId)
 mountFront()
+// the team is read once at the start; when it changes in Setup the people list is laid out again
+void pullAlerts(); addEventListener('cortex:team', () => { const o = store.get('org'); if (o) { lastSig = ''; setOrg({ ...o }) } })
 document.addEventListener('cortex:go', (e) => { void show((e as CustomEvent<string>).detail) })
 
 // Data: real sources through the bridge. Seeded sample data is only a labelled fallback when the bridge is unreachable.
@@ -159,6 +162,8 @@ let retry = 0
 let lastOrg: OrgSnapshot | null = null, lastSig = ''
 const sigOf = (o: OrgSnapshot) => JSON.stringify({ ...o, syncedAt: 0, azureAt: 0, sources: (o.sources ?? []).map((s) => [s.id, s.state]) })
 function setOrg(o: OrgSnapshot) {
+  // the people you defined as your team come first on every screen, and carry a mark
+  if (hasTeam()) o = { ...o, members: mineFirst(o.members.map((m) => ({ ...m, mine: isMine(m.name) })), (m) => m.name) }
   const sig = sigOf(o), cur = store.get('org')
   if (cur && cur === lastOrg && sig === lastSig) { Object.assign(cur, { syncedAt: o.syncedAt, azureAt: o.azureAt, sources: o.sources }); return }
   lastOrg = o; lastSig = sig; store.set('org', o)
