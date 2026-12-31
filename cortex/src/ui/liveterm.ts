@@ -1,5 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import { termWriter } from '../core/termwrite'
+import { linkHandler } from './deck/term'
 
 /** One session's real terminal inside any panel: Hivemind's own screen and output stream, live. Keys typed here go straight to the session.
  *  It asks for 120 columns, as the Terminals screen does for its own width, and is scaled to the width of `box` so no part is cut off. */
@@ -16,7 +17,7 @@ export function liveTerm(box: HTMLElement, tile: string, onState: (s: 'live' | '
   const ro = new ResizeObserver(fit); ro.observe(box)
   void import('@xterm/xterm').then(({ Terminal }) => {
     if (gone) return
-    const t = new Terminal({ cols: COLS, rows: ROWS, fontSize: 13, fontFamily: 'ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, monospace', scrollback: 4000, cursorBlink: true, allowProposedApi: true, theme: { background: '#0a0d14', foreground: '#d6e2f3', cursor: '#0a0d14' } })
+    const t = new Terminal({ cols: COLS, rows: ROWS, fontSize: 13, fontFamily: 'ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, monospace', scrollback: 4000, cursorBlink: true, allowProposedApi: true, linkHandler, theme: { background: '#0a0d14', foreground: '#d6e2f3', cursor: '#0a0d14' } })
     t.open(host); dispose = () => t.dispose()
     es = new EventSource(`/api/term/live?tile=${encodeURIComponent(tile)}&cols=${COLS}&rows=${ROWS}`)
     es.onmessage = (e) => {

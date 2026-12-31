@@ -39,6 +39,7 @@ import { phoneCode, phoneForget, phoneNotify, phoneOn, phoneRem, phoneState, pho
 import { workInit } from './phone-work.mjs'
 import { HIVE_DIR } from './hive-dir.mjs'
 import { cleanName, termArgs, termNew, termOptions, termSessions } from './terms.mjs'
+import { deck } from './deck.mjs'
 
 const run = promisify(execFile)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -1198,6 +1199,7 @@ http.createServer(async (req, res) => {
       req.on('close', cleanup); res.on('close', cleanup); res.on('error', cleanup)
       return
     }
+    if (pth.startsWith('/api/deck') && await deck(req, res, { sh, send })) return
     if (req.method === 'GET' && pth === '/api/term/options') return send(res, 200, await termOptions(sh))
     if (req.method === 'GET' && pth === '/api/term/sessions') { const q = new URL(req.url, 'http://127.0.0.1').searchParams; return send(res, 200, await termSessions(sh, q.get('agent') || '', q.get('folder') || '')) }
     if (req.method === 'POST' && pth === '/api/term/new') {

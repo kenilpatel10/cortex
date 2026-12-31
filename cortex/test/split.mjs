@@ -1,0 +1,11 @@
+// The pane layout: plain data in, plain data out.
+import { readFileSync } from 'node:fs'
+import { transformSync } from 'esbuild'
+const src = transformSync(readFileSync(new URL('../src/ui/deck/split.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'esm' }).code, S = await import('data:text/javascript,' + encodeURIComponent(src)); let n = 0, bad = 0
+const t = (name, ok, x) => { n++; if (!ok) { bad++; console.log('FAIL', name, JSON.stringify(x)) } }, box = { x: 0, y: 0, w: 1000, h: 600 }
+for (let k = 1; k <= 9; k++) { const l = Array.from({ length: k }, (_, i) => 's' + i), p = S.place(S.grid(l), box, 6), a = [...p.panes.values()]; t(`grid of ${k}: every pane once, inside, none over another`, p.panes.size === k && a.every((r) => r.w > 40 && r.h > 40 && r.x >= 0 && r.x + r.w <= 1000 && r.y + r.h <= 600) && a.every((r, i) => a.every((q, j) => i === j || r.x + r.w <= q.x || q.x + q.w <= r.x || r.y + r.h <= q.y || q.y + q.h <= r.y)), a) }
+let x = S.put(null, 'a', '', 'r'); x = S.put(x, 'b', 'a', 'r'); x = S.put(x, 'c', 'b', 'b'); t('panes go where they are put', S.ids(x).join() === 'a,b,c' && S.place(x, box, 6).panes.get('c').y > 0, x)
+x = S.put(x, 'a', 'c', 'l'); t('an open pane moves, it is not doubled', S.ids(x).join() === 'b,a,c', x); t('a pane put on itself stays', S.ids(S.put(x, 'a', 'a', 'l')).join() === 'b,a,c'); t('two panes swap', S.ids(S.swap(x, 'b', 'c')).join() === 'c,a,b'); t('closing gives the room back', S.place(S.drop(S.drop(x, 'a'), 'b'), box, 6).panes.get('c').w === 1000)
+t('a divider cannot close a pane', S.ratio({ d: 'r', k: 0.5, a: { id: 'a' }, b: { id: 'b' } }, '', 0).k > 0.1); { const w = { d: 'r', k: 0.5, a: { id: 'a' }, b: { id: 'b' } }; t('a divider leaves room on both sides', S.room(w, '', 0.01, 1000) === 0.23 && S.room(w, '', 0.99, 1000) === 0.77 && S.room(w, '', 0.6, 1000) === 0.6); let y = { id: 'p0' }; for (let i = 1; i < 6; i++) y = S.roomy(S.put(y, 'p' + i, 'p' + (i - 1), 'r'), 1100, 700); t('repeated splits stay usable', S.ids(y).length === 6 && [...S.place(y, { x: 0, y: 0, w: 1100, h: 700 }, 6).panes.values()].every((r) => r.w >= 230 && r.h >= 120), y) }
+t('a broken saved layout is ignored', S.read('{"d":"r"}') === null && S.read('') === null && S.read(JSON.stringify(x)) !== null)
+console.log(`split: ${n - bad} of ${n} passed`); process.exit(bad ? 1 : 0)

@@ -21,16 +21,16 @@ export async function termOptions(sh) {
   return { ok: true, agents: a, folders: p.map(({ name, path }) => ({ name, path })).sort((x, y) => x.name.localeCompare(y.name)), modes: MODES, models: MODELS, tools: TOOLS }
 }
 /** Earlier sessions of an agent in a project, newest first. */
-export async function termSessions(sh, agent, folder) {
-  if (!(await projects()).some((p) => p.path === folder)) return { ok: false, error: 'That folder is not one of your projects.' }
+export async function termSessions(sh, agent, folder, known) {
+  if (!(known || await projects()).some((p) => p.path === folder)) return { ok: false, error: 'That folder is not one of your projects.' }
   if (!(await agents(sh)).includes(agent)) return { ok: false, error: 'That agent is not installed.' }
   const r = await sh('hive', ['ctl', 'sessions', agent, `--cwd=${folder}`, '--limit=20', '--json'], undefined, 15000), j = json(r)
   return r.ok ? { ok: true, resumable: j.resumable !== false, sessions: (j.sessions || []).filter((s) => SESSION.test(s.id || '')).map((s) => ({ id: s.id, title: String(s.title || s.prompt || s.id).replace(/\s+/g, ' ').slice(0, 120), at: Number(s.updated) || 0 })) } : { ok: false, error: why(r) }
 }
 /** Opens the project's folder in Hivemind (or uses the one that is open) and starts the agent in it. */
-export async function termNew(sh, j) {
+export async function termNew(sh, j, more = []) {
   const folder = String(j.folder || ''), agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 4000)
-  const known = await projects(), p = known.find((x) => x.path === folder)
+  const known = [...await projects(), ...more], p = known.find((x) => x.path === folder)
   if (!p) return { ok: false, error: 'That folder is not one of your projects.' }
   if (!(await agents(sh)).includes(agent)) return { ok: false, error: 'That agent is not installed.' }
   if (!MODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }

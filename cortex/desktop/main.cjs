@@ -14,7 +14,15 @@ const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'cortex.deskto
 const hiddenStart = process.argv.includes('--hidden'), MAC = process.platform === 'darwin'
 let hubProc = null, bridgeProc = null, win = null, tray = null, quitting = false, watchdog = null, started = false
 /** A link leaves Cortex only as a web address or a mail address: never a file, a network share or another program's own kind of link. */
-const openOut = (url) => { if (/^(https?|mailto):/i.test(String(url || ''))) void shell.openExternal(url) }
+// where links open: your default browser, or the one chosen in the tray menu
+const BROWSERS = process.platform === 'darwin' ? [['', 'Default browser'], ['Safari', 'Safari'], ['Google Chrome', 'Chrome']].filter(([a]) => !a || ['/Applications', path.join(os.homedir(), 'Applications')].some((d) => fs.existsSync(path.join(d, a + '.app')))) : []
+const linkFile = () => path.join(app.getPath('userData'), 'links.json')
+const linkApp = () => { try { const a = JSON.parse(fs.readFileSync(linkFile(), 'utf8')).app; return BROWSERS.some(([x]) => x === a) ? a : '' } catch { return '' } }
+const openOut = (url) => {
+  let u; try { u = new URL(String(url || '')) } catch { return } if (!/^(https?|mailto):$/.test(u.protocol)) return
+  const a = u.protocol === 'mailto:' ? '' : linkApp(); if (!a) return void shell.openExternal(u.href)
+  spawn('open', ['-a', a, u.href], { stdio: 'ignore' }).on('error', () => void shell.openExternal(u.href)).on('exit', (c) => { if (c) void shell.openExternal(u.href) })
+}
 
 /** Programs the bridge shells out to (hive, claude, git) live in user folders that a login session does not put on PATH. */
 function richPath() {
@@ -182,6 +190,7 @@ function buildTray() {
       { label: 'Ask by voice…' + (quickKeys().voice ? '   ' + quickKeys().voice : ''), click: () => quick?.open(true) },
       { label: 'Keep Cortex at the notch', type: 'checkbox', checked: quick?.stay() ?? true, click: (i) => quick?.setStay(i.checked) },
       { label: 'Live wallpaper', type: 'checkbox', checked: wall?.on() ?? false, click: (i) => wall?.set(i.checked) },
+      ...(BROWSERS.length > 1 ? [{ label: 'Open links in', submenu: BROWSERS.map(([a, n]) => ({ label: n, type: 'radio', checked: linkApp() === a, click: () => { try { fs.writeFileSync(linkFile(), JSON.stringify({ app: a })) } catch { /* the default browser stays */ } } })) }] : []),
       { label: 'Capture a thought…', click: captureWindow },
       { label: 'Open Cortex', click: showWindow },
       { label: 'Open Teams', click: () => teams.open(path.join(__dirname, 'icon.png'), BPORT) },

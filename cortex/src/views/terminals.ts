@@ -1,360 +1,240 @@
-import '@xterm/xterm/css/xterm.css'
-import { store } from '../core/store'
+import '../ui/deck/deck.css'
 import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
 import { patch } from '../ui/patch'
-import { register } from './registry'
+import { pload } from '../ui/pload'
 import { reserveKeys } from '../ui/keys'
-import { postJson } from '../core/http'
-import { termWriter } from '../core/termwrite'
-import type { Terminal as XTerm } from '@xterm/xterm'
+import { register } from './registry'
+import { get, openLine, post, type Msg, type Sess } from '../ui/deck/line'
+import { openTerm, type Term } from '../ui/deck/term'
+import { openChat, type Chat } from '../ui/deck/chat'
+import { openSide, type SidePanel } from '../ui/deck/side'
+import { drop, grid, ids, lines, main as mainSide, place, put, ratio, read, room, roomy, swap, type Node, type Side } from '../ui/deck/split'
 
 /**
- * Terminals: every session on the left, grouped by its folder with the ones that need you first, and the live terminal of the one you pick on the right.
- *   List:  search, state filters, folders you can fold, arrow keys to move. What each session last said is shown under its name.
- *   Right: the real terminal (Hive's own screen and output, live; typing goes to the session), its conversation, and a box to send it a message.
- *   Map:   the older picture of folders and sessions, behind the Map button.
- *   New:   the New button (or the n key) starts an agent in one of your projects, or goes on with a past session. Rename, Sleep and More act on the open one.
- * Everything goes through the local bridge.
+ * Terminals: the whole of Hivemind's work, inside Cortex. Hivemind only keeps the sessions running in the background.
+ *   Left    every session by project, the ones that need you first; drag one into the workspace, or click it
+ *   Middle  live panes you split, drag, resize and enlarge; each is a real terminal or the conversation, and a question can be answered with a click
+ *   Right   the project of the pane you are in: changes and commits, files with an editor, search
+ *   Also    Overview (every session's screen at once), a new agent or shell, one task for several agents, typing to all panes at once
  */
-/** A session to open, asked for from elsewhere (the Show terminal button of a job in Ask). */
 let wanted = ''
 addEventListener('cortex:terminal', ((e: CustomEvent<string>) => { wanted = e.detail || ''; dispatchEvent(new CustomEvent('cortex:view', { detail: 'terminals' })) }) as EventListener)
-const RANK: Record<string, number> = { attention: 0, working: 1, fresh: 2, done: 3, idle: 4 }
+const full = (id: string) => (/^tile-/.test(id) ? 'hm:' + id : id)
 const keep = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k) ?? ''; localStorage.setItem(k, v) } catch { /* private mode */ } return '' }
-interface GTile { tile: string; name: string; frame: string; kind: string; agent?: string; state: string }
-interface GFrame { id: string; name: string }
-interface Pick { id: string; name: string }
-/** What the New terminal form offers: read from the bridge, so only what is really on this computer. */
-interface Opts { agents: string[]; folders: { name: string; path: string }[]; modes: Pick[]; models: Pick[]; tools: Pick[] }
-interface N { id: string; kind: 'frame' | 'tile'; x: number; y: number; vx: number; vy: number; r: number; fx?: number; fy?: number }
-const POST = (path: string, body: unknown) => postJson(path, body).then(async (r) => ({ ok: r.ok, j: (await r.json().catch(() => ({}))) as { error?: string } }), () => ({ ok: false, j: { error: 'Cortex could not reach its helper program.' } as { error?: string } }))
-const bucket = (s: string) => (s === 'waiting' || s === 'failed' || s === 'blocked' ? 'attention' : s === 'working' ? 'working' : s === 'done' ? 'done' : 'idle')
-const COL: Record<string, string> = { attention: '#ffb454', working: '#6aa9ff', fresh: '#3ddc97', done: '#b08cff', idle: '#7b8fa5' }
-const LABEL: Record<string, string> = { attention: 'needs you', working: 'working', fresh: 'just finished', done: 'done earlier', idle: 'idle' }
-/** When each session last stopped working. Remembered for the life of the page so "just finished" can glow for a while. */
-const finishedAt = new Map<string, number>(), lastState = new Map<string, string>(), FRESH_MS = 10 * 60 * 1000
-const kindOf = (t: { tile: string; state: string }) => { const b = bucket(t.state); if (b === 'working' || b === 'attention') return b; const f = finishedAt.get(t.tile); return f && Date.now() - f < FRESH_MS ? 'fresh' : b }
-const PAL = ['#6aa9ff', '#b08cff', '#3ddc97', '#ffb454', '#ff7aa8', '#4fd1c5', '#f6e05e', '#9aa9ff', '#ff8a65']
-const hash = (s: string) => { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return Math.abs(x) }
-const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? Math.round(s) + 's' : s < 5400 ? Math.round(s / 60) + 'm' : s < 172800 ? Math.round(s / 3600) + 'h' : Math.round(s / 86400) + 'd' }
+const ago = (t: number) => { if (!t) return ''; const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? 'now' : s < 5400 ? Math.round(s / 60) + 'm' : s < 172800 ? Math.round(s / 3600) + 'h' : Math.round(s / 86400) + 'd' }
+type Look = 'need' | 'work' | 'done' | 'idle' | 'limit' | 'sleep' | 'shell'
+const look = (s: Sess): Look => (s.kind === 'shell' ? 'shell' : /^(waiting|failed|blocked|error)$/.test(s.state) ? 'need' : s.state === 'working' ? 'work' : s.state === 'limited' ? 'limit' : s.state === 'asleep' ? 'sleep' : s.state === 'done' ? 'done' : 'idle')
+const WORD: Record<Look, string> = { need: 'Needs you', work: 'Working', done: 'Finished', idle: 'Ready', limit: 'Limit reached', sleep: 'Asleep', shell: 'Shell' }, RANK: Record<Look, number> = { need: 0, work: 1, limit: 2, done: 3, idle: 4, shell: 5, sleep: 6 }
+const MAC = /Mac/.test(navigator.platform), key = (k: string) => (MAC ? '⌘' : 'Ctrl Shift ') + k
+interface Ask { q: string; sig: string; choices: { n: number; t: string }[] }
+interface Pane { id: string; el: HTMLElement; body: HTMLElement; term: Term | null; chat: Chat | null; mode: 'term' | 'chat'; state: string; ask: Ask | null }
+interface Opts { agents: string[]; folders: { name: string; path: string }[]; modes: { id: string; name: string }[]; models: { id: string; name: string }[] }
 
 register({
   id: 'terminals', name: 'Terminals', icon: 'term', particleShape: 'board', minGPU: 0, supportsMobile: false, needs: ['hive'], roles: ['admin', 'lead', 'member', 'viewer'],
   mount({ root }) {
-    const el = h('div', 'cc'); root.appendChild(el)
-    const tip = h('div', 'cctip glass'); tip.hidden = true; root.appendChild(tip)
-    let mode: 'map' | 'full' = 'full', filter = '', query = '', colorBy: 'status' | 'agent' | 'folder' = 'status', folder = '', sel = wanted || keep('cortex.cc.sel'), picked = !!sel; wanted = ''
-    const folded = new Set(keep('cortex.cc.folded').split('|').filter(Boolean)), said = new Map<string, { line?: string; since?: number }>(); let saidAt = 0
-    let tiles: GTile[] = [], frames: GFrame[] = [], nodes: N[] = [], view = { x: 0, y: 0, k: 0.9 }, alpha = 1, raf = 0, timer = 0, screenTimer = 0, fitted = false
-    let drag: N | null = null, pan: { x: number; y: number } | null = null, moved = false, svg: SVGSVGElement | null = null, world: SVGGElement | null = null, mini: HTMLCanvasElement | null = null
-    const gEl = new Map<string, SVGGElement>(), lEl: { a: N; b: N; p: SVGLineElement }[] = []
-    const lean = store.get('settings').home === 'lean'
-    let term: XTerm | null = null, lastShot = '', note = '', closeAsk = false
-    let making = false, opts: Opts | null = null, panel: '' | 'rename' | 'more' = ''
-    // gone: this screen was left, and an answer still on its way must not draw or open a stream. loadErr: Hivemind's list could not be read (not the same as an empty list)
-    let gone = false, loadErr = false, sending = false
+    const el = h('div', 'dk', `<aside class="dkr"><header><b>Terminals</b><button data-a="new" title="New agent (${key('T')})">${li('plus', 15)}</button></header><label class="dkq">${li('search', 13)}<input placeholder="Find a session" aria-label="Find a session"></label><div class="dkl"></div></aside><section class="dkm0"><div class="dktop"></div><div class="dkbar" hidden></div><div class="dkw"><div class="dkps"></div><div class="dkov" hidden></div><div class="dkdrop" hidden></div></div></section><aside class="dkside" hidden><div class="dkgrip" title="Drag to resize"></div><div class="dksh"></div></aside><div class="dkmenu" hidden></div><div class="dkmodal" hidden></div><div class="dktoast" role="status" hidden></div>`)
+    root.appendChild(el); const $ = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!
+    const rail = $('.dkl'), top = $('.dktop'), bar = $('.dkbar'), work = $('.dkw'), pbox = $('.dkps'), over = $('.dkov'), dz = $('.dkdrop'), sideEl = $('.dkside'), menu = $('.dkmenu'), modal = $('.dkmodal'), toast = $('.dktoast')
+    let list: Sess[] = [], engine = true, app = true, canStart = false, loaded = false, err = '', gone = false, tree: Node | null = read(keep('dk.tree')), cur = keep('dk.cur'), max = '', view: 'work' | 'all' = 'work', query = '', all = false, font = Number(keep('dk.font')) || 13, opts: Opts | null = null, side: SidePanel | null = null, tt = 0, lost = false
+    const panes = new Map<string, Pane>(), shut = new Set(keep('dk.shut').split('|').filter(Boolean)), modes = new Map<string, 'term' | 'chat'>(keep('dk.chat').split('|').filter(Boolean).map((x) => [x, 'chat'])), fresh = new Map<string, number>()
+    const sess = (id: string) => list.find((s) => s.id === id), open = () => ids(tree), short = (n: string) => n.replace(/^motadata-itsm-/, '')
+    const say = (m: string) => { toast.textContent = m; toast.hidden = !m; clearTimeout(tt); if (m) tt = window.setTimeout(() => { toast.hidden = true }, 4200) }
+    const store = () => { keep('dk.tree', tree ? JSON.stringify(tree) : ''); keep('dk.cur', cur) }
 
-    const info = (t: GTile) => store.get('org')?.terminals.find((x) => x.id === t.tile)
-    const colorOf = (t: GTile) => colorBy === 'agent' ? PAL[hash(t.agent ?? t.kind) % PAL.length]! : colorBy === 'folder' ? PAL[hash(t.frame) % PAL.length]! : COL[kindOf(t)]!
-    const visible = (t: GTile) => (!filter || kindOf(t) === filter) && (!folder || t.frame === folder) && (!query || (t.name + ' ' + (frames.find((f) => f.id === t.frame)?.name ?? '')).toLowerCase().includes(query))
-    const frameName = (id: string) => frames.find((f) => f.id === id)?.name ?? 'folder'
-
+    // ---------- news ----------
+    let later = 0; const soon = () => { if (!later) later = window.setTimeout(() => { later = 0; if (!gone) { drawRail(); drawTop(); heads() } }, 120) }
+    const line = openLine((m: Msg) => {
+      if (m.t === 'lost' || m.t === 'down') { if (!lost) { lost = true; drawBar() } return } if (m.t === 'ready') { lost = false; drawBar(); return }
+      const s = sess(m.id ?? ''); if (!s) { if (m.t === 'status') void load(); return }
+      if (m.t === 'status' && m.state) { if (s.state === 'working' && m.state === 'done') fresh.set(s.id, Date.now()); if (s.state !== m.state) s.state = m.state; s.since = m.since ?? s.since; s.background = m.background ?? 0; s.subagents = m.subagents ?? 0; if (look(s) === 'need') void question(s.id) }
+      else if (m.t === 'line') s.line = m.line ?? ''; else if (m.t === 'screen') { if (m.state === 'waiting' && s.state === 'working') { s.state = 'waiting'; void question(s.id) } else if (m.state === 'working' && s.state === 'waiting') { s.state = 'working'; void question(s.id) } else return } else if (m.t === 'title' && s.kind === 'shell') return
+      soon()
+    })
     const load = async () => {
-      try {
-        const res = await fetch('/api/hive/graph'), g = (res.ok ? await res.json() : null) as { frames: GFrame[]; tiles: GTile[] } | null; if (gone) return
-        if (!g) { loadErr = true; if (mode === 'full' && !tiles.length) { if (!el.querySelector('.tb')) drawBench(); else drawSide() } return }
-        loadErr = false
-        frames = g.frames ?? []; tiles = (g.tiles ?? []).filter((t) => t.kind !== 'tool').map((t) => ({ ...t, name: t.name || t.tile, state: t.state || 'idle' }))
-        for (const t of tiles) { const prev = lastState.get(t.tile), i = info(t); if (prev === 'working' && bucket(t.state) !== 'working') finishedAt.set(t.tile, Date.now()); else if (prev === undefined && t.state === 'done' && i?.since) { const ms = i.since < 1e11 ? i.since * 1000 : i.since; if (Date.now() - ms < FRESH_MS) finishedAt.set(t.tile, ms) } lastState.set(t.tile, t.state) }
-        const old = new Map(nodes.map((n) => [n.id, n])), next: N[] = []
-        const used = frames.filter((f) => tiles.some((t) => t.frame === f.id))
-        used.forEach((f, i) => { const o = old.get(f.id); next.push(o ?? { id: f.id, kind: 'frame', x: Math.cos(i * 2.4) * 260, y: Math.sin(i * 2.4) * 260, vx: 0, vy: 0, r: 24 }) })
-        tiles.forEach((t) => { const o = old.get(t.tile), fn = old.get(t.frame) ?? next.find((n) => n.id === t.frame); next.push(o ?? { id: t.tile, kind: 'tile', x: (fn?.x ?? 0) + (Math.random() - 0.5) * 90, y: (fn?.y ?? 0) + (Math.random() - 0.5) * 90, vx: 0, vy: 0, r: 11 }) })
-        const changed = next.length !== nodes.length || next.some((n, i) => nodes[i]?.id !== n.id); nodes = next
-        if (!picked && !making && tiles.length) { picked = true; const first = [...tiles].sort((a, b) => RANK[kindOf(a)]! - RANK[kindOf(b)]!)[0]!; if (RANK[kindOf(first)]! <= 2) { open(first.tile); return } }
-        if (mode === 'map') { if (changed || !svg) { drawMap(); kick(changed ? 0.6 : 0.1) } else restyle() } else { if (!el.querySelector('.tb')) drawBench(); else { drawSide(); drawHead() } if (making) return; if (sel && !tiles.some((t) => t.tile === sel) && el.querySelector('#ccterm')) { sel = ''; drawMain() } else if (sel && tiles.some((t) => t.tile === sel) && !el.querySelector('#ccterm')) drawMain() }
-        if (Date.now() - saidAt > 6000) { saidAt = Date.now(); void fetch('/api/local').then((x) => x.json()).then((j: { sessions?: { tile: string; line?: string; since?: number }[] }) => { for (const x of j.sessions ?? []) said.set(x.tile, { line: x.line, since: x.since }); if (mode === 'full') drawSide() }).catch(() => { /* names and states still show */ }) }
-      } catch (e) { console.error("cc load", e); if (gone) return; loadErr = true; if (mode === 'full' && !tiles.length) { if (!el.querySelector('.tb')) drawBench(); else drawSide() } }
-    }
-    /** State changes (idle -> working) repaint colours without rebuilding or re-laying out the map. */
-    const restyle = () => {
-      lEl.forEach((l, i) => { const t = tiles[i]; if (t) l.p.setAttribute('class', `cce ${kindOf(t)}${visible(t) ? '' : ' dim'}`) })
-      for (const t of tiles) { const g = gEl.get(t.tile); if (!g) continue; const k = kindOf(t), was = g.dataset.k; g.setAttribute('class', `ccn-t ${k}${visible(t) ? '' : ' dim'}`); g.style.setProperty('--c', colorOf(t))
-        if (was !== k) { g.dataset.k = k; g.querySelectorAll('.pulse,.spin,.burst,.blink').forEach((x) => x.remove()); const core = g.querySelector('.core'); core?.insertAdjacentHTML('beforebegin', k === 'working' ? '<circle class="pulse" r="15"/><circle class="spin" r="17"/>' : k === 'fresh' ? '<circle class="burst" r="14"/><circle class="burst b2" r="14"/>' : k === 'attention' ? '<circle class="blink" r="16"/>' : '') } }
-      const c = counts(); el.querySelectorAll<HTMLElement>('.ccf').forEach((b) => { const k = b.dataset.f as keyof typeof c; const n = b.querySelector('b'); if (n) n.textContent = String(c[k]) })
+      const j = await get<{ sessions?: Sess[]; engine?: boolean; app?: boolean; canStart?: boolean }>(''); if (gone) return
+      if (!j.sessions) { err = j.error ?? 'The sessions could not be read.'; drawBar(); drawRail(); return }
+      err = ''; for (const s of j.sessions) { const o = sess(s.id); if (o?.state === 'working' && s.state === 'done') fresh.set(s.id, Date.now()) } list = j.sessions; engine = !!j.engine; app = !!j.app; canStart = !!j.canStart
+      if (engine && (list.length || loaded)) { const t0 = tree; for (const id of open()) if (!sess(id)) { tree = drop(tree, id); if (max === id) max = '' } if (t0 !== tree) store() }
+      if (wanted) { const w = full(wanted); wanted = ''; view = 'work'; show(w) } else if (!loaded && !tree) { const f = [...list].filter((s) => s.kind === 'agent').sort((a, b) => RANK[look(a)] - RANK[look(b)] || b.since - a.since)[0]; if (f) { tree = { id: f.id }; cur = f.id } }
+      loaded = true; if (!open().includes(cur)) cur = open()[0] ?? ''; drawBar(); drawRail(); drawTop(); lay(); if (view === 'all') void drawAll(); for (const s of list) if (look(s) === 'need' && panes.has(s.id)) void question(s.id)
     }
 
-    // ---------- map ----------
-    const tick = () => {
-      raf = 0; const ns = nodes, n = ns.length
-      if (alpha > 0.015 || drag) {
-        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-          const a = ns[i]!, b = ns[j]!; let dx = b.x - a.x, dy = b.y - a.y; const d2 = dx * dx + dy * dy || 0.01, d = Math.sqrt(d2), rep = (a.kind === 'frame' && b.kind === 'frame' ? 60000 : 2400) / d2, min = a.r + b.r + 10
-          let f = rep * alpha; if (d < min) f += (min - d) * 0.5; dx = (dx / d) * f; dy = (dy / d) * f; a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy
-        }
-        const byId = new Map(ns.map((x) => [x.id, x]))
-        for (const t of tiles) { const a = byId.get(t.tile), b = byId.get(t.frame); if (!a || !b) continue; const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, f = (d - 78) * 0.08 * alpha; a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f * 0.25; b.vy -= (dy / d) * f * 0.25 }
-        for (const a of ns) { a.vx -= a.x * 0.0016 * alpha; a.vy -= a.y * 0.0016 * alpha; if (a.fx !== undefined) { a.x = a.fx; a.y = a.fy!; a.vx = a.vy = 0 } else { a.vx *= 0.6; a.vy *= 0.6; a.x += a.vx; a.y += a.vy } }
-        alpha *= drag ? 0.999 : 0.987
-      }
-      paintMap(); if (alpha > 0.015 || drag) raf = requestAnimationFrame(tick)
+    // ---------- left: every session ----------
+    const groups = () => { const g = new Map<string, Sess[]>(), w = query.toLowerCase(); for (const s of list) if (!w || `${s.name} ${s.group} ${s.agent}`.toLowerCase().includes(w)) g.set(s.group, [...(g.get(s.group) ?? []), s]); const r = (s: Sess) => RANK[look(s)]; return [...g].map(([n, l]) => ({ n, l: l.sort((a, b) => r(a) - r(b) || b.since - a.since || a.name.localeCompare(b.name)) })).sort((a, b) => Math.min(...a.l.map(r)) - Math.min(...b.l.map(r)) || a.n.localeCompare(b.n)) }
+    const isFresh = (s: Sess) => look(s) === 'done' && Date.now() - (fresh.get(s.id) ?? 0) < 6e5 && !panes.has(s.id)
+    const extra = (s: Sess) => [s.subagents ? `${s.subagents} helper${s.subagents === 1 ? '' : 's'}` : '', s.background ? `${s.background} in background` : ''].filter(Boolean).join(' · ')
+    const row = (s: Sess) => { const k = look(s), on = panes.has(s.id); return `<div class="dki ${k}${on ? ' on' : ''}${s.id === cur && on ? ' cur' : ''}${isFresh(s) ? ' fresh' : ''}" data-s="${esc(s.id)}" draggable="true" role="button" tabindex="0" title="${esc(s.name)}"><i></i><div><b>${esc(s.name)}</b><small>${esc(k === 'need' ? s.wait?.tool ? `Asks to use ${s.wait.tool}` : 'Waiting for your answer' : k === 'limit' ? 'Usage limit reached' : k === 'sleep' ? 'Asleep' : s.line || (k === 'shell' ? short(s.cwd.split('/').pop() ?? '') : WORD[k]))}</small></div><em>${k === 'shell' ? '' : ago(s.since)}</em><button data-a="beside" title="Open beside the others">${li('layers', 13)}</button></div>` }
+    const drawRail = () => {
+      const g = groups(); patch(rail, g.map(({ n, l }) => { const c = shut.has(n) && !query, need = l.filter((s) => look(s) === 'need').length, w = l.filter((s) => look(s) === 'work').length; return `<section><header><button data-g="${esc(n)}" aria-expanded="${!c}">${li(c ? 'chevron' : 'caret', 12)}<b title="${esc(n)}">${esc(short(n))}</b>${need ? `<em class="need">${need}</em>` : ''}${w ? `<em class="work">${w}</em>` : ''}<span>${l.length}</span></button><button data-a="project" data-n="${esc(n)}" title="Open all of these side by side">${li('grid', 13)}</button><button data-a="shell" data-p="${esc(l.find((s) => s.cwd && s.cwd !== '/')?.cwd ?? '')}" title="New shell in this project">${li('term', 13)}</button></header>${c ? '' : l.map(row).join('')}</section>` }).join('') || (loaded || err ? `<p class="dkn">${esc(err || (query ? 'No session matches.' : 'No session is running.'))}</p>` : pload('Reading your sessions', 'sm', { col: true })))
     }
-    const kick = (a = 1) => { alpha = Math.max(alpha, a); if (!lean && !raf && mode === 'map') raf = requestAnimationFrame(tick) }
-    const paintMap = () => {
-      for (const n of nodes) gEl.get(n.id)?.setAttribute('transform', `translate(${n.x.toFixed(1)} ${n.y.toFixed(1)})`)
-      for (const l of lEl) { l.p.setAttribute('x1', l.a.x.toFixed(1)); l.p.setAttribute('y1', l.a.y.toFixed(1)); l.p.setAttribute('x2', l.b.x.toFixed(1)); l.p.setAttribute('y2', l.b.y.toFixed(1)) }
-      world?.setAttribute('transform', `translate(${view.x.toFixed(1)} ${view.y.toFixed(1)}) scale(${view.k.toFixed(3)})`); paintMini()
-    }
-    const fit = () => { if (!svg || !nodes.length) return; const r = svg.getBoundingClientRect(); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; nodes.forEach((n) => { x0 = Math.min(x0, n.x - 40); x1 = Math.max(x1, n.x + 40); y0 = Math.min(y0, n.y - 40); y1 = Math.max(y1, n.y + 50) }); const k = Math.min(1.5, 0.9 * Math.min(r.width / (x1 - x0), r.height / (y1 - y0))); view = { k, x: r.width / 2 - ((x0 + x1) / 2) * k, y: r.height / 2 - ((y0 + y1) / 2) * k }; paintMap() }
-    const paintMini = () => {
-      if (!mini || !svg) return; const c = mini.getContext('2d')!, W = mini.width, H = mini.height; c.clearRect(0, 0, W, H); if (!nodes.length) return
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; nodes.forEach((n) => { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y) }); const pad = 40, s = Math.min((W - 8) / (x1 - x0 + pad * 2), (H - 8) / (y1 - y0 + pad * 2))
-      const px = (x: number) => 4 + (x - x0 + pad) * s, py = (y: number) => 4 + (y - y0 + pad) * s, byT = new Map(tiles.map((t) => [t.tile, t]))
-      for (const n of nodes) { const t = byT.get(n.id); c.fillStyle = n.kind === 'frame' ? '#cad3e2' : t ? colorOf(t) : '#7b8fa5'; c.globalAlpha = 0.85; c.beginPath(); c.arc(px(n.x), py(n.y), n.kind === 'frame' ? 3 : 1.8, 0, 7); c.fill() }
-      const r = svg.getBoundingClientRect(); c.globalAlpha = 1; c.strokeStyle = '#6aa9ff'; c.lineWidth = 1; c.strokeRect(px((0 - view.x) / view.k), py((0 - view.y) / view.k), (r.width / view.k) * s, (r.height / view.k) * s)
-    }
-    const counts = () => { const c = { attention: 0, working: 0, fresh: 0, done: 0, idle: 0 }; tiles.forEach((t) => { c[kindOf(t) as keyof typeof c]++ }); return c }
-    const drawMap = () => {
-      const c = counts(), fl = ['attention', 'working', 'fresh', 'done', 'idle']
-      el.innerHTML = `<div class="ccbar"><button class="cct2" data-back>← List</button><span class="cct">Map</span>${fl.map((k) => `<button class="ccf ${k}" data-f="${k}" aria-pressed="${filter === k}"><i></i><b>${c[k as keyof typeof c]}</b> ${k === 'attention' ? 'need you' : LABEL[k]}</button>`).join('')}<input class="ccq" placeholder="Search sessions or folders" aria-label="Search" value="${esc(query)}"><button class="cct2" data-color>Color: ${colorBy}</button><button class="cct2" data-relayout>Re-layout</button>${folder ? `<button class="cct2 on" data-clearfolder>Folder: ${esc(frameName(folder))} ✕</button>` : ''}</div>
-      <svg class="ccsvg" role="group" aria-label="Map of sessions and folders"><defs><pattern id="ccgrid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#14213a" stroke-width="1"/></pattern></defs><rect width="100%" height="100%" fill="url(#ccgrid)"/><g class="ccw"><g class="ccl"></g><g class="ccn"></g></g></svg>
-      <div class="cczoom"><button data-z="1.3" aria-label="Zoom in">+</button><button data-z="0.77" aria-label="Zoom out">−</button><button data-fit aria-label="Fit all">⤢</button></div>
-      <div class="ccmini glass"><canvas width="180" height="120" aria-label="Minimap"></canvas></div>
-      <div class="cclegend">${colorBy === 'status' ? fl.map((k) => `<span><i style="background:${COL[k]}"></i>${LABEL[k]}</span>`).join('') : colorBy === 'agent' ? [...new Set(tiles.map((t) => t.agent ?? t.kind))].slice(0, 8).map((a) => `<span><i style="background:${PAL[hash(a) % PAL.length]}"></i>${esc(a)}</span>`).join('') : '<span>Colour = folder</span>'}<span class="hint">drag nodes · scroll to zoom · click a session for its terminal</span></div>`
-      svg = el.querySelector('.ccsvg'); world = el.querySelector('.ccw'); mini = el.querySelector('.ccmini canvas'); gEl.clear(); lEl.length = 0
-      const byId = new Map(nodes.map((n) => [n.id, n])), vis = new Set(tiles.filter(visible).map((t) => t.tile)), fvis = new Set(tiles.filter(visible).map((t) => t.frame))
-      const lines = el.querySelector('.ccl')!, ns = el.querySelector('.ccn')!
-      lines.innerHTML = tiles.map((t) => `<line class="cce ${kindOf(t)}${vis.has(t.tile) ? '' : ' dim'}"/>`).join('')
-      lines.querySelectorAll('line').forEach((p, i) => { const t = tiles[i]!, a = byId.get(t.tile), b = byId.get(t.frame); if (a && b) lEl.push({ a, b, p: p as SVGLineElement }) })
-      ns.innerHTML = nodes.map((n) => {
-        if (n.kind === 'frame') { const f = frames.find((x) => x.id === n.id); return `<g class="ccn-f${fvis.has(n.id) ? '' : ' dim'}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="Folder ${esc(f?.name ?? '')}"><circle r="${n.r}"/><svg x="-10" y="-10" width="20" height="20" viewBox="0 0 24 24" class="ico"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><text y="${n.r + 15}">${esc((f?.name ?? '').replace('motadata-itsm-', '').slice(0, 22))}</text></g>` }
-        const t = tiles.find((x) => x.tile === n.id); if (!t) return ''; const b = kindOf(t)
-        return `<g class="ccn-t ${b}${vis.has(n.id) ? '' : ' dim'}" data-k="${b}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(t.name)}: ${esc(t.state)}" style="--c:${colorOf(t)}">${b === 'working' ? '<circle class="pulse" r="15"/><circle class="spin" r="17"/>' : b === 'fresh' ? '<circle class="burst" r="14"/><circle class="burst b2" r="14"/>' : b === 'attention' ? '<circle class="blink" r="16"/>' : ''}<circle class="core" r="${n.r}"/><svg x="-6" y="-6" width="12" height="12" viewBox="0 0 24 24" class="ico"><path d="M4 17l6-6-6-6M12 19h8"/></svg><text y="${n.r + 12}">${esc(t.name.slice(0, 20))}</text></g>`
-      }).join('')
-      nodes.forEach((n) => gEl.set(n.id, ns.querySelector(`[data-id="${CSS.escape(n.id)}"]`) as SVGGElement))
-      if (!fitted) { const r = svg!.getBoundingClientRect(); view = { x: (r.width || 1000) / 2, y: (r.height || 600) / 2, k: 0.8 }; setTimeout(() => { fit(); fitted = true }, 1400) }
-      paintMap()
-    }
-    const toWorld = (e: PointerEvent) => { const r = svg!.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k } }
-    const nodeOf = (t: EventTarget | null) => { const g = (t as Element | null)?.closest?.('.ccn-f,.ccn-t') as SVGGElement | null; return g ? nodes.find((n) => n.id === g.dataset.id) : undefined }
 
-    // ---------- full-screen terminal ----------
-    const fl = ['attention', 'working', 'fresh', 'done', 'idle']
-    const short = (n: string) => n.replace('motadata-itsm-', '')
-    const sinceOf = (t: GTile) => { const v = said.get(t.tile)?.since ?? info(t)?.since; return v ? (v < 1e11 ? v * 1000 : v) : 0 }
-    /** The list: folders with something happening first, and inside a folder the sessions that need you first. */
-    const shownTiles = () => { const g = new Map<string, GTile[]>(); for (const t of tiles.filter(visible)) g.set(t.frame, [...(g.get(t.frame) ?? []), t]); const rank = (t: GTile) => RANK[kindOf(t)]!; return [...g.entries()].map(([id, ts]) => ({ id, ts: ts.sort((a, b) => rank(a) - rank(b) || sinceOf(b) - sinceOf(a) || a.name.localeCompare(b.name)) })).sort((a, b) => rank(a.ts[0]!) - rank(b.ts[0]!) || frameName(a.id).localeCompare(frameName(b.id))) }
-    const order = () => shownTiles().flatMap((g) => (folded.has(g.id) && !query ? [] : g.ts))
-    const drawSide = () => {
-      const side = el.querySelector<HTMLElement>('.tbl'), chips = el.querySelector<HTMLElement>('.tbf'); if (!side || !chips) return; const c = counts()
-      patch(chips, fl.map((k) => `<button class="ccf ${k}" data-f="${k}" aria-pressed="${filter === k}" title="Show only: ${k === 'attention' ? 'need you' : LABEL[k]}"><i style="background:${COL[k]}"></i><b>${c[k as keyof typeof c]}</b> ${k === 'attention' ? 'need you' : k === 'fresh' ? 'finished' : k === 'done' ? 'done' : LABEL[k]}</button>`).join(''))
-      const gs = shownTiles()
-      patch(side, gs.map((g) => { const shut = folded.has(g.id) && !query, hot = g.ts.filter((t) => RANK[kindOf(t)]! <= 1).length
-        return `<section class="tbg"><button class="tbgh" data-fold="${esc(g.id)}" aria-expanded="${!shut}"><i class="car"></i><b>${esc(short(frameName(g.id)))}</b>${hot ? `<em class="hot">${hot} active</em>` : ''}<span>${g.ts.length}</span></button>${shut ? '' : g.ts.map((t) => { const k = kindOf(t), s = said.get(t.tile), at = sinceOf(t), line = (s?.line ?? '').trim()
-          return `<button class="tbr ${k}${t.tile === sel ? ' on' : ''}" data-open="${esc(t.tile)}" style="--c:${COL[k]}" role="option" aria-selected="${t.tile === sel}"><i class="d"></i><span><b>${esc(t.name)}</b><small>${esc(line || `${LABEL[k]} · ${t.agent ?? t.kind}`)}</small></span>${at ? `<em>${ago(at)}</em>` : ''}</button>` }).join('')}</section>` }).join('') || `<p class="tbnone">${tiles.length ? 'No session matches. Clear the search or the filter.' : loadErr ? 'Cortex could not read the sessions from Hivemind. It tries again by itself.' : 'No sessions are open in Hivemind.'}</p>`)
+    // ---------- top ----------
+    const drawTop = () => { const c = { need: 0, work: 0 }; for (const s of list) { const k = look(s); if (k === 'need') c.need++; else if (k === 'work') c.work++ } const n = open().length
+      patch(top, `<div class="dkseg"><button data-a="work" aria-pressed="${view === 'work'}">${li('layers', 13)}Workspace${n ? `<em>${n}</em>` : ''}</button><button data-a="all" aria-pressed="${view === 'all'}">${li('grid', 13)}Overview<em>${list.length}</em></button></div>${c.need ? `<button class="need" data-a="next" title="Go to the next one that needs you">${li('bell-ring', 13)}${c.need} need${c.need === 1 ? 's' : ''} you</button>` : ''}${c.work ? `<span class="dkwk"><i></i>${c.work} working</span>` : ''}<span class="gapx"></span>${view === 'work' && n > 1 ? `<div class="dkseg lay"><button data-l="grid" title="Even grid">${li('grid', 14)}</button><button data-l="cols" title="Side by side">${li('pause', 14)}</button><button data-l="rows" title="One above another">${li('rows', 14)}</button><button data-l="main" title="One large, the rest small">${li('board', 14)}</button></div><button class="ib${all ? ' hot' : ''}" data-a="sync" aria-pressed="${all}" title="What you type goes to every open pane">${li('live', 14)}${all ? 'Typing to all' : ''}</button>` : ''}<button data-a="team" title="Give one task to several agents">${li('users', 14)}Team</button><button data-a="shell" title="New shell (${MAC ? '⌘⇧T' : 'from the menu'})">${li('term', 14)}Shell</button><button class="pri" data-a="new" title="New agent (${key('T')})">${li('plus', 14)}Agent</button><button class="ib" data-a="side" aria-pressed="${!sideEl.hidden}" title="Changes, files and search (${key('B')})">${li('commit', 14)}</button>`) }
+    const drawBar = () => { const t = lost ? '<span>The live connection was lost. Connecting again…</span>' : err ? `<span>${esc(err)}</span>` : loaded && !engine ? `<span>The engine that runs your sessions is not started.</span>${canStart ? '<button data-a="engine">Start it</button>' : '<span>Hivemind is not installed on this computer.</span>'}` : loaded && !app ? `<span>Hivemind is closed. Your open sessions still run, and you can use them. New agents, sleep and connect need its engine.</span>${canStart ? '<button data-a="engine">Start it in the background</button>' : ''}` : ''; bar.hidden = !t; patch(bar, t) }
+
+    // ---------- middle: panes ----------
+    const typed = (from: string, d: string) => { if (all) { for (const p of panes.values()) line.write(p.id, d) } else line.write(from, d) }
+    const make = (id: string): Pane => {
+      const p: Pane = { id, el: h('section', 'dkp', `<header draggable="true"></header><div class="dkpb"></div><div class="dkask" hidden></div><div class="dkfind" hidden><input placeholder="Find in this terminal" aria-label="Find in this terminal"><button data-a="findprev" title="Earlier">${li('up', 13)}</button><button data-a="findnext" title="Later">${li('down', 13)}</button><button data-a="findx" title="Close">${li('x', 13)}</button></div>`), body: null as unknown as HTMLElement, term: null, chat: null, mode: modes.get(id) ?? 'term', state: '', ask: null }
+      p.el.dataset.p = id; p.body = p.el.querySelector<HTMLElement>('.dkpb')!; p.el.addEventListener('pointerdown', () => focus(id, false), true); p.el.addEventListener('focusin', () => focus(id, false)); pbox.appendChild(p.el); panes.set(id, p); return p
     }
-    const drawBench = () => {
-      svg = null; el.innerHTML = `<div class="tb"><aside class="tbs"><div class="tbh"><span class="cct">Terminals</span><span class="sp"></span><button class="cct2 tbnew" data-new title="Start a new terminal (n)">+ New</button>${lean ? '' : '<button class="cct2" data-map title="Picture of folders and sessions">Map</button>'}</div><input class="ccq" placeholder="Search sessions or folders" aria-label="Search sessions" value="${esc(query)}"><div class="tbf"></div><div class="tbl" role="listbox" aria-label="Sessions"></div><p class="tbk"><kbd>↑</kbd><kbd>↓</kbd> move between sessions <kbd>n</kbd> new</p></aside><section class="tbm"></section></div>`
-      drawSide(); drawMain()
+    const fill = (p: Pane) => {
+      p.term?.stop(); p.chat?.stop(); p.term = null; p.chat = null; const s = sess(p.id), mode = p.mode; p.state = ''
+      if (s?.asleep) { p.body.innerHTML = `<div class="dkz">${li('moon', 22)}<b>This session is asleep</b><p>Its conversation is kept. Wake it to go on.</p><button data-a="wake" class="pri">Wake it</button></div>`; return }
+      if (mode === 'chat') { p.body.replaceChildren(); p.chat = openChat(p.body, p.id, { agent: s?.agent ?? '', key: (k) => line.write(p.id, k), send: async (t, now) => { if (app && s?.tile) { const r = await post('/act', { id: p.id, op: 'send', text: t, interrupt: now }); return r.ok ? '' : r.error ?? 'It was not sent.' } if (now) line.write(p.id, '\x1b'); line.write(p.id, t, true); window.setTimeout(() => line.write(p.id, '\r'), 180); return '' } }); return }
+      p.body.innerHTML = '<p class="dkn">Connecting…</p>'
+      void openTerm(p.body, p.id, line, { font, typed: (d) => typed(p.id, d), note: say, state: (st, why) => { p.state = st; if (st === 'ended') say(`${sess(p.id)?.name ?? 'The session'} has ended.`); if (st === 'none') { p.body.innerHTML = `<div class="dkz">${li('term', 22)}<b>This session is not running</b><p>${esc(why ?? '')}</p></div>` } if (st !== 'live') void load() } }).then((t) => { if (gone || panes.get(p.id) !== p || p.mode !== 'term' || p.term) { t.stop(); return } p.term = t; if (p.id === cur && !modal.innerHTML && (document.activeElement === document.body || p.el.contains(document.activeElement))) t.focus() }).catch(() => { p.body.innerHTML = '<p class="dkn">The terminal could not be opened.</p>' })
     }
-    const headHtml = (t: GTile) => { const at = sinceOf(t), k = kindOf(t); return `<b>${esc(t.name)}</b><span class="st ${k}"><i style="background:${COL[k]}"></i>${k === 'attention' ? 'needs you' : LABEL[k]}</span><small>${esc(frameName(t.frame))} · ${esc(t.agent ?? t.kind)}${at ? ' · ' + ago(at) + ' in this state' : ''}</small>` }
-    const drawHead = () => { const t = tiles.find((x) => x.tile === sel), hd = el.querySelector<HTMLElement>('.ccfid'); if (t && hd) patch(hd, headHtml(t)); const nap = el.querySelector<HTMLElement>('[data-nap]'); if (t && nap) { const z = t.state === 'asleep'; nap.dataset.op = z ? 'wake' : 'sleep'; nap.textContent = z ? 'Wake' : 'Sleep' } }
-    const drawMain = () => {
-      const main = el.querySelector<HTMLElement>('.tbm'); if (!main) return; stopLive(); clearInterval(chatTimer); term?.dispose(); term = null; closeAsk = false; note = ''; panel = ''
-      if (making) { void drawNew(main); return }
-      const t = tiles.find((x) => x.tile === sel)
-      if (!t) { const c = counts(); main.innerHTML = `<div class="tbempty">${li('term', 30)}<h3>${tiles.length ? 'Pick a session on the left' : 'No terminals are open'}</h3><p>${tiles.length ? `${tiles.length} open: ${c.attention} need you, ${c.working} working.` : 'Start one here, or open one in Hivemind.'} Its live terminal opens here, and you can type into it.</p><button class="cct2 tbnew" data-new>+ New terminal</button></div>`; return }
-      main.innerHTML = `<div class="ccftop"><div class="ccfid">${headHtml(t)}</div><span class="sp"></span><span class="ccage" id="ccage"></span><button class="cct2" data-op="focus" title="Bring this session forward inside the Hivemind app">Show in Hivemind</button><button class="cct2" data-panel="rename">Rename</button>${t.kind === 'agent' ? `<button class="cct2" data-nap data-op="${t.state === 'asleep' ? 'wake' : 'sleep'}" title="Sleep ends its process and keeps the conversation. Wake goes on from there">${t.state === 'asleep' ? 'Wake' : 'Sleep'}</button><button class="cct2" data-panel="more" title="Panels in Hivemind, and sending its replies to another session">More</button>` : ''}<button class="cct2" data-op="close" title="Close this session in Hivemind">Close</button></div><div class="tbx" hidden></div>
-      <div class="ccstage"><div class="cctabs"><button data-tab="screen">Live terminal</button><button data-tab="chat">Conversation</button></div><div class="ccterm" id="ccterm"></div><div class="cchat" id="cchat" hidden></div><div class="ccnote" id="ccnote" role="status"></div></div>
-      <form class="ccprompt"><span class="ps">›</span><input autocomplete="off" placeholder="Send this session a message (Enter). You can also type straight into the terminal." aria-label="Message for this session"><label title="Stop what it is doing first"><input type="checkbox" data-int> interrupt</label><button class="go" type="submit">Send</button></form>`
-      void mountTerm().then(() => setTab(tab))
+    const head = (p: Pane) => { const s = sess(p.id), hd = p.el.querySelector<HTMLElement>('header')!; if (!s) return; const k = look(s), ex = extra(s); p.el.className = `dkp ${k}${p.id === cur ? ' cur' : ''}${all ? ' all' : ''}`
+      patch(hd, `<i></i><b title="${esc(s.name)}">${esc(s.name)}</b><small>${esc([k === 'shell' ? short(s.group) : WORD[k], k === 'shell' ? '' : ex, k === 'shell' ? '' : short(s.group)].filter(Boolean).join(' · '))}</small><span class="gapx"></span>${s.kind === 'agent' ? `<button data-a="mode" title="${p.mode === 'term' ? 'Show it as a conversation' : 'Show the terminal'} (${key('I')})">${li(p.mode === 'term' ? 'talk' : 'term', 13)}</button>` : ''}<button data-a="split" title="Open another beside it (${key('D')})">${li('layers', 13)}</button><button data-a="max" title="${max === p.id ? 'Back to all panes' : 'Enlarge'} (${MAC ? '⌘⏎' : 'Ctrl Shift Enter'})">${li(max === p.id ? 'min' : 'full', 13)}</button><button data-a="more" title="More">${li('settings', 13)}</button><button data-a="hide" title="Take it off the workspace. The session goes on">${li('x', 13)}</button>`) }
+    const heads = () => panes.forEach(head)
+    /** Puts every pane in its place. Panes are moved, never rebuilt, so a terminal keeps its screen. */
+    const lay = () => {
+      const want = open(); for (const [id, p] of panes) if (!want.includes(id)) { p.term?.stop(); p.chat?.stop(); p.el.remove(); panes.delete(id) }
+      for (const id of want) if (sess(id)) { let p = panes.get(id); if (!p) { p = make(id); fill(p); if (look(sess(id)!) === 'need') void question(id) } else if (!!p.el.querySelector('.dkz [data-a=wake]') !== !!sess(id)!.asleep) fill(p) }
+      const w = pbox.clientWidth, ht = pbox.clientHeight, big = max && panes.has(max) ? max : '', at = place(tree, { x: 0, y: 0, w, h: ht }, 6)
+      for (const [id, p] of panes) { const r = big ? { x: 0, y: 0, w, h: ht } : at.panes.get(id); p.el.hidden = !!big && id !== big; if (r) p.el.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` }
+      pbox.querySelectorAll('.dkg').forEach((x) => x.remove()); if (!big) for (const b of at.bars) { const g = h('div', 'dkg ' + b.d); g.style.cssText = `left:${b.at.x}px;top:${b.at.y}px;width:${b.at.w}px;height:${b.at.h}px`; g.addEventListener('pointerdown', (e) => { e.preventDefault(); g.setPointerCapture(e.pointerId); const o = pbox.getBoundingClientRect(), mv = (q: PointerEvent) => { if (!tree) return; const k = b.d === 'r' ? (q.clientX - o.left - b.box.x) / b.box.w : (q.clientY - o.top - b.box.y) / b.box.h; tree = ratio(tree, b.path, room(tree, b.path, k, b.d === 'r' ? b.box.w : b.box.h)); const a2 = place(tree, { x: 0, y: 0, w, h: ht }, 6); for (const [id, p] of panes) { const r = a2.panes.get(id); if (r) p.el.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` } const nb = a2.bars.find((x) => x.path === b.path); if (nb) { g.style.left = nb.at.x + 'px'; g.style.top = nb.at.y + 'px' } }, up = () => { g.removeEventListener('pointermove', mv); store(); lay() }; g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up, { once: true }); g.addEventListener('pointercancel', up, { once: true }) }); pbox.appendChild(g) }
+      let none = pbox.querySelector('.dknone'); if (!want.length && loaded) { if (!none) { none = h('div', 'dknone', `${li('term', 30)}<h3>Nothing is open here</h3><p>Click a session on the left, or start something new.</p><div><button class="pri" data-a="new">${li('plus', 14)}New agent</button><button data-a="shell">${li('term', 14)}New shell</button>${list.length ? `<button data-a="busy">${li('grid', 14)}Open what is active</button>` : ''}</div>`); pbox.appendChild(none) } } else none?.remove()
+      heads(); aim()
     }
-    // ---------- new terminal ----------
-    const optList = (l: Pick[], v = '') => l.map((x) => `<option value="${esc(x.id)}"${x.id === v ? ' selected' : ''}>${esc(x.name)}</option>`).join('')
-    const getOpts = async () => { if (opts?.folders.length && opts.agents.length) return opts; try { const r = await fetch('/api/term/options'); if (r.ok) opts = (await r.json()) as Opts } catch { /* the form says so */ } return opts }
-    const drawNew = async (main: HTMLElement) => {
-      main.innerHTML = '<div class="tbempty"><p>Reading your projects…</p></div>'; const o = await getOpts(); if (!making || !el.contains(main)) return
-      if (!o || !o.folders.length || !o.agents.length) { main.innerHTML = `<div class="tbempty"><h3>${!o ? 'The bridge did not answer' : !o.agents.length ? 'No agent was found' : 'No projects were found'}</h3><p>${!o ? 'Close Cortex and open it again.' : !o.agents.length ? 'Open Hivemind, and check that Claude Code is installed.' : 'Add your project folders in Setup, Projects.'}</p><button class="cct2" data-cancel>Back</button></div>`; return }
-      const last = keep('cortex.cc.newFolder')
-      main.innerHTML = `<form class="tbn"><h3>New terminal</h3>
-        <label>Project<select name="folder">${o.folders.map((f) => `<option value="${esc(f.path)}" title="${esc(f.path)}"${f.path === last ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
-        <label>Agent<select name="agent">${optList(o.agents.map((a) => ({ id: a, name: a })))}</select></label>
-        <label class="wide">Session<select name="resume"><option value="">Start a new one</option></select></label>
-        <label data-claude>What it may do<select name="mode">${optList(o.modes)}</select></label>
-        <label data-claude>Model<select name="model">${optList(o.models)}</select></label>
-        <label class="wide">Name <small>optional</small><input name="name" maxlength="80" autocomplete="off"></label>
-        <label class="wide" data-first>First message <small>optional</small><textarea name="prompt" rows="4" maxlength="4000"></textarea></label>
-        <p class="tbe" role="alert"></p><div class="tbna"><button type="button" class="cct2" data-cancel>Cancel</button><button type="submit" class="go">Start</button></div></form>`
-      onPick(); main.querySelector<HTMLElement>('select')?.focus()
+    const aim = () => { const s = sess(cur); if (side && !sideEl.hidden) side.root(s && s.cwd !== '/' ? s.cwd : '', short(s?.group ?? '')) }
+    const focus = (id: string, take = true) => { if (id !== cur) { cur = id; store(); drawRail(); heads(); aim() } fresh.delete(id); if (take) { const p = panes.get(id); p?.term?.focus(); p?.chat?.focus() } }
+    /** Opens a session: goes to its pane when it has one, else takes the place of the pane you are in, or goes beside it. */
+    const show = (id: string, beside?: Side) => {
+      if (!sess(id)) { void load(); return } view = 'work'; paintView(); if (!open().includes(id)) { if (!tree || !cur || !open().includes(cur)) tree = tree && !beside ? put(tree, id, open()[0]!, 'r') : tree ? put(tree, id, open()[0]!, beside!) : { id }; else if (beside) tree = put(tree, id, cur, beside); else tree = swapOut(tree, cur, id) } else if (max && max !== id) max = ''
+      tree = roomy(tree, pbox.clientWidth, pbox.clientHeight)
+      if (max && beside) max = ''; else if (max) max = id; cur = id; store(); lay(); drawRail(); drawTop(); window.setTimeout(() => focus(id), 30)
     }
-    /** The past sessions belong to one project and one agent, so they are read again when either changes. */
-    const onPick = () => {
-      const f = el.querySelector<HTMLFormElement>('.tbn'); if (!f) return; const d = new FormData(f), folder = String(d.get('folder')), agent = String(d.get('agent')), sl = f.querySelector<HTMLSelectElement>('[name=resume]')!
-      f.querySelectorAll<HTMLElement>('[data-claude]').forEach((x) => { x.hidden = agent !== 'claude' }); sl.length = 1; onResume()
-      void fetch(`/api/term/sessions?agent=${encodeURIComponent(agent)}&folder=${encodeURIComponent(folder)}`).then((r) => r.json()).then((j: { resumable?: boolean; sessions?: { id: string; title: string; at: number }[] }) => {
-        const now = new FormData(f); if (now.get('folder') !== folder || now.get('agent') !== agent || j.resumable === false) return
-        sl.length = 1; for (const s of j.sessions ?? []) sl.add(new Option(`Go on with: ${s.title.slice(0, 80)}${s.at ? ' · ' + ago(s.at < 1e11 ? s.at * 1000 : s.at) + ' ago' : ''}`, s.id))
-      }).catch(() => { /* a new one can still be started */ })
+    const swapOut = (n: Node, from: string, to: string): Node => ('id' in n ? { id: n.id === from ? to : n.id } : { ...n, a: swapOut(n.a, from, to), b: swapOut(n.b, from, to) })
+    const hide = (id: string) => { const l = open(), i = l.indexOf(id); tree = drop(tree, id); if (max === id) max = ''; if (cur === id) cur = open()[Math.min(i, open().length - 1)] ?? ''; if (open().length < 2) all = false; store(); lay(); drawRail(); drawTop(); if (cur) focus(cur) }
+    const openMany = (l: string[]) => { const m = l.slice(0, 9); if (!m.length) { say('There is nothing to open.'); return } max = ''; tree = grid(m, pbox.clientWidth || 1600, pbox.clientHeight || 900); cur = m[0]!; view = 'work'; paintView(); store(); lay(); drawRail(); drawTop(); if (l.length > 9) say(`The first 9 of ${l.length} are open.`) }
+    const setMode = (p: Pane, m: 'term' | 'chat') => { p.mode = m; modes.set(p.id, m); keep('dk.chat', [...modes].filter(([k, v]) => v === 'chat' && sess(k)).map(([k]) => k).join('|')); fill(p); head(p); window.setTimeout(() => focus(p.id), 60) }
+
+    // ---------- a question, answered with a click ----------
+    const askHtml = (a: Ask) => `<pre>${esc(a.q)}</pre><div>${a.choices.map((c) => `<button data-n="${c.n}"${c.n === 1 ? ' class="pri"' : ''}><kbd>${c.n}</kbd>${esc(c.t)}</button>`).join('')}</div>`
+    const question = async (id: string) => { const p = panes.get(id); if (!p) return; const s = sess(id), j = s && look(s) === 'need' ? await get<{ ask?: Ask | null }>(`/ask?id=${encodeURIComponent(id)}`) : { ask: null }; if (gone || panes.get(id) !== p) return; p.ask = j.ask ?? null; const box = p.el.querySelector<HTMLElement>('.dkask')!; box.hidden = !p.ask || p.mode === 'term' && !!p.el.querySelector('.dkpb')?.contains(document.activeElement); patch(box, p.ask ? askHtml(p.ask) : '') }
+    const reply = async (id: string, a: Ask, n: number) => { const r = await post('/answer', { id, n, sig: a.sig }); say(r.ok ? 'Answered.' : r.error ?? 'It was not answered.'); window.setTimeout(() => void question(id), 500); if (view === 'all') window.setTimeout(() => void drawAll(), 700) }
+
+    // ---------- overview ----------
+    const asks = new Map<string, Ask>(); let ovBusy = false
+    const drawAll = async () => {
+      if (ovBusy) return; ovBusy = true; const l = groups().flatMap((g) => g.l).filter((s) => s.live), out: Record<string, string> = {}; asks.clear()
+      for (let i = 0; i < l.length; i += 20) { const r = await get<{ screens?: Record<string, string>; asks?: Record<string, Ask> }>('/peek?ids=' + l.slice(i, i + 20).map((s) => encodeURIComponent(s.id)).join(',')); Object.assign(out, r.screens ?? {}); for (const [k, a] of Object.entries(r.asks ?? {})) if (sess(k)?.kind === 'agent') asks.set(k, a) }
+      ovBusy = false; if (gone || view !== 'all') return
+      patch(over, groups().map(({ n, l: ls }) => `<section><h3>${esc(short(n))}<em>${ls.length}</em><button data-a="project" data-n="${esc(n)}">Open side by side</button></h3><div>${ls.map((s) => { const a = asks.get(s.id), k = a ? 'need' : look(s); return `<article class="${k}${isFresh(s) ? ' fresh' : ''}" data-s="${esc(s.id)}" tabindex="0" role="button"><header><i></i><b title="${esc(s.name)}">${esc(s.name)}</b><small>${WORD[k]}${s.since && k !== 'shell' ? ' · ' + ago(s.since) : ''}</small></header><pre>${esc((out[s.id] ?? '').split('\n').filter((x) => !/^[\s─━╭╮╰╯│]*$/.test(x)).slice(-13).join('\n') || (k === 'sleep' ? 'Asleep' : ''))}</pre>${a ? `<div class="dkask">${askHtml(a)}</div>` : extra(s) ? `<footer>${esc(extra(s))}</footer>` : ''}</article>` }).join('')}</div></section>`).join('') || '<p class="dkn">No session is running.</p>')
     }
-    const onResume = () => { const f = el.querySelector<HTMLFormElement>('.tbn'), first = f?.querySelector<HTMLElement>('[data-first]'); if (f && first) first.hidden = !!f.querySelector<HTMLSelectElement>('[name=resume]')?.value }
-    const startNew = async (f: HTMLFormElement) => {
-      const go = f.querySelector<HTMLButtonElement>('.go')!, err = f.querySelector<HTMLElement>('.tbe')!; if (go.disabled) return
-      const body = Object.fromEntries(new FormData(f)) as Record<string, string>; go.disabled = true; go.textContent = 'Starting…'; err.textContent = ''
-      const r = await POST('/api/term/new', body).catch(() => ({ ok: false, j: { error: 'The bridge did not answer.' } })), tile = (r.j as { tile?: string }).tile
-      if (!r.ok || !tile) { go.disabled = false; go.textContent = 'Start'; err.textContent = 'Could not start it: ' + (r.j.error ?? 'Hivemind did not answer.'); return }
-      keep('cortex.cc.newFolder', body.folder); if (!el.isConnected) return
-      if (making) { making = false; filter = ''; query = ''; sel = ''; picked = true; await load(); open(tile) } else void load()
+    const paintView = () => { over.hidden = view !== 'all'; pbox.style.visibility = view === 'all' ? 'hidden' : ''; if (view === 'all') { if (!over.innerHTML) over.innerHTML = pload('Reading every screen', 'md', { fill: true, col: true }); void drawAll() } }
+
+    // ---------- small windows: new, team, switch ----------
+    const shutModal = () => { modal.hidden = true; modal.innerHTML = ''; if (cur && view === 'work') focus(cur) }
+    const dialog = (cls: string, html: string) => { menu.hidden = true; modal.className = 'dkmodal ' + cls; modal.innerHTML = html; modal.hidden = false; return modal.firstElementChild as HTMLElement }
+    const getOpts = async () => { const j = await get<Opts>('/options'); if (j.folders) opts = j; return opts }
+    const optn = (l: { id: string; name: string }[], v = '') => l.map((x) => `<option value="${esc(x.id)}"${x.id === v ? ' selected' : ''}>${esc(x.name)}</option>`).join('')
+    const here = () => { const s = sess(cur); return s?.cwd && s.cwd !== '/' ? s.cwd : keep('dk.folder') }
+    const form = async (kind: 'new' | 'team', beside = false) => {
+      const f0 = dialog('', `<form class="dkform"><h3>${kind === 'new' ? 'New agent' : 'One task, several agents'}</h3>${pload('', 'sm')}</form>`); const o = await getOpts(); if (gone || modal.firstElementChild !== f0) return
+      if (!o?.folders.length || !o.agents.length) { f0.innerHTML = `<h3>${o ? (o.agents.length ? 'No project was found' : 'No agent was found') : 'The projects could not be read'}</h3><p>${o && !o.agents.length ? 'Check that Claude Code is installed, then try again.' : 'Add your project folders in Setup, Projects.'}</p><footer><button type="button" data-a="close">Close</button></footer>`; return }
+      const at = here(), common = `<label>Project<select name="folder">${optn(o.folders.map((f) => ({ id: f.path, name: f.name })), at)}</select></label><label>Agent<select name="agent">${optn(o.agents.map((a) => ({ id: a, name: a[0]!.toUpperCase() + a.slice(1) })), keep('dk.agent') || 'claude')}</select></label><label data-cl>What it may do<select name="mode">${optn(o.modes)}</select></label><label data-cl>Model<select name="model">${optn(o.models)}</select></label>`
+      f0.dataset.kind = kind; if (beside) f0.dataset.beside = '1'
+      f0.innerHTML = kind === 'new' ? `<h3>New agent</h3><label class="w">What should it do? <small>optional</small><textarea name="prompt" rows="3" maxlength="4000"></textarea></label>${common}<label class="w">Conversation<select name="resume"><option value="">Start a new one</option></select></label><label>Name <small>optional</small><input name="name" maxlength="80" autocomplete="off"></label><label>Own branch <small>optional</small><input name="branch" maxlength="120" autocomplete="off" placeholder="feature/my-change" title="Works in a separate copy of the project on this branch, so it does not touch your files"></label><p class="e" role="alert"></p><footer><button type="button" data-a="close">Cancel</button><button class="pri" type="submit">Start</button></footer>`
+        : `<h3>One task, several agents</h3><p class="w">Each line below gets its own agent, all at the same time. Write {item} in the task where the line belongs.</p><label class="w">Task<textarea name="prompt" rows="3" maxlength="4000" placeholder="Review the {item} module and list real bugs"></textarea></label><label class="w">Split by, one a line <small>up to 8</small><textarea name="items" rows="4" placeholder="login\nbilling\nsearch"></textarea></label>${common}<label class="w">Send their finished replies to<select name="to"><option value="">Nobody</option>${optn(list.filter((s) => s.kind === 'agent' && s.tile && !s.asleep).map((s) => ({ id: s.id, name: s.name })))}</select></label><label class="w c"><input type="checkbox" name="apart"> Give each its own branch and copy of the project</label><p class="e" role="alert"></p><footer><button type="button" data-a="close">Cancel</button><button class="pri" type="submit">Start them</button></footer>`
+      past(f0 as HTMLFormElement); f0.querySelector('textarea')?.focus()
     }
-    const openNew = () => { if (mode === 'map') { cancelAnimationFrame(raf); raf = 0; tip.hidden = true; mode = 'full' } making = true; picked = true; sel = ''; drawBench() }
-    // ---------- rename, and more ----------
-    const drawPanel = async (p: typeof panel) => {
-      const box = el.querySelector<HTMLElement>('.tbx'), t = tiles.find((x) => x.tile === sel); if (!box || !t) return; panel = panel === p ? '' : p; box.hidden = !panel; if (!panel) { box.innerHTML = ''; fitTerm(); return }
-      if (p === 'rename') box.innerHTML = `<form data-form="rename"><label>Name <input name="name" maxlength="80" autocomplete="off" value="${esc(t.name)}"></label><button class="cct2" type="submit">Save</button></form>`
-      else { const o = await getOpts(), others = tiles.filter((x) => x.kind === 'agent' && x.tile !== sel); if (panel !== 'more' || !el.contains(box)) return
-        box.innerHTML = `<div class="tbxr"><span>Open in Hivemind:</span>${(o?.tools ?? []).map((x) => `<button class="cct2" data-tool="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div><div class="tbxr">${others.length ? `<label>Send its finished replies to <select data-to>${optList(others.map((x) => ({ id: x.tile, name: x.name })))}</select></label><button class="cct2" data-op="connect">Connect</button><button class="cct2" data-op="disconnect">Disconnect</button>` : '<span>Open a second session to send this one’s replies to it.</span>'}</div>` }
-      box.querySelector<HTMLInputElement>('input')?.select(); fitTerm()
+    const past = (f: HTMLFormElement) => { const d = new FormData(f), folder = String(d.get('folder')), agent = String(d.get('agent')), sl = f.querySelector<HTMLSelectElement>('[name=resume]'); f.querySelectorAll<HTMLElement>('[data-cl]').forEach((x) => { x.hidden = agent !== 'claude' }); if (!sl) return; sl.length = 1; void get<{ sessions?: { id: string; title: string; at: number }[] }>(`/sessions?agent=${encodeURIComponent(agent)}&folder=${encodeURIComponent(folder)}`).then((j) => { const n = new FormData(f); if (n.get('folder') !== folder || n.get('agent') !== agent) return; sl.length = 1; for (const s of j.sessions ?? []) sl.add(new Option(`Go on with: ${s.title.slice(0, 80)}${s.at ? ' · ' + ago(s.at < 1e11 ? s.at * 1000 : s.at) : ''}`, s.id)) }) }
+    const submit = async (f: HTMLFormElement) => {
+      const go = f.querySelector<HTMLButtonElement>('.pri')!, e = f.querySelector<HTMLElement>('.e')!, d = Object.fromEntries(new FormData(f)) as Record<string, string>; if (go.disabled) return; go.disabled = true; go.textContent = 'Starting…'; e.textContent = ''; keep('dk.folder', d.folder); keep('dk.agent', d.agent)
+      if (f.dataset.kind === 'team') { const r = await post<{ ids?: string[] }>('/team', { ...d, apart: !!d.apart, items: (d.items ?? '').split('\n') }); if (r.ids?.length) { shutModal(); await load(); openMany(r.ids); if (r.error) say('Some did not start. ' + r.error); return } e.textContent = r.error ?? 'They could not be started.' }
+      else { const r = await post<{ id?: string }>('/start', { ...d, kind: 'agent' }); if (r.id) { shutModal(); await load(); show(r.id, open().length && f.dataset.beside ? 'r' : undefined); return } e.textContent = r.error ?? 'It could not be started.' }
+      go.disabled = false; go.textContent = 'Start'
     }
-    const mountTerm = async () => {
-      const host = el.querySelector<HTMLElement>('#ccterm'); if (!host) return
-      const { Terminal } = await import('@xterm/xterm'); if (gone || mode !== 'full' || !el.contains(host)) return
-      term?.dispose(); lastShot = ''
-      term = new Terminal({ cols: 120, rows: 30, fontSize: 13, fontFamily: 'ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, monospace', scrollback: 4000, cursorBlink: true, disableStdin: false, allowProposedApi: true, theme: { background: '#0b0f17', foreground: '#d6e2f3', cursor: '#0b0f17' } })
-      term.open(host); startLive()
+    const shell = async (folder?: string, beside: Side = 'b') => { let at = folder || here(); if (!at) { const o = await getOpts(); at = o?.folders[0]?.path ?? '' } if (!at) { say('Add a project folder first: Setup, Projects.'); return } const r = await post<{ id?: string }>('/start', { kind: 'shell', folder: at }); if (!r.id) { say(r.error ?? 'The shell could not be started.'); return } await load(); show(r.id, open().length ? beside : undefined) }
+    /** The quick list: go to a session, or open it beside the pane you are in. */
+    let pick: Side | '' = '', pi = 0
+    const switcher = (beside: Side | '' = '') => { pick = beside; pi = 0; const b = dialog('', `<div class="dksw"><input placeholder="${beside ? 'Open beside this one' : 'Go to a session'}" aria-label="Find a session"><div></div></div>`); drawPick(); b.querySelector('input')!.focus() }
+    const picks = () => { const w = (modal.querySelector<HTMLInputElement>('.dksw input')?.value ?? '').toLowerCase().split(/\s+/).filter(Boolean); return [...list.filter((s) => !(pick && s.id === cur) && w.every((x) => `${s.name} ${s.group} ${s.agent} ${WORD[look(s)]}`.toLowerCase().includes(x))).sort((a, b) => RANK[look(a)] - RANK[look(b)] || b.since - a.since).map((s) => ({ id: s.id, k: look(s) as string, t: s.name, d: `${WORD[look(s)]} · ${short(s.group)}` })), { id: '+agent', k: 'plus', t: 'New agent', d: '' }, { id: '+shell', k: 'plus', t: 'New shell here', d: '' }] }
+    const drawPick = () => { const l = picks(); pi = Math.max(0, Math.min(pi, l.length - 1)); const b = modal.querySelector('.dksw>div'); if (b) { patch(b, l.map((x, i) => `<button data-pick="${esc(x.id)}" class="${x.k}${i === pi ? ' on' : ''}">${x.k === 'plus' ? li('plus', 12) : '<i></i>'}<b>${esc(x.t)}</b><small>${esc(x.d)}</small></button>`).join('')); b.querySelector('.on')?.scrollIntoView({ block: 'nearest' }) } }
+    const take = (id: string) => { const b = pick; shutModal(); if (id === '+agent') void form('new', !!b); else if (id === '+shell') void shell('', b || 'b'); else show(id, b || undefined) }
+    const popup = (at: HTMLElement, id: string) => {
+      const s = sess(id); if (!s) return; const ag = s.kind === 'agent' && !!s.tile, others = list.filter((x) => x.kind === 'agent' && x.tile && x.id !== id && !x.asleep)
+      menu.dataset.s = id; menu.innerHTML = `<form data-f="name"><input name="name" value="${esc(s.name)}" maxlength="80" aria-label="Name" autocomplete="off"><button>Rename</button></form><hr><button data-m="shell">${li('term', 13)}New shell in its folder</button><button data-m="find">${li('search', 13)}Find in the terminal<kbd>${key('F')}</kbd></button><button data-m="files">${li('folder', 13)}Changes and files<kbd>${key('B')}</kbd></button><div class="fs"><span>Text size</span><button data-m="f-">A−</button><button data-m="f+">A+</button></div>${ag ? `<hr><button data-m="${s.asleep ? 'wake' : 'sleep'}">${li('moon', 13)}${s.asleep ? 'Wake' : 'Put to sleep'}</button>${others.length ? `<form data-f="to"><select name="to" aria-label="Another agent">${optn(others.map((x) => ({ id: x.id, name: x.name })))}</select><button data-o="connect" title="Its finished replies go to that agent">Send replies</button><button data-o="disconnect" title="Stop sending them">Stop</button></form>` : ''}` : ''}<hr><button class="bad" data-m="end">${li('x', 13)}End this session</button>`
+      menu.hidden = false; const r = at.getBoundingClientRect(), o = el.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(o.width - menu.offsetWidth - 8, r.right - o.left - menu.offsetWidth)) + 'px'; menu.style.top = Math.max(8, Math.min(o.height - menu.offsetHeight - 8, r.bottom - o.top + 4)) + 'px'
     }
-    /** The real terminal: Hive's own screen + output stream, live; keys typed here go straight to the session. Falls back to 1-2s snapshots if the stream is unavailable. */
-    let es: EventSource | null = null, liveOk = false
-    const stopLive = () => { es?.close(); es = null; clearInterval(screenTimer) }
-    const startLive = () => {
-      stopLive(); liveOk = false; const id = sel; if (!id || !term) return
-      const t = term; const stage = el.querySelector<HTMLElement>('.ccstage'), cols = Math.max(60, Math.floor(((stage?.clientWidth ?? 1000) - 28) / 7.9)), rows = Math.max(15, Math.floor(((stage?.clientHeight ?? 600) - 50) / 17.5))
-      es = new EventSource(`/api/term/live?tile=${encodeURIComponent(id)}&cols=${cols}&rows=${rows}`)
-      const fallback = () => { stopLive(); void pollScreen(true); screenTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void pollScreen(false) }, 700) }
-      es.onmessage = (e) => {
-        let m: { t: string; data?: string; replay?: string; cols?: number; rows?: number; error?: string }; try { m = JSON.parse(e.data) } catch { return }
-        if (m.t === 'error' || (m.t === 'attached' && m.error)) { fallback(); return }
-        if (m.t === 'attached' || m.t === 'resync') { liveOk = true; if (m.cols && m.rows && (m.t === 'attached' || t.cols !== m.cols)) t.resize(m.cols, m.rows); t.write('\x1bc' + (m.replay ?? ''), () => { t.scrollToBottom(); fitTerm() }) }
-        else if (m.t === 'data' && m.data) t.write(m.data)
-        else if (m.t === 'size' && m.cols && m.rows) { t.resize(m.cols, m.rows); fitTerm() }
-        else if (m.t === 'exit') t.write('\r\n\x1b[2m[session ended]\x1b[0m\r\n')
-      }
-      es.onerror = () => { if (!liveOk) fallback() }
-      // only what you type or paste goes to the session: the answers a terminal gives by itself to questions in the output (its type, cursor place, colours, focus) are not yours and are dropped
-      const AUTO = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[\d+(?:;\d+)*t|\x1b\[[IO]|\x1b\][\d;]+[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
-      const write = termWriter(id); t.onData((d) => { if (liveOk && !AUTO.test(d)) write(d) })
-    }
-    /** Draw the terminal at its real size (e.g. 208 columns) and scale the whole thing to fit the panel, so no part is ever cut off. */
-    const fitTerm = () => {
-      const stage = el.querySelector<HTMLElement>('.ccstage'), host = el.querySelector<HTMLElement>('#ccterm'), scr = host?.querySelector<HTMLElement>('.xterm-screen'); if (!stage || !host || !scr) return
-      host.style.transform = 'none'; const w = scr.offsetWidth, h = scr.offsetHeight; if (!w || !h) return
-      const k = Math.min(1.35, (stage.clientWidth - 24) / w, (stage.clientHeight - 54) / h)
-      host.style.transformOrigin = 'top left'; host.style.transform = `scale(${k})`; host.style.width = w + 'px'; host.style.height = h + 'px'
-      stage.style.setProperty('--ccw', Math.round(w * k) + 'px'); stage.style.setProperty('--cch', Math.round(h * k) + 'px')
-    }
-    let tab: 'screen' | 'chat' = (localStorage.getItem('cortex.cc.tab2') as 'screen' | 'chat') || 'screen', chatAt = 0, chatTimer = 0
-    const setTab = (t: 'screen' | 'chat') => {
-      tab = t; try { localStorage.setItem('cortex.cc.tab2', t) } catch { /* ignore */ }
-      el.querySelectorAll<HTMLElement>('.cctabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === t)))
-      const a = el.querySelector<HTMLElement>('#ccterm'), c = el.querySelector<HTMLElement>('#cchat'); if (a) a.hidden = t !== 'screen'; if (c) c.hidden = t !== 'chat'
-      clearInterval(chatTimer); if (t === 'chat') { chatAt = 0; void pollChat(); chatTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void pollChat() }, 1000) } else fitTerm()
-    }
-    const pollChat = async () => {
-      const id = sel, box = el.querySelector<HTMLElement>('#cchat'); if (!id || !box) return
-      try {
-        const j = (await (await fetch(`/api/term/history?tile=${encodeURIComponent(id)}&since=${chatAt}`)).json()) as { unchanged?: boolean; at?: number; note?: string; items?: { r: string; t: string; name?: string; err?: boolean; ts?: number }[] }
-        if (id !== sel || j.unchanged) return; chatAt = j.at ?? 0
-        const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80
-        box.innerHTML = (j.items ?? []).map((m) => m.r === 'user' ? `<div class="cm u">${esc(m.t)}</div>` : m.r === 'claude' ? `<div class="cm a">${esc(m.t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>')}</div>` : m.r === 'tool' ? `<div class="cm t"><b>${esc(m.name ?? '')}</b> ${esc(m.t)}</div>` : `<div class="cm r${m.err ? ' e' : ''}">${esc(m.t.split('\n')[0] ?? '')}</div>`).join('') || `<p class="cm n">${esc(j.note ?? 'Nothing yet.')}</p>`
-        if (stick) box.scrollTop = box.scrollHeight
-        const age = document.getElementById('ccage'); if (age && tab === 'chat') age.textContent = 'live · from the conversation'
-      } catch { /* offline */ }
-    }
-    const pollScreen = async (first: boolean) => {
-      const id = sel; if (!id || !term) return
-      try {
-        const j = (await (await fetch('/api/term/screen?tile=' + encodeURIComponent(id))).json()) as { replay: string; cols: number; rows: number; savedAt: number; note?: string }
-        if (id !== sel || !term) return
-        const age = document.getElementById('ccage'); if (age) age.textContent = j.savedAt ? `screen saved ${ago(j.savedAt)} ago` : ''
-        const nt = document.getElementById('ccnote'); if (nt) nt.textContent = j.replay || note ? note : (j.note ?? 'No screen has been saved for this session yet.')
-        const sig = j.savedAt + ':' + j.replay.length; if (!first && sig === lastShot) return; lastShot = sig
-        if (term.cols !== j.cols || term.rows !== j.rows) term.resize(j.cols, j.rows)
-        // one write that clears and paints together, so nothing blank is ever shown between frames
-        term.write('\x1b[?1049l\x1bc' + j.replay.replace(/\r?\n/g, '\r\n'), () => { term?.scrollToBottom(); fitTerm() })
-      } catch { /* offline */ }
-    }
-    const onResize = () => { if (mode === 'full') fitTerm() }; addEventListener('resize', onResize)
-    const enterMap = () => { stopLive(); clearInterval(chatTimer); term?.dispose(); term = null; mode = 'map'; svg = null; fitted = false; drawMap(); kick(0.05) }
-    const open = (id: string) => {
-      making = false; const same = id === sel && mode === 'full' && !!el.querySelector('#ccterm'); sel = id; picked = true; keep('cortex.cc.sel', id); cancelAnimationFrame(raf); raf = 0; tip.hidden = true
-      const t = tiles.find((x) => x.tile === id); if (t && folded.delete(t.frame)) keep('cortex.cc.folded', [...folded].join('|'))
-      if (mode !== 'full' || !el.querySelector('.tb')) { mode = 'full'; drawBench() } else if (!same) { drawSide(); drawMain() }
-      el.querySelector<HTMLElement>('.tbr.on')?.scrollIntoView({ block: 'nearest' })
-    }
-    const step = (d: number) => { const ls = order(); if (!ls.length) return; const i = ls.findIndex((x) => x.tile === sel); const n = ls[i < 0 ? 0 : (i + d + ls.length) % ls.length]; if (n) open(n.tile) }
-    const onWant = () => { if (wanted) { const id = wanted; wanted = ''; filter = ''; query = ''; open(id) } }; addEventListener('cortex:terminal', onWant)
+    const act = async (id: string, op: string, more: object = {}, good = '') => { const r = await post('/act', { id, op, ...more }); say(r.ok ? good : r.error ?? 'It did not work.'); await load(); return !!r.ok }
+    const finder = (id: string, on: boolean) => { const p = panes.get(id), b = p?.el.querySelector<HTMLElement>('.dkfind'); if (!p || !b) return; if (on && p.mode !== 'term') setMode(p, 'term'); b.hidden = !on; if (on) b.querySelector('input')!.select(); else { p.term?.find(''); p.term?.focus() } }
+    const sideShow = (on: boolean) => { sideEl.hidden = !on; keep('dk.side', on ? '1' : ''); if (on && !side) side = openSide($('.dksh'), { close: () => sideShow(false), give: (t) => { if (!panes.has(cur)) { say('Open a session first.'); return } line.write(cur, t + ' ', true); say('Added to the session.'); focus(cur) } }); drawTop(); lay() }
+    const layout = (k: string) => { const l = open(); max = ''; tree = k === 'grid' ? grid(l, pbox.clientWidth, pbox.clientHeight) : k === 'main' ? mainSide([cur, ...l.filter((x) => x !== cur)]) : lines(l, k === 'cols' ? 'r' : 'c'); store(); lay() }
+    const next = () => { const l = groups().flatMap((g) => g.l).filter((s) => look(s) === 'need'); if (!l.length) return; show(l[(l.findIndex((s) => s.id === cur) + 1) % l.length]!.id) }
 
     // ---------- events ----------
-    const say = (m: string) => { note = m; const n = document.getElementById('ccnote'); if (n) n.textContent = m }
-    const onClick = async (e: Event) => {
-      const t = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!t) return; const d = t.dataset
-      if (d.f !== undefined) { filter = filter === d.f ? '' : d.f; if (mode === 'full') drawSide(); else { drawMap(); kick(0.02) } return }
-      if (d.new !== undefined) { openNew(); return }
-      if (d.cancel !== undefined) { making = false; drawBench(); return }
-      if (d.panel) { void drawPanel(d.panel as 'rename' | 'more'); return }
-      if (d.tool) { const r = await POST('/api/term', { op: 'tool', tile: sel, tool: d.tool }); say(r.ok ? `${t.textContent} is open in the Hivemind window.` : 'Failed: ' + (r.j.error ?? '')); return }
-      if (d.op === 'connect' || d.op === 'disconnect') { const to = el.querySelector<HTMLSelectElement>('[data-to]'); if (!to) return; const r = await POST('/api/term', { op: d.op, tile: sel, to: to.value }), who = to.selectedOptions[0]?.text ?? 'it'; say(r.ok ? (d.op === 'connect' ? `Its finished replies now go to ${who}.` : `Its replies no longer go to ${who}.`) : 'Failed: ' + (r.j.error ?? '')); return }
-      if (d.map !== undefined) { making = false; enterMap(); return }
-      if (d.fold) { if (!folded.delete(d.fold)) folded.add(d.fold); keep('cortex.cc.folded', [...folded].join('|')); drawSide(); return }
-      if (d.color !== undefined) { colorBy = colorBy === 'status' ? 'agent' : colorBy === 'agent' ? 'folder' : 'status'; drawMap(); return }
-      if (d.relayout !== undefined) { nodes.forEach((n) => { n.x += (Math.random() - 0.5) * 200; n.y += (Math.random() - 0.5) * 200 }); kick(1); setTimeout(fit, 1500); return }
-      if (d.clearfolder !== undefined) { folder = ''; drawMap(); return }
-      if (d.z && svg) { const r = svg.getBoundingClientRect(), k = Math.min(3, Math.max(0.2, view.k * +d.z)), cx = r.width / 2, cy = r.height / 2; view.x = cx - ((cx - view.x) / view.k) * k; view.y = cy - ((cy - view.y) / view.k) * k; view.k = k; paintMap(); return }
-      if (d.fit !== undefined) { fit(); return }
-      if (d.tab) { setTab(d.tab as 'screen' | 'chat'); return }
-      if (d.back !== undefined) { mode = 'full'; cancelAnimationFrame(raf); raf = 0; tip.hidden = true; drawBench(); return }
-      if (d.prev !== undefined) { step(-1); return }
-      if (d.next !== undefined) { step(1); return }
-      if (d.open) { open(d.open); return }
-      if (d.k) { const r = await POST('/api/term', { op: 'keys', tile: sel, keys: d.k }); say(r.ok ? `Sent ${d.k}.` : 'Failed: ' + (r.j.error ?? '')); return }
-      if (d.op === 'focus') { const r = await POST('/api/focus', { tile: sel }); say(r.ok ? 'It is in front inside Hivemind. Switch to the Hivemind window to see it.' : 'Failed: ' + (r.j.error ?? '')); return }
-      if (d.op === 'close') { if (!closeAsk) { closeAsk = true; t.textContent = 'Really close?'; t.classList.add('danger'); return } closeAsk = false; const r = await POST('/api/term', { op: 'close', tile: sel }); if (r.ok) { sel = ''; keep('cortex.cc.sel', ''); drawMain(); void load() } else say('Failed: ' + (r.j.error ?? '')); return }
-      if (d.op === 'sleep' || d.op === 'wake') { const r = await POST('/api/term', { op: d.op, tile: sel }); say(r.ok ? (d.op === 'sleep' ? 'Put to sleep.' : 'Woken.') : 'Failed: ' + (r.j.error ?? '')); void load() }
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as HTMLElement, b = t.closest<HTMLElement>('button'), pane = t.closest<HTMLElement>('.dkp')?.dataset.p ?? '', d = b?.dataset ?? {}; if (!menu.hidden && !t.closest('.dkmenu')) menu.hidden = true
+      if (t === modal) { shutModal(); return }
+      if (t.closest('.dkside')) return
+      if (d.pick) { take(d.pick); return }
+      if (d.n && t.closest('.dkask')) { const id = pane || t.closest<HTMLElement>('[data-s]')!.dataset.s!, a = pane ? panes.get(pane)?.ask : asks.get(id); if (a) void reply(id, a, Number(d.n)); return }
+      if (d.m) { const id = menu.dataset.s!; if (d.m === 'f-' || d.m === 'f+') { font = Math.max(9, Math.min(22, font + (d.m === 'f+' ? 1 : -1))); keep('dk.font', String(font)); panes.forEach((p) => p.term?.font(font)); return } if (d.m === 'end' && !b!.classList.contains('sure')) { b!.classList.add('sure'); b!.lastChild!.textContent = 'End it? Its process stops'; return } menu.hidden = true; if (d.m === 'shell') void shell(sess(id)?.cwd); else if (d.m === 'find') finder(id, true); else if (d.m === 'files') { focus(id, false); sideShow(true) } else if (d.m === 'end') void act(id, 'close', {}, 'Ended.').then((ok) => { if (ok) { hide(id); void load() } }); else void act(id, d.m, {}, d.m === 'sleep' ? 'Asleep. Its conversation is kept.' : 'Awake.'); return }
+      if (d.g) { if (!shut.delete(d.g)) shut.add(d.g); keep('dk.shut', [...shut].join('|')); drawRail(); return }
+      if (d.l) { layout(d.l); return }
+      switch (d.a) {
+        case 'new': void form('new'); return
+        case 'team': void form('team'); return
+        case 'shell': void shell(d.p); return
+        case 'close': shutModal(); return
+        case 'work': view = 'work'; paintView(); drawTop(); return
+        case 'all': view = 'all'; paintView(); drawTop(); return
+        case 'next': next(); return
+        case 'sync': all = !all; drawTop(); heads(); say(all ? 'What you type now goes to every open pane.' : 'You type to one pane again.'); if (cur) focus(cur); return
+        case 'side': sideShow(sideEl.hidden); return
+        case 'engine': b!.setAttribute('disabled', ''); void post('/engine', {}).then((r) => { say(r.ok ? 'Starting. This takes a few seconds.' : r.error ?? ''); window.setTimeout(() => void load(), 4000) }); return
+        case 'project': openMany(groups().find((g) => g.n === d.n)?.l.filter((s) => !s.asleep).map((s) => s.id) ?? []); return
+        case 'busy': openMany(list.filter((s) => RANK[look(s)] <= 1).map((s) => s.id).slice(0, 6)); return
+        case 'beside': show(t.closest<HTMLElement>('[data-s]')!.dataset.s!, 'r'); return
+        case 'mode': { const p = panes.get(pane)!; setMode(p, p.mode === 'term' ? 'chat' : 'term'); return }
+        case 'split': focus(pane, false); switcher('r'); return
+        case 'max': max = max === pane ? '' : pane; lay(); focus(pane); return
+        case 'more': popup(b!, pane); return
+        case 'hide': hide(pane); return
+        case 'wake': void act(pane, 'wake', {}, 'Awake.'); return
+        case 'findx': finder(pane, false); return
+        case 'findnext': case 'findprev': panes.get(pane)?.term?.find(b!.parentElement!.querySelector('input')!.value, d.a === 'findprev'); return
+      }
+      const s = t.closest<HTMLElement>('[data-s]')?.dataset.s; if (s && !t.closest('.dkmenu') && !(t.closest('.dkask'))) show(s, e.metaKey || e.altKey ? 'r' : undefined)
     }
-    const onSubmit = async (e: Event) => { e.preventDefault(); const f = e.target as HTMLFormElement
-      if (f.classList.contains('tbn')) { await startNew(f); return }
-      if (f.dataset.form === 'rename') { const name = String(new FormData(f).get('name') ?? '').trim(); if (!name) return; const r = await POST('/api/term', { op: 'rename', tile: sel, name }); if (r.ok) { panel = 'rename'; void drawPanel('rename'); await load(); say('Renamed.') } else say('Failed: ' + (r.j.error ?? '')); return }
-      // one at a time: a second Enter while the first is on its way would send the same text twice
-      const inp = f.querySelector<HTMLInputElement>('input:not([type])'), text = inp?.value.trim(); if (!inp || !text || sending) return; sending = true
-      const r = await POST('/api/send', { tile: sel, text, interrupt: f.querySelector<HTMLInputElement>('[data-int]')?.checked }); sending = false
-      if (r.ok) { if (inp.value.trim() === text) inp.value = ''; say('Sent.') } else say('Could not send: ' + (r.j.error ?? 'bridge error')) }
-    const onInput = (e: Event) => { const t = e.target as HTMLInputElement; if (t.classList.contains('ccq')) { query = t.value.toLowerCase(); if (mode === 'full') return drawSide(); const pos = t.selectionStart; drawMap(); const q = el.querySelector<HTMLInputElement>('.ccq'); q?.focus(); q?.setSelectionRange(pos, pos) } }
-    const onChange = (e: Event) => { const n = (e.target as HTMLSelectElement).name; if (n === 'folder' || n === 'agent') onPick(); else if (n === 'resume') onResume() }
-    const tipFor = (n: N) => { if (n.kind === 'frame') { const f = frames.find((x) => x.id === n.id), k = tiles.filter((t) => t.frame === n.id); return `<b>${esc(f?.name ?? '')}</b><span>${k.length} sessions · click to show only this folder</span>` } const t = tiles.find((x) => x.tile === n.id); if (!t) return ''; const i = info(t); return `<b>${esc(t.name)}</b><span>${esc(t.state)} · ${esc(frameName(t.frame))} · ${esc(t.agent ?? t.kind)}${i?.since ? ' · up ' + ago(i.since < 1e11 ? i.since * 1000 : i.since) : ''}</span><em>Click to open its terminal</em>` }
-    const onMove = (e: PointerEvent) => {
-      if (mode !== 'map' || !svg) return
-      if (drag) { const w = toWorld(e); drag.fx = w.x; drag.fy = w.y; moved = true; kick(0.3); return }
-      if (pan) { view.x += e.clientX - pan.x; view.y += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; moved = true; paintMap(); return }
-      const n = nodeOf(e.target); if (!n) { tip.hidden = true; return }
-      tip.innerHTML = tipFor(n); tip.hidden = false; const r = root.getBoundingClientRect(), nb = gEl.get(n.id)!.getBoundingClientRect(); tip.style.left = Math.min(r.width - 300, Math.max(8, nb.left - r.left + nb.width / 2 - 140)) + 'px'; tip.style.top = Math.max(8, nb.top - r.top - tip.offsetHeight - 10) + 'px'
-    }
-    const onDown = (e: PointerEvent) => { if (mode !== 'map' || !svg || !(e.target as Element).closest('.ccsvg')) return; moved = false; const n = nodeOf(e.target); (svg as Element).setPointerCapture?.(e.pointerId); if (n) { drag = n; const w = toWorld(e); n.fx = w.x; n.fy = w.y; tip.hidden = true; kick(0.3) } else pan = { x: e.clientX, y: e.clientY } }
-    const onUp = () => { if (drag) { const n = drag; n.fx = n.fy = undefined; drag = null; if (!moved) { if (n.kind === 'tile') open(n.id); else { folder = folder === n.id ? '' : n.id; drawMap() } } kick(0.15) } pan = null }
-    const onWheel = (e: WheelEvent) => { if (mode !== 'map' || !svg || !(e.target as Element).closest('.ccsvg')) return; e.preventDefault(); const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, k = Math.min(3, Math.max(0.2, view.k * Math.exp(-e.deltaY * 0.0015))); view.x = mx - ((mx - view.x) / view.k) * k; view.y = my - ((my - view.y) / view.k) * k; view.k = k; paintMap() }
+    const onSubmit = (e: SubmitEvent) => { const f = e.target as HTMLFormElement; if (f.closest('.dkp,.dkside')) return; e.preventDefault(); if (f.classList.contains('dkform')) { void submit(f); return } const id = menu.dataset.s!, d = new FormData(f); menu.hidden = true; if (f.dataset.f === 'name') void act(id, 'rename', { name: d.get('name') }, 'Renamed.'); else { const op = (e.submitter as HTMLElement | null)?.dataset.o ?? 'connect'; void act(id, op, { to: d.get('to') }, op === 'connect' ? 'Its finished replies now go there.' : 'Its replies no longer go there.') } }
+    const onInput = (e: Event) => { const t = e.target as HTMLInputElement; if (t.closest('.dkq')) { query = t.value.trim(); drawRail(); if (view === 'all') void drawAll() } else if (t.closest('.dksw')) { pi = 0; drawPick() } else if (t.closest('.dkfind')) panes.get(t.closest<HTMLElement>('.dkp')!.dataset.p!)?.term?.find(t.value) }
+    const onChange = (e: Event) => { const t = e.target as HTMLSelectElement, f = t.closest<HTMLFormElement>('.dkform'); if (f && /^(folder|agent)$/.test(t.name)) past(f) }
     const onKey = (e: KeyboardEvent) => {
-      const tg = e.target as HTMLElement, typing = !!tg.matches?.('input,textarea,select')
-      if (e.key === 'Escape' && tg.classList?.contains('ccq')) { tg.blur(); if (query) { query = ''; (tg as HTMLInputElement).value = ''; drawSide() } return }
-      if (mode === 'full' && tg.classList?.contains('ccq') && (e.key === 'ArrowDown' || e.key === 'Enter')) { e.preventDefault(); const f = order()[0]; if (f) open(f.tile); if (e.key === 'ArrowDown') tg.blur(); return }
-      if (e.key === 'Escape' && making && el.isConnected) { e.preventDefault(); making = false; drawBench(); return }
-      if (e.key === 'Escape' && mode === 'map' && !typing) { mode = 'full'; drawBench(); return }
-      if (typing || e.metaKey || e.ctrlKey || e.altKey || !el.isConnected || el.offsetParent === null) return
-      if (e.key === 'n') { e.preventDefault(); openNew(); return }
-      if (mode === 'full' && (e.key === '[' || e.key === 'ArrowUp' || e.key === 'k')) { e.preventDefault(); step(-1) } else if (mode === 'full' && (e.key === ']' || e.key === 'ArrowDown' || e.key === 'j')) { e.preventDefault(); step(1) }
-      else if (mode === 'map' && (e.key === 'Enter' || e.key === ' ')) { const n = nodeOf(tg); if (n?.kind === 'tile') { e.preventDefault(); open(n.id) } }
+      if (gone || el.offsetParent === null && !el.isConnected) return; const t = e.target as HTMLElement, mod = MAC ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey, k = e.key.toLowerCase(), done = () => { e.preventDefault(); e.stopPropagation() }
+      if (!modal.hidden) { if (e.key === 'Escape') { done(); shutModal() } else if (modal.querySelector('.dksw')) { if (k === 'arrowdown' || k === 'arrowup') { done(); pi += k === 'arrowdown' ? 1 : -1; drawPick() } else if (k === 'enter') { done(); const x = picks()[pi]; if (x) take(x.id) } } else if (k === 'enter' && e.metaKey) { done(); modal.querySelector('form')?.requestSubmit() } return }
+      if (!menu.hidden && e.key === 'Escape') { done(); menu.hidden = true; return }
+      if (t.closest?.('.dkfind')) { if (k === 'escape') { done(); finder(cur, false) } else if (k === 'enter') { done(); panes.get(cur)?.term?.find((t as HTMLInputElement).value, e.shiftKey) } return }
+      if (t.closest?.('.dkq') && (k === 'enter' || k === 'escape')) { done(); const s = groups()[0]?.l[0]; if (k === 'enter' && s) show(s.id); query = ''; (t as HTMLInputElement).value = ''; t.blur(); drawRail(); return }
+      if ((k === 'enter' || k === ' ') && t.matches?.('[data-s][tabindex]')) { done(); show(t.dataset.s!, e.metaKey ? 'r' : undefined); return }
+      if (!mod) { if (!/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable && !e.metaKey && !e.ctrlKey && !e.altKey && k === 'n' && !t.closest?.('.dkside')) { done(); void form('new') } return }
+      if (k === 't') { done(); if (e.shiftKey && MAC) void shell(); else void form('new', true) } else if (k === 'd') { done(); switcher(e.shiftKey && MAC ? 'b' : 'r') } else if (k === 'j') { done(); switcher() } else if (k === 'b') { done(); sideShow(sideEl.hidden) } else if (k === 'f' && !t.closest?.('.dkside')) { done(); if (cur) finder(cur, true) } else if (k === 'i') { done(); const p = panes.get(cur); if (p && sess(cur)?.kind === 'agent') setMode(p, p.mode === 'term' ? 'chat' : 'term') } else if (k === 'enter') { if (t.closest?.('.dkside,.dkin')) return; done(); if (cur) { max = max ? '' : cur; lay(); focus(cur) } } else if (/^[1-9]$/.test(k)) { const id = open()[Number(k) - 1]; if (id) { done(); if (max) { max = id; lay() } focus(id) } }
     }
-    el.addEventListener('click', onClick); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput); el.addEventListener('change', onChange); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); el.addEventListener('pointerdown', onDown); el.addEventListener('wheel', onWheel, { passive: false }); addEventListener('keydown', onKey, true)
-    const ro = new ResizeObserver(() => { if (mode === 'full') fitTerm() }); ro.observe(el)
-    const freeKeys = reserveKeys(['n', 'j', 'k'])
-    drawBench(); void load(); timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 3000)
-    return { unmount() { gone = true; clearInterval(timer); stopLive(); cancelAnimationFrame(raf); term?.dispose(); tip.remove(); removeEventListener('resize', onResize); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); freeKeys(); ro.disconnect(); clearInterval(chatTimer); el.remove() } }
+    // ---------- dragging: a session from the list, or a pane by its header ----------
+    let drag = '', to: { id: string; side: Side | 'c' } | null = null
+    const onDragStart = (e: DragEvent) => { const t = e.target as HTMLElement, id = t.closest<HTMLElement>('.dkp')?.dataset.p ?? t.closest<HTMLElement>('.dkl [data-s]')?.dataset.s; if (!id) return; drag = id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', id); if (view === 'all') { view = 'work'; paintView(); drawTop() } el.classList.add('drag') }
+    const onDragOver = (e: DragEvent) => {
+      if (!drag) return; const o = work.getBoundingClientRect(), x = e.clientX - o.left, y = e.clientY - o.top; if (x < 0 || y < 0 || x > o.width || y > o.height) { dz.hidden = true; to = null; return } e.preventDefault()
+      const at = place(tree, { x: 0, y: 0, w: pbox.clientWidth, h: pbox.clientHeight }, 6).panes, hit = max ? undefined : [...at].find(([, r]) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h); let r = hit?.[1] ?? { x: 0, y: 0, w: o.width, h: o.height }; if (!hit) to = { id: cur, side: 'r' }
+      else { const fx = (x - r.x) / r.w, fy = (y - r.y) / r.h, m = Math.min(fx, 1 - fx, fy, 1 - fy), sd: Side | 'c' = m > 0.26 ? 'c' : m === fx ? 'l' : m === 1 - fx ? 'r' : m === fy ? 't' : 'b'; to = { id: hit[0], side: sd }; r = sd === 'l' ? { ...r, w: r.w / 2 } : sd === 'r' ? { ...r, x: r.x + r.w / 2, w: r.w / 2 } : sd === 't' ? { ...r, h: r.h / 2 } : sd === 'b' ? { ...r, y: r.y + r.h / 2, h: r.h / 2 } : r }
+      dz.hidden = to.id === drag; dz.style.cssText = `left:${r.x + pbox.offsetLeft}px;top:${r.y + pbox.offsetTop}px;width:${r.w}px;height:${r.h}px`
+    }
+    const onDrop = (e: DragEvent) => { if (!drag) return; const id = drag, w = to; onDragEnd(); if (!w || w.id === id || !work.contains(e.target as HTMLElement)) return; e.preventDefault(); max = ''; if (!tree || !w.id) tree = { id }; else if (w.side === 'c') tree = open().includes(id) ? swap(tree, id, w.id) : swapOut(tree, w.id, id); else tree = put(tree, id, w.id, w.side); tree = roomy(tree, pbox.clientWidth, pbox.clientHeight); cur = id; store(); lay(); drawRail(); drawTop(); focus(id) }
+    const onDragEnd = () => { drag = ''; to = null; dz.hidden = true; el.classList.remove('drag') }
+    $('.dkgrip').addEventListener('pointerdown', (e) => { const g = e.currentTarget as HTMLElement; e.preventDefault(); g.setPointerCapture(e.pointerId); const mv = (q: PointerEvent) => { const w = Math.max(280, Math.min(el.clientWidth * 0.62, el.getBoundingClientRect().right - q.clientX)); sideEl.style.width = w + 'px'; keep('dk.sidew', String(Math.round(w))) }; g.addEventListener('pointermove', mv); g.addEventListener('pointerup', () => g.removeEventListener('pointermove', mv), { once: true }) })
+    const onWant = () => { if (wanted) { const w = full(wanted); wanted = ''; show(w) } }
+    el.addEventListener('click', onClick); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput); el.addEventListener('change', onChange); addEventListener('keydown', onKey, true); addEventListener('cortex:terminal', onWant); el.addEventListener('dragstart', onDragStart); el.addEventListener('dragover', onDragOver); el.addEventListener('drop', onDrop); el.addEventListener('dragend', onDragEnd)
+    rail.addEventListener('dblclick', (e) => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) popup(r, r.dataset.s!) })
+    const ro = new ResizeObserver(() => { if (!gone) lay() }); ro.observe(work); const sw = Number(keep('dk.sidew')); if (sw) sideEl.style.width = sw + 'px'
+    const free = reserveKeys(['n']); drawRail(); drawTop(); if (keep('dk.side')) sideShow(true); void load(); let n = 0
+    const timer = window.setInterval(() => { if (document.visibilityState !== 'visible') return; n++; if (n % 2 === 0) void load(); else if (view === 'all') void drawAll() }, 2000)
+    return { unmount() { gone = true; clearInterval(timer); clearTimeout(later); clearTimeout(tt); ro.disconnect(); free(); panes.forEach((p) => { p.term?.stop(); p.chat?.stop() }); side?.stop(); line.stop(); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); el.remove() } }
   },
 })
