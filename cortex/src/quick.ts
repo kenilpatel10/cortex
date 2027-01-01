@@ -1,6 +1,9 @@
 // The ask-from-anywhere bar (quick.html, shown by desktop/quick.cjs on a system-wide shortcut): type or say a request, see Cortex think, read the answer, without leaving the app you are in.
 // It sends the sentence to the same planner as Ask. An answer is shown here; work that Cortex starts (a terminal, a review, a message) is shown as a short card with its countdown.
 import { postJson } from './core/http'
+import { addAsked, CHATS, lastAsked, NOW, setNow, tail } from './core/chats'
+import { phaseOf, tellJob } from './core/jobtell'
+import type { Job as Live } from './core/jobs'
 import { onEvent } from './core/events'
 import { pload } from './ui/pload'
 import { dictate, type Dictation } from './voice/voice'
@@ -13,7 +16,7 @@ import { addNote, addReminder, doneReminder, dropNote, dropReminder, dueReminder
 import { fmt } from './core/dayapi'
 import { logDay, readKnown } from './core/logday'
 
-interface Step { text: string }
+interface Step { text: string; state?: string }
 interface Job { kind?: string; make?: { text?: string }; id: string; title: string; state: string; steps: Step[]; startsAt?: number; grave?: boolean }
 /** A ticket or a pull request the answer is about. */
 interface Card { k: 'ticket' | 'pr'; id: string; title: string; type?: string; state?: string; who?: string; pri?: string; repo?: string; target?: string; url?: string; done?: string }
@@ -59,9 +62,32 @@ let wet: WaterCard | null = null, wetN = 0, wetT = 0
 let state: State = 'closed', L: Lay = { at: new URLSearchParams(location.search).get('at') || 'center', notch: false, nh: 0, nw: 0 }, fresh = false, byeT = 0, snap = false, notes: Note[] = [], sticky = false, noteT = 0, unseen = 0
 let restT = 0, hot = false
 const brain = startOrb($<HTMLCanvasElement>('#brain'), { n: 280, spin: 9, intro: true }), brain2 = startOrb($<HTMLCanvasElement>('#brain2'), { n: 150, spin: 12 })
+/** The work Cortex follows, live: for the list under the empty bar and for the cards in an answer. */
+let works: Live[] = [], worksK = ''
+function tookWorks(l?: Live[]) {
+  const k = JSON.stringify(l ?? []); if (!l || k === worksK) return; worksK = k; works = l; let on = false
+  for (const t of turns) { if (!t.job || t.gone) continue; const j = l.find((x) => x.id === t.job!.id); on = true; if (j) t.job = j as unknown as Job; else t.gone = t.job.state === 'ready' ? 'Cancelled. Nothing was started.' : 'No longer followed.' }
+  if (state !== 'open') return; if (on) paint(); else { keptList(); fit() }
+}
+const pullWorks = () => void fetch('/api/jobs', { cache: 'no-store' }).then((r) => r.json()).then((j: { jobs?: Live[] }) => tookWorks(j.jobs)).catch(() => {})
+/** Under the empty Ask bar: what is going on, and what you asked last, here or in Cortex. */
+function askList(el: HTMLElement) {
+  const go1 = works.filter((j) => j.state !== 'done').slice(0, 3), l = lastAsked(4); el.hidden = !go1.length && !l.length; if (el.hidden) return
+  el.innerHTML = (go1.length ? `<h6>Following</h6>${go1.map((j) => `<button type="button" class="kr kb" data-kj="${esc(j.id)}" data-p="${phaseOf(j)}"><i></i><span><b>${esc(j.title)}</b><small>${esc(tellJob(j).now)}</small></span></button>`).join('')}` : '') + (l.length ? `<h6>Asked lately</h6>${l.map((x, i) => `<button type="button" class="kr kb" data-kq="${i}"><b>${esc(x.q)}</b><small>${esc(ago(x.at))}</small></button>`).join('')}` : '') + `<div class="kf">${shell?.open ? '<button type="button" class="ka" data-full>Open the chat in Cortex</button>' : ''}${l.length ? '<button type="button" class="ka" data-new>New chat</button>' : ''}</div>`
+}
+const ago = (t: number) => { const d = new Date(t), today = d.toDateString() === new Date().toDateString(); return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) }
+/** One of those rows was pressed: its card, or the question with its answer, here in the bar. */
+function showRow(d: DOMStringMap) {
+  if (d.full !== undefined) return shell?.open([])
+  if (d.new !== undefined) { setNow(''); box.placeholder = 'New chat. What do you want to ask?' }
+  else if (d.kj) { const j = works.find((x) => x.id === d.kj); if (j) turns = [{ q: j.said || '', a: '', job: j as unknown as Job }] }
+  else { const x = lastAsked(4)[Number(d.kq)]; if (x) { const ids = x.a?.kind === 'job' ? x.a.ids : [], js = works.filter((w) => ids.includes(w.id)); turns = [{ q: x.q, a: x.a?.text || (js.length ? '' : 'Open the chat in Cortex to see this answer.') }, ...js.map((j) => ({ q: '', a: '', job: j as unknown as Job }))]; if (ids.length && !js.length) turns[0]!.a += '\n\nThis work is over.' } }
+  paint(); box.focus()
+}
 /** On the Reminder, Note and Idea tabs, before you write: what is already kept there. */
 function keptList() {
-  const el = $('#kl'), show = (mode === 'remind' || mode === 'note' || mode === 'idea') && !box.value.trim() && !ear && !turns.length; el.hidden = !show; if (!show) return
+  const el = $('#kl'); if (mode === 'ask') { el.hidden = true; if (!box.value.trim() && !ear && !turns.length) askList(el); return }
+  const show = (mode === 'remind' || mode === 'note' || mode === 'idea') && !box.value.trim() && !ear && !turns.length; el.hidden = !show; if (!show) return
   const due = mode === 'remind' ? dueReminders().filter((r) => !isTimer(r)) : [], l = mode === 'remind' ? [...due, ...reminders().filter((r) => !isTimer(r)).sort((a, b) => a.at - b.at)].map((r) => ({ k: r.id, t: r.t, s: due.includes(r) ? 'Waiting for you' : when(r.at), d: due.includes(r) })) : kept().filter((n) => !!n.idea === (mode === 'idea')).reverse().sort((a, b) => Number(!!b.pin) - Number(!!a.pin)).map((n) => ({ k: String(n.at), t: n.t, s: n.pin ? 'Pinned' : when(n.at).split(' at ')[0]!, d: false }))
   el.hidden = !l.length; el.innerHTML = l.slice(0, 5).map((x) => `<div class="kr${x.d ? ' due' : ''}"><button type="button" class="kc" data-kd="${esc(x.k)}" title="Done" aria-label="Done: ${esc(x.t)}">✓</button><b title="${esc(x.t)}">${esc(x.t)}</b><small>${esc(x.s)}</small></div>`).join('') + (shell?.kept ? `<button type="button" class="ka" data-all>${l.length > 5 ? `All ${l.length} in Cortex` : 'Open in Cortex'}</button>` : '')
 }
@@ -71,7 +97,7 @@ function tabs() {
   const pv = $('#pv'), v = box.value.trim(), r = mode === 'remind' && v ? parseRemind(v) : null; pv.style.setProperty('--mc', MODES[mode].c); pv.hidden = mode !== 'remind' || !v || !!ear
   keptList(); pv.innerHTML = r ? `<i></i><span><b>${esc(when(r.at))}</b> · ${esc(r.t)}</span>` : '<span>Add what and when, for example “at 4pm call Dev” or “tomorrow at 10 send the report”.</span>'
 }
-$('#kl').addEventListener('click', (e) => { const d = (e.target as Element).closest<HTMLElement>('[data-kd]')?.dataset.kd; if ((e.target as Element).closest('[data-all]')) return shell?.kept?.(); if (d) { if (mode === 'remind') doneReminder(d); else setNote(Number(d), { done: Date.now(), pin: undefined }); box.focus() } })
+$('#kl').addEventListener('click', (e) => { const kb = (e.target as Element).closest<HTMLElement>('[data-kj],[data-kq],[data-full],[data-new]'); if (kb) return showRow(kb.dataset); const d = (e.target as Element).closest<HTMLElement>('[data-kd]')?.dataset.kd; if ((e.target as Element).closest('[data-all]')) return shell?.kept?.(); if (d) { if (mode === 'remind') doneReminder(d); else setNote(Number(d), { done: Date.now(), pin: undefined }); box.focus() } })
 function setMode(m: Mode) { if (m !== mode) turns = turns.filter((t) => !t.own || t.wait); mode = m; clearTimeout(byeMode); if (!ear) box.placeholder = MODES[m].ph; box.setAttribute('aria-label', MODES[m].ph); paint() }
 function fit() {
   const top = L.at === 'top', nh = top ? L.nh : 0; let w = 720, h = nh + card.offsetHeight, sh = nh
@@ -107,10 +133,12 @@ function go(to: State, quiet = false, soft = false) {
   else if (to === 'mini') { if (!box.value && !busy && !ear) { mode = 'ask'; box.placeholder = MODES.ask.ph } box.blur(); fit(); if (!soft) shell?.rest() }
   else { fit(); byeT = window.setTimeout(() => { if (state === 'closed') shell?.hide() }, 380) }
 }
+/** Where it stands, and what comes next. */
+function told(j0: Job): string { const j = j0 as unknown as Live, x = tellJob(j), r = phaseOf(j) === 'done' ? j.live?.reply : ''; return `<b class="jn">${esc(x.now)}</b><small>${esc(x.next)}</small>${r ? `<div class="jr">${md(r.slice(0, 1200))}</div>` : ''}` }
 const left = (j: Job) => Math.max(0, Math.ceil(((j.startsAt ?? 0) - Date.now()) / 1000))
 function jobHtml(t: Turn): string {
   const j = t.job!, n = left(j), going = !t.gone && j.state === 'ready' && !!j.startsAt && n > 0
-  return `<div class="job"><b>${esc(j.title)}</b>${(j.kind === 'message' || j.kind === 'pr-act') && j.make?.text ? `<p class="jmsg">${esc(j.make.text)}</p>` : ''}<ol>${j.steps.slice(0, 5).map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol><div class="cd">${t.gone ? esc(t.gone) : going ? `Starts by itself in <b style="display:inline">${n}</b> s` : j.state === 'ready' ? (j.grave || !j.startsAt ? 'This one waits for your press.' : 'Started. Follow it in Cortex.') : 'Started. Follow it in Cortex.'}</div>${!t.gone && j.state === 'ready' && (going || !j.startsAt) ? `<div class="acts"><button class="btn pri" data-start="${esc(j.id)}">${j.kind === 'message' || j.kind === 'pr-act' ? 'Send now' : 'Start now'}</button><button class="btn" data-cancel="${esc(j.id)}">Cancel</button></div>` : ''}</div>`
+  return `<div class="job"><b>${esc(j.title)}</b>${(j.kind === 'message' || j.kind === 'pr-act') && j.make?.text ? `<p class="jmsg">${esc(j.make.text)}</p>` : ''}${j.state === 'ready' || j.state === 'running' ? `<ol>${j.steps.slice(0, 5).map((s) => `<li data-s="${esc(s.state ?? '')}">${esc(s.text)}</li>`).join('')}</ol>` : ''}<div class="cd">${t.gone ? esc(t.gone) : j.state !== 'ready' ? told(j) : going ? `Starts by itself in <b style="display:inline">${n}</b> s` : j.state === 'ready' ? (j.grave || !j.startsAt ? 'This one waits for your press.' : 'Starting…') : ''}</div>${!t.gone && j.state === 'ready' && (going || !j.startsAt) ? `<div class="acts"><button class="btn pri" data-start="${esc(j.id)}">${j.kind === 'message' || j.kind === 'pr-act' ? 'Send now' : 'Start now'}</button><button class="btn" data-cancel="${esc(j.id)}">Cancel</button></div>` : !t.gone && j.state !== 'ready' && shell?.main ? `<div class="acts"><button class="btn" data-job="${esc(j.id)}">Open in Cortex</button></div>` : ''}</div>`
 }
 const TY: Record<string, string> = { bug: '#ff6b78', task: '#f5c451', 'user story': '#6aa9ff', story: '#6aa9ff', improvement: '#b08cff', feature: '#b08cff', epic: '#ff9d52', issue: '#ff6b78' }
 const tone = (st = '') => (/clos|done|resolv|complet|merged/i.test(st) ? 'ok' : /review|test|qa|hold|wait/i.test(st) ? 'warn' : /conflict|block|fail/i.test(st) ? 'bad' : /active|progress|open|doing|commit/i.test(st) ? 'act' : '')
@@ -137,15 +165,17 @@ function paint() {
   clearInterval(tick); if (turns.some((t) => t.job && !t.gone && t.job.state === 'ready' && left(t.job) > 0)) tick = window.setInterval(paint, 500)
 }
 async function ask(text: string, auto = true) {
-  text = text.trim(); if (!text || busy) return; const t: Turn = { q: text, a: '', wait: true }, ctl = busy = new AbortController(), wasSpoken = spoken; spoken = false; turns.push(t); turns = turns.slice(-8); box.value = ''; paint()
+  text = text.trim(); if (!text || busy) return; const t: Turn = { q: text, a: '', wait: true }, ctl = busy = new AbortController(), wasSpoken = spoken, chat = tail(); spoken = false; turns.push(t); turns = turns.slice(-8); box.value = ''; paint()
   const off = onEvent('agent', (m) => { try { const e = JSON.parse(m.data) as { from?: string; step?: string }; if (e.from === 'desk' && e.step && t.wait) { t.step = e.step; paint() } } catch { /* not ours */ } })
-  t.said = wasSpoken; let r: Told; try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } }
+  t.said = wasSpoken; let r: Told; try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, chat } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } }
   t.wait = false; if (busy === ctl) busy = null
   // a sentence the planner has no ready plan for is thought through instead, here: the bar never needs the Cortex window to answer
-  if (r.none && !ctl.signal.aborted) { t.wait = true; busy = ctl; paint(); try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, reason: true } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } } t.wait = false; if (busy === ctl) busy = null }
+  if (r.none && !ctl.signal.aborted) { t.wait = true; busy = ctl; paint(); try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, reason: true, chat } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } } t.wait = false; if (busy === ctl) busy = null }
   // several cards were prepared (two people, one message each): each gets its own, under the answer
   if (r.jobs && r.jobs.length > 1) { try { const l = ((await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs: Job[] }).jobs; for (const id of r.jobs) { const j = l.find((x) => x.id === id); if (j && id !== r.job?.id) turns.push({ q: '', a: '', job: j }) } } catch { /* they are in Cortex all the same */ } }
   off(); t.did = r.did; t.cards = r.cards; if (r.job) { t.job = r.job; t.a = r.say ?? '' } else { t.a = r.say ?? r.why ?? 'That is not something I can do from here.'; t.bad = !r.say }
+  // the same talk is in Cortex: kept with what you asked there
+  if (!ctl.signal.aborted) addAsked(text, r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: t.a, src: 'Answered at the notch' })
   // answered while it was shrunk: the small sign lights up, and waits for you
   fresh = state === 'mini'; paint(); if (state === 'open') box.focus()
 }
@@ -171,7 +201,7 @@ async function takeBack(i: number) {
 }
 async function jobDo(id: string, what: 'start' | 'cancel') {
   const t = turns.find((x) => x.job?.id === id); if (!t) return; const r = (await (await postJson('/api/jobs', { do: what, id })).json().catch(() => ({ ok: false }))) as Told
-  t.gone = what === 'cancel' ? (r.ok ? 'Cancelled. Nothing was started.' : r.why ?? 'It could not be cancelled.') : r.ok ? (t.job?.kind === 'message' || t.job?.kind === 'pr-act' ? 'Sending it. Cortex tells you when it is through.' : 'Started. Follow it in Cortex.') : r.why ?? 'It could not be started.'; paint()
+  t.gone = what === 'cancel' ? (r.ok ? 'Cancelled. Nothing was started.' : r.why ?? 'It could not be cancelled.') : r.ok ? undefined : r.why ?? 'It could not be started.'; if (r.ok && what === 'start') { if (t.job?.state === 'ready') t.job = { ...t.job, state: 'running' }; worksK = ''; pullWorks() } paint()
 }
 function talk() {
   if (busy) return; if (ear) return ear.stop()
@@ -209,9 +239,10 @@ isle.addEventListener('click', (e) => { if (state === 'mini' && (e.target as Ele
   // the Cortex icon always opens the ask bar; the rest of the sign opens what waits
   if (notes.length && !fresh && !busy && e.clientX - isle.getBoundingClientRect().left > 62) return showNotes(true); go('open', true) })
 $('#modes').addEventListener('click', (e) => { const m = (e.target as Element).closest<HTMLElement>('[data-m]')?.dataset.m as Mode | undefined; if (m) { setMode(m); box.focus() } })
-$('#f').addEventListener('submit', (e) => { e.preventDefault(); void send(box.value) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'ask' && mode !== 'log') { tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); void send(box.value) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
 micB.addEventListener('click', talk); goB.innerHTML = IC.go; fullB.addEventListener('click', () => shell?.open(turns.filter((t) => !t.wait && !t.own).map((t) => ({ q: t.q, a: t.a || (t.job ? `Started: ${t.job.title}` : '') }))))
 out.addEventListener('click', (e) => { const el = e.target as HTMLElement, cp = el.closest<HTMLElement>('[data-copy]'); if (el.closest('[data-undo]')) return void ask('undo that'); const ub = el.closest<HTMLElement>('[data-un]'); if (ub) return void takeBack(Number(ub.dataset.un)); if (cp) { void navigator.clipboard.writeText(turns[Number(cp.dataset.copy)]?.a ?? '').then(() => { cp.querySelector('span')!.textContent = 'Copied'; setTimeout(() => { const x = cp.querySelector('span'); if (x) x.textContent = 'Copy' }, 1400) }).catch(() => {}); return }
+  const jb = el.closest<HTMLElement>('[data-job]'); if (jb) return shell?.main?.('cortex:job', jb.dataset.job)
   const b = el.closest<HTMLElement>('[data-start],[data-cancel]'); if (b) void jobDo(b.dataset.start ?? b.dataset.cancel!, b.dataset.start ? 'start' : 'cancel') })
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return; e.preventDefault()
@@ -265,14 +296,17 @@ function noteClick(el: Element) {
 }
 // a reminder rings here too, over whatever app you are in. Answered in the Cortex window, it goes from here as well
 initReminders((r) => { notes = notes.filter((n) => n.rem !== r.id); alertIn({ rem: r.id, type: 'reminder', tone: 'warn', title: r.t, body: Date.now() - r.at > 90000 ? `Reminder · was due ${when(r.at).toLowerCase()}` : 'Reminder' }) })
-onMemory(() => { const ids = new Set(dueReminders().map((r) => r.id)), n = notes.length; notes = notes.filter((x) => !x.rem || ids.has(x.rem)); unseen = notes.length; if (state === 'open') { if (mode !== 'ask' && mode !== 'log') { tabs(); fit() } } else if (notes.length !== n && state === 'note' && !wet) { if (notes.length && sticky) showNotes(true); else go('mini', true, true) } else fit() })
+onMemory(() => { const ids = new Set(dueReminders().map((r) => r.id)), n = notes.length; notes = notes.filter((x) => !x.rem || ids.has(x.rem)); unseen = notes.length; if (state === 'open') { if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } } else if (notes.length !== n && state === 'note' && !wet) { if (notes.length && sticky) showNotes(true); else go('mini', true, true) } else fit() })
 window.setInterval(() => { if (state === 'mini') fit() }, 20000)
 onEvent('notify', (m) => { try { for (const ev of (JSON.parse(m.data) as { events?: Note[] }).events ?? []) alertIn(ev) } catch { /* not ours */ } })
+onEvent('jobs', (e) => { try { tookWorks((JSON.parse(e.data) as { jobs: Live[] }).jobs) } catch { /* the next one */ } })
+addEventListener('storage', (e) => { if ((e.key === CHATS || e.key === NOW) && state === 'open' && !turns.length) { keptList(); fit() } })
 shell?.onShow((d) => {
+  pullWorks()
   L = d; keysNow = d.keys ?? keysNow; tabs(); if (d.mini) { if (state === 'closed') go('mini', true, true); else fit(); return }
   const m = d.mode ?? 'ask', other = m !== mode
   if (d.again && state === 'open' && !d.voice && !other) return go(busy || ear || turns.length || L.stay ? 'mini' : 'closed')
   if (other && (!d.voice || state !== 'open')) setMode(m); go('open'); box.select(); if (d.voice && !ear && !busy) talk()
 })
 // in a plain browser tab (no Cortex around it) it simply opens, so the page can be looked at
-Object.assign(window, { cortexAlert: alertIn, cortexWater: showWater }); setMode('ask'); if (!shell) go('open'); else fit()
+Object.assign(window, { cortexAlert: alertIn, cortexWater: showWater }); setMode('ask'); pullWorks(); if (!shell) go('open'); else fit()

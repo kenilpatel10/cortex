@@ -2,6 +2,8 @@ import { pushLocal } from './notify'
 import { aosSignIn } from './aos'
 import { onEvent } from './events'
 import { postJson } from './http'
+import { phaseOf } from './jobtell'
+export { phaseOf }
 
 /** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (bridge/jobs.mjs) does the steps and follows them; this is its live state. */
 export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence' | 'review' | 'pract'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
@@ -29,11 +31,6 @@ export const onJobs = (f: () => void) => { ls.add(f); return () => { ls.delete(f
 export type Phase = 'ready' | 'setup' | 'working' | 'needs' | 'done' | 'problem' | 'following' | 'finished'
 /** What is still going on: everything but finished jobs. */
 export const following = () => all.filter((j) => j.state !== 'done')
-export function phaseOf(j: Job): Phase {
-  if (j.state === 'ready') return 'ready'; if (j.state === 'done') return 'finished'; if (j.pending) return 'needs'; const t = j.live.term?.state
-  if (j.steps.some((s) => s.state === 'failed') && (!t || t === 'closed')) return 'problem'; if (t === 'waiting') return 'needs'; if (t === 'working') return 'working'
-  if (j.state === 'running') return 'setup'; if (t === 'closed') return 'following'; return t === 'done' || t === 'idle' ? 'done' : 'following'
-}
 export const PHASE: Record<Phase, string> = { ready: 'Ready to start', setup: 'Setting up', working: 'Claude is working', needs: 'Needs you', done: 'Claude has answered', problem: 'Something failed', following: 'Following', finished: 'Done' }
 function take(v: Job[]) {
   all = v

@@ -2,6 +2,7 @@ import { openNow } from '../core/hand'
 import { pload } from './pload'
 import { patch } from './patch'
 import { onEvent } from '../core/events'
+import { CHATS, LINES, newFrom, NOW, nowChat, readChats, setNow, titleOf, writeChats, type Line } from '../core/chats'
 import { store } from '../core/store'
 import { answer, briefSections, briefText, findMember, headline, owedPRs, type Answer, type Proposal, type Row, type Section } from '../core/intel'
 import { COMMANDS, matching, messageCard, runCommand, type Result } from './commands'
@@ -20,7 +21,7 @@ import { ping } from './sound'
 import { esc, h } from './dom'
 import { li } from './lucide'
 import { renderAI } from './airender'
-import { fillJobs, holdJobs, jobSlot } from './jobs'
+import { fillJobs, followHtml, holdJobs, jobSlot } from './jobs'
 import { route } from '../core/route'
 import { following, makeJob, onJobs } from '../core/jobs'
 import { autoSwitch, countActs, countLine } from './countdown'
@@ -32,32 +33,39 @@ import { openEntity, type EntityKind } from './drawer'
 
 /** Brief (the morning read) and Ask (type a question or a command). Both answer from your own data; nothing is sent anywhere. */
 type Mode = 'brief' | 'ask'
-let panel: HTMLElement, mode: Mode = 'brief', log: { me?: string; a?: Answer }[] = [], speaking = false
+let panel: HTMLElement, mode: Mode = 'brief', log: Line[] = [], speaking = false
 /** The question the AI is working on right now: lets Stop cancel it, and drives the live "working" card. */
 // ---- chats are kept on this computer, so a restart or "New chat" loses nothing ----
-type Line = { me?: string; a?: Answer }
-interface Chat { id: string; at: number; title: string; log: Line[] }
-const CHATS = 'cortex.chats.v1'; let chatId = '', hist = false, saveT = 0, sureClear = false
+let chatId = '', hist = false, /** the Following page: null is closed, otherwise the work that is open on it */ fol: string | null = null, saveT = 0, sureClear = false
 /** One conversation with the phone: what is asked here is handed to it in a line, and what was asked there is listed under History. */
 const toldPhone = new Set<string>(); let phoneTalk: { at: number; by: string; you: string; say: string }[] = []
-const readChats = (): Chat[] => { try { const v = JSON.parse(localStorage.getItem(CHATS) ?? '[]') as Chat[]; return Array.isArray(v) ? v.filter((c) => c && Array.isArray(c.log)) : [] } catch { return [] } }
-const writeChats = (all: Chat[]) => { for (let n = Math.min(all.length, 40); n >= 1; n = Math.floor(n / 2)) { try { localStorage.setItem(CHATS, JSON.stringify(all.slice(0, n))); return } catch { /* full: keep fewer */ } } }
 /** What was still in the middle of something when Cortex closed must not look alive, and must never send by itself. */
-const tidy = (l: Line[]): Line[] => l.map((m) => !m.a ? m : m.a.kind === 'text' && m.a.pending ? { a: { kind: 'text', text: 'Cortex was closed before this was answered. Ask again.' } } : m.a.kind === 'tmsg' && m.a.state && m.a.state !== 'sent' && m.a.state !== 'failed' ? { a: { ...m.a, state: undefined, note: 'Not sent. Press Send if you still want it.' } } : m)
+const tidy = (l: Line[]): Line[] => l.filter((m) => !(m.a?.kind === 'job' && m.a.text === 'Following:')).map((m) => !m.a ? m : m.a.kind === 'text' && m.a.pending ? { ...m, a: { kind: 'text', text: 'Cortex was closed before this was answered. Ask again.' } } : m.a.kind === 'tmsg' && m.a.state && m.a.state !== 'sent' && m.a.state !== 'failed' ? { ...m, a: { ...m.a, state: undefined, note: 'Not sent. Press Send if you still want it.' } } : m)
+/** Lines from the notch this window already took over: each once, also when it is trimmed away later. */
+const had = new Set<string>(), told1 = (id: string, m: Line, a?: Answer) => id + '|' + m.me + '|' + (a?.text ?? '').slice(0, 60)
+function load(c: { id: string; log: Line[] }): void { chatId = c.id; log = tidy(c.log); seen = log.length; for (const [i, m] of c.log.entries()) { if (m.k) had.add(m.k); if (m.me) toldPhone.add(told1(c.id, m, c.log[i + 1]?.a)) } }
+/** Take over what was asked at the notch, or go on with the talk that is going on. True when something changed here. */
+function follow(): boolean {
+  const c = nowChat(); if (!c) return false
+  if (c.id === chatId) { const l = newFrom(c, had); for (const m of l) had.add(m.k!); log.push(...l); log = log.slice(-LINES); return l.length > 0 }
+  if (busy || (log.some((m) => m.me) && !chatId)) return false // this window is in the middle of a question that is not kept yet
+  load(c); return true
+}
 function saveChat() {
   clearTimeout(saveT); saveT = window.setTimeout(() => {
     if (!log.some((m) => m.me)) return; chatId ||= 'c' + Date.now().toString(36)
-    for (let i = 0; i < log.length - 1; i++) { const m = log[i]!, a = log[i + 1]!.a as { kind: string; text?: string; pending?: boolean } | undefined, k = chatId + '|' + i + '|' + m.me; if (!m.me || !a || a.pending || toldPhone.has(k)) continue; toldPhone.add(k); void phone({ said: { you: m.me, say: a.kind === 'text' ? String(a.text ?? '').slice(0, 300) : a.kind } }) }
+    { const c = readChats().find((x) => x.id === chatId); if (c) { const l = newFrom(c, had); for (const m of l) had.add(m.k!); if (l.length) { log.push(...l); paint(); return } } }
+    for (let i = 0; i < log.length - 1; i++) { const m = log[i]!, a = log[i + 1]!.a as { kind: string; text?: string; pending?: boolean } | undefined, k = told1(chatId, m, log[i + 1]!.a); if (!m.me || !a || a.pending || toldPhone.has(k)) continue; toldPhone.add(k); void phone({ said: { you: m.me, say: a.kind === 'text' ? String(a.text ?? '').slice(0, 300) : a.kind } }) }
     const all = readChats(), old = all.find((c) => c.id === chatId), body = JSON.stringify(log); if (old && JSON.stringify(old.log) === body) return
-    writeChats([{ id: chatId, at: Date.now(), title: (log.find((m) => m.me)?.me ?? 'Chat').replace(/\s+/g, ' ').slice(0, 90), log: JSON.parse(body) as Line[] }, ...all.filter((c) => c.id !== chatId)])
+    setNow(chatId); writeChats([{ id: chatId, at: Date.now(), title: old?.title || titleOf(log), log: JSON.parse(body) as Line[] }, ...all.filter((c) => c.id !== chatId)])
   }, 500)
 }
-const newChat = () => { leaveChat(); log = []; chatId = ''; seen = 0; hist = false; sureClear = false }
+const newChat = () => { leaveChat(); log = []; chatId = ''; setNow(''); seen = 0; hist = false; fol = null; sureClear = false }
 const whenText = (t: number) => { const d = new Date(t), days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return days <= 0 ? 'Today ' + hm : days === 1 ? 'Yesterday ' + hm : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) }
 function histHtml(): string {
   const fromPhone = phoneTalk.length ? `<h3>Asked on your phone <em>${phoneTalk.length}</em></h3><ul>${phoneTalk.slice(0, 30).map((t) => `<li><button class="chrow" data-chip="${esc(t.you)}" title="Ask this here"><b>${esc(t.you)}</b><small>${whenText(t.at)}${t.say ? ' · ' + esc(t.say.slice(0, 140)) : ''}</small></button></li>`).join('')}</ul>` : ''
   const all = readChats(); if (!all.length) return `<div class="chist">${fromPhone || '<p class="empty">No earlier chats yet. Every chat you have here is kept on this computer.</p>'}</div>`
-  return `<div class="chist"><h3>Earlier chats <em>${all.length}</em></h3><ul>${all.map((c) => `<li class="${c.id === chatId ? 'on' : ''}"><button class="chrow" data-chat="${esc(c.id)}"><b>${esc(c.title)}</b><small>${whenText(c.at)} · ${c.log.filter((m) => m.me).length} question${c.log.filter((m) => m.me).length === 1 ? '' : 's'}${c.id === chatId ? ' · open now' : ''}</small></button><button class="chdel" data-delchat="${esc(c.id)}" title="Delete this chat" aria-label="Delete this chat">${li('x', 14)}</button></li>`).join('')}</ul>${fromPhone}<p class="hint">Kept on this computer only.<button class="ncbtn" data-clearchats>${sureClear ? 'Really delete all? Press again' : 'Delete all'}</button></p></div>`
+  return `<div class="chist"><h3>Earlier chats <em>${all.length}</em></h3><ul>${all.map((c) => `<li class="${c.id === chatId ? 'on' : ''}"><button class="chrow" data-chat="${esc(c.id)}"><b>${esc(c.title)}</b><small>${whenText(c.at)} · ${c.log.filter((m) => m.me).length} question${c.log.filter((m) => m.me).length === 1 ? '' : 's'}${c.log.some((m) => m.via === 'notch') ? ' · ' + (c.log.every((m) => !m.me || m.via === 'notch') ? 'from the notch' : 'also from the notch') : ''}${c.id === chatId ? ' · open now' : ''}</small></button><button class="chdel" data-delchat="${esc(c.id)}" title="Delete this chat" aria-label="Delete this chat">${li('x', 14)}</button></li>`).join('')}</ul>${fromPhone}<p class="hint">Kept on this computer only.<button class="ncbtn" data-clearchats>${sureClear ? 'Really delete all? Press again' : 'Delete all'}</button></p></div>`
 }
 let busy: { ctl: AbortController; t0: number; timer: number; about: string[] } | null = null, seen = 0
 /** What this particular question is about, from the question itself: the people, PRs and tickets it names. Shown on the working card, so the card reflects the prompt instead of a canned list. */
@@ -177,7 +185,7 @@ function answerHtml(a: Answer, i: number): string {
 function paint() {
   const o = store.get('org'); if (!o) { panel.querySelector('.asst-body')!.innerHTML = pload('Getting your team’s data ready…', 'lg', { fill: true }); return }
   const sb = panel.querySelector<HTMLButtonElement>('.askform .send')!; sb.innerHTML = busy ? STOP_IC : SEND_IC; sb.classList.toggle('stop', !!busy); sb.title = busy ? 'Stop this answer (Esc)' : 'Send (Enter)'; sb.setAttribute('aria-label', busy ? 'Stop' : 'Send')
-  panel.querySelector<HTMLElement>('.ahint')!.hidden = mode !== 'ask'; panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = true; const hb = panel.querySelector<HTMLElement>('[data-hist]')!; hb.hidden = mode !== 'ask'; hb.textContent = hist ? 'Back to chat' : 'History'; hb.setAttribute('aria-pressed', String(hist))
+  panel.querySelector<HTMLElement>('.ahint')!.hidden = mode !== 'ask'; panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = true; const hb = panel.querySelector<HTMLElement>('[data-hist]')!; { const fb = panel.querySelector<HTMLElement>('[data-folb]')!, n = following().length; fb.hidden = mode !== 'ask'; fb.innerHTML = fol !== null ? 'Back to chat' : `Following${n ? `<em>${n}</em>` : ''}`; fb.setAttribute('aria-pressed', String(fol !== null)) } hb.hidden = mode !== 'ask'; hb.textContent = hist ? 'Back to chat' : 'History'; hb.setAttribute('aria-pressed', String(hist))
   const body = panel.querySelector<HTMLElement>('.asst-body')!, scroll = body.scrollTop
   panel.classList.toggle('wide', mode === 'brief')
   panel.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)))
@@ -188,9 +196,10 @@ function paint() {
   } else {
     const last = log[log.length - 1], asked = new Set(log.filter((m) => m.me).map((m) => m.me))
     const follow = last?.a && !busy ? STARTERS.filter((x) => !asked.has(x.q)).slice(0, 3) : []
+    if (fol !== null) { patch(body, followHtml(fol)); fillJobs(body); panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length; body.scrollTop = scroll; return }
     if (hist) { patch(body, histHtml()); panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length; return }
     patch(body, log.length
-      ? log.map((m, i) => { const html = m.me ? `<div class="msg me">${esc(m.me)}</div>` : answerHtml(m.a!, i); return i >= seen ? html.replace('class="msg ', 'class="msg in ') : html }).join('') + (follow.length ? `<div class="afollow"><span>Try next</span>${follow.map((x) => `<button class="jchip" data-chip="${esc(x.q)}">${li(x.icon, 13)}${esc(x.title)}</button>`).join('')}</div>` : '')
+      ? log.map((m, i) => { const html = m.me ? `<div class="msg me">${esc(m.me)}${m.via === 'notch' ? `<small class="via">From the notch${m.at ? ' · ' + fmt(m.at) : ''}</small>` : ''}</div>` : answerHtml(m.a!, i); return i >= seen ? html.replace('class="msg ', 'class="msg in ') : html }).join('') + (follow.length ? `<div class="afollow"><span>Try next</span>${follow.map((x) => `<button class="jchip" data-chip="${esc(x.q)}">${li(x.icon, 13)}${esc(x.title)}</button>`).join('')}</div>` : '')
       : `<div class="ahero"><span class="aorb big"><i></i><i></i><i></i></span><h2>Ask Cortex</h2><p>Answers come from your live PRs, people, tickets and terminals. Nothing is sent or changed unless you approve it.</p></div><div class="acards">${STARTERS.map((x) => `<button class="acard" data-chip="${esc(x.q)}"><i>${li(x.icon, 17)}</i><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></button>`).join('')}</div>`)
     panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length
   }
@@ -287,20 +296,20 @@ const holdMsgs = (): boolean => { let any = false; for (const x of log) if (x.a?
 async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
   if (o2.work && busy) { stopAsk(); await new Promise((r) => setTimeout(r, 60)) } // a button asked for work: it comes before an answer still being written
   const o = store.get('org'); if (!o || !text.trim()) return
-  hist = false
+  hist = false; fol = null
   const rx = { busy: !!busy, hasChat: (r: string) => !!messageCard(r) }; let rt = o2.work ? { to: 'work' as const, text, forced: true } as ReturnType<typeof route> : route(text, o, rx); if (rt.to === 'screen') { text = '/do ' + rt.text; rt = route(text, o, rx) } // what this sentence is: core/route.ts
   const card = rt.to === 'message' ? messageCard(rt.rest) : null
   const spoken = document.documentElement.dataset.spoken === '1'; delete document.documentElement.dataset.spoken
-  if (card) { const mine = { me: text }, en = { a: card }; log.push(mine, en); log = log.slice(-24); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text) } return }
+  if (card) { const mine = { me: text }, en = { a: card }; log.push(mine, en); log = log.slice(-LINES); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text) } return }
   // "8.7.10 items running, done, in arch review": tickets from TFS beside their Agent OS stage, read and counted here, not by the AI
   const bq = rt.to === 'board' ? rt.ask : null
-  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text }, en); log = log.slice(-24); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
+  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text }, en); log = log.slice(-LINES); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
   // work, not a question: a ticket, a branch, a server, a Claude terminal. The AI reads the sentence; what it plans is shown as a card that starts by itself unless you stop it
   const wk = rt.to === 'work' && rt.forced ? rt.text : undefined
   // going somewhere, or a plain reminder or note: at once, no AI. All else is thought about
   const AT_ONCE = ['remember', 'remind', 'forgetall', 'go', 'workspace', 'open'], think = rt.to === 'think' && hasCap('claude') && !AT_ONCE.includes(answer(o, text, store.get('activity')).kind)
   if (rt.to === 'work' || think) {
-    const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text }, entry); log = log.slice(-24)
+    const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text }, entry); log = log.slice(-LINES)
     const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, said) }; paint()
     const pr = [...said.matchAll(/\b(\d{3,7})\b/g)].map((x) => o.prs.find((p) => p.id === x[1])).find(Boolean), shown = document.querySelector<HTMLElement>('.drawer.open [data-aosadd], .tgp [data-aosadd]')?.dataset.aosadd
     const offStep = onEvent('agent', (m) => { let e: { from?: string; step?: string } = {}; try { e = JSON.parse(m.data) } catch { return } if (e.from === 'desk' && e.step && busy === mine && (entry.a as { pending?: boolean } | undefined)?.pending) { entry.a = { kind: 'text', text: e.step, pending: true }; paint() } })
@@ -322,14 +331,14 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
     const r: Result = runCommand(o, sl[1]!.toLowerCase(), sl[2]!)
     if ('clear' in r) { newChat(); return paint() }
     if ('ai' in r) { forced = r.ai; a = { kind: 'text', text: '' } }
-    else if ('run' in r) { log.push({ me: text }, { a: { kind: 'text', text: r.text } }); log = log.slice(-24); r.run(); return paint() }
-    else if ('wait' in r) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: r.text } }; log.push({ me: text }, en); log = log.slice(-24); paint(); en.a = await r.wait; return paint() }
+    else if ('run' in r) { log.push({ me: text }, { a: { kind: 'text', text: r.text } }); log = log.slice(-LINES); r.run(); return paint() }
+    else if ('wait' in r) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: r.text } }; log.push({ me: text }, en); log = log.slice(-LINES); paint(); en.a = await r.wait; return paint() }
     else { a = r; local = true }
   } else a = answer(o, text, store.get('activity'))
   if (forced !== null) text = forced
   // Explicit navigation/memory commands stay instant and local (the AI itself never takes actions).
   if (local || a.kind === 'remember' || a.kind === 'remind' || a.kind === 'forgetall' || a.kind === 'go' || a.kind === 'workspace' || a.kind === 'open') {
-    log.push({ me: text }, { a }); log = log.slice(-24)
+    log.push({ me: text }, { a }); log = log.slice(-LINES)
     if (a.kind === 'remember') addNote(a.note, a.idea)
     else if (a.kind === 'remind') addReminder(a.reminder)
     else if (a.kind === 'forgetall') forgetAll()
@@ -341,11 +350,11 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
   // Everything else is a question → answered by the real AI (Claude CLI via the bridge), read-only.
   // What the fixed rules already worked out from your data. It is shown when there is no AI here, or when the AI cannot be reached.
   const byRules = forced === null && !(a.kind === 'text' && a.unknown) ? a : null
-  if (byRules && !hasCap('claude')) { log.push({ me: text }, { a: byRules }); log = log.slice(-24); return paint() }
-  if (busy) { log.push({ me: text }, { a: { kind: 'text', text: 'I am still answering the question before this one. Press Stop, or ask again when it is done.' } }); log = log.slice(-24); return paint() }
+  if (byRules && !hasCap('claude')) { log.push({ me: text }, { a: byRules }); log = log.slice(-LINES); return paint() }
+  if (busy) { log.push({ me: text }, { a: { kind: 'text', text: 'I am still answering the question before this one. Press Stop, or ask again when it is done.' } }); log = log.slice(-LINES); return paint() }
   // kept by reference: commands you run meanwhile add messages after it
   const entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }
-  log.push({ me: text }, entry); log = log.slice(-24)
+  log.push({ me: text }, entry); log = log.slice(-LINES)
   const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, text) }; paint()
   await loadCad2()
   const r = mine.ctl.signal.aborted ? { ok: false, stopped: true } as Awaited<ReturnType<typeof askAI>> : await askAI(text, aiContext(o, text), mine.ctl.signal)
@@ -360,15 +369,15 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
 }
 const stopSpeech = () => { try { speechSynthesis.cancel() } catch { /* none */ } speaking = false }
 /** `glance`: it came out under the pointer, so the keyboard stays where it was. */
-export function open(m: Mode = mode, glance = false) { mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') void jobDo({ do: 'warm' }); if (m === 'ask' && !glance) requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
+export function open(m: Mode = mode, glance = false) { if (m === 'ask') follow(); mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') void jobDo({ do: 'warm' }); if (m === 'ask' && !glance) requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
 export function close() { panel.hidden = true; stopSpeech(); pressed() }
 const pressed = () => document.querySelectorAll<HTMLElement>('.isl [data-open]').forEach((b) => b.setAttribute('aria-pressed', String(!panel.hidden && b.dataset.open === mode)))
 
 export function mountAssistant(parent: HTMLElement) {
   const bar = h('div', 'topact isl', '<button data-open="brief" title="Morning brief (B)" aria-label="Morning brief">' + li('sparkles', 17) + '</button><button data-open="ask" title="Chat with Cortex (/)" aria-label="Chat with Cortex">' + li('message', 17) + '</button><button data-bell title="Notifications" aria-label="Notifications">' + li('bell', 17) + '<i class="nbadge" hidden>0</i></button>')
-  { const c = readChats()[0]; if (c && Date.now() - c.at < 8 * 3600e3) { chatId = c.id; log = tidy(c.log); seen = log.length } } // the chat you were in comes back after a restart
+  follow() // after a restart the talk goes on where it was, unless you had started a new one
   panel = h('section', 'asst glass'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Brief and Ask')
-  panel.innerHTML = `<header><div class="seg"><button data-mode="brief">Brief</button><button data-mode="ask">Ask</button></div><span class="hsp"></span><button class="ncbtn" data-hist hidden title="Earlier chats">History</button><button class="ncbtn" data-newchat hidden title="Start a new conversation">New chat</button><button class="ncbtn fsb" data-full title="Full screen" aria-label="Full screen" aria-pressed="false">${li('external', 13)}<span>Full screen</span></button><button class="x" data-close aria-label="Close">${li('x', 16)}</button></header><div class="asst-body"></div><div class="cmdmenu" role="listbox" hidden></div><form class="askform" hidden><button type="button" class="slash" data-slash title="Commands" aria-label="Commands">/</button><input autocomplete="off" placeholder="Ask about your team, PRs or tickets" aria-label="Ask Cortex"><button type="button" class="slash" data-talk title="Talk (V)" aria-label="Talk">${li('mic', 16)}</button><button class="send" type="submit" aria-label="Send">${SEND_IC}</button></form><p class="ahint" hidden><kbd>/</kbd> commands<span>·</span><kbd>Enter</kbd> send<span>·</span><kbd>Esc</kbd> stop or close</p>`
+  panel.innerHTML = `<header><div class="seg"><button data-mode="brief">Brief</button><button data-mode="ask">Ask</button></div><span class="hsp"></span><button class="ncbtn" data-folb hidden title="The work Cortex is keeping an eye on">Following</button><button class="ncbtn" data-hist hidden title="Earlier chats">History</button><button class="ncbtn" data-newchat hidden title="Start a new conversation">New chat</button><button class="ncbtn fsb" data-full title="Full screen" aria-label="Full screen" aria-pressed="false">${li('external', 13)}<span>Full screen</span></button><button class="x" data-close aria-label="Close">${li('x', 16)}</button></header><div class="asst-body"></div><div class="cmdmenu" role="listbox" hidden></div><form class="askform" hidden><button type="button" class="slash" data-slash title="Commands" aria-label="Commands">/</button><input autocomplete="off" placeholder="Ask about your team, PRs or tickets" aria-label="Ask Cortex"><button type="button" class="slash" data-talk title="Talk (V)" aria-label="Talk">${li('mic', 16)}</button><button class="send" type="submit" aria-label="Send">${SEND_IC}</button></form><p class="ahint" hidden><kbd>/</kbd> commands<span>·</span><kbd>Enter</kbd> send<span>·</span><kbd>Esc</kbd> stop or close</p>`
   parent.append(bar, panel)
   bar.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-open]'); if (b) panel.hidden || mode === b.dataset.open ? (panel.hidden ? open(b.dataset.open as Mode) : close()) : open(b.dataset.open as Mode) })
   panel.addEventListener('click', async (e) => {
@@ -381,10 +390,12 @@ export function mountAssistant(parent: HTMLElement) {
     if (d.e) { const [k, ...r] = d.e.split(':'); return openEntity(k as EntityKind, r.join(':')) }
     if (d.chip) return ask(d.chip)
     if (d.newchat !== undefined) { newChat(); return paint() }
-    if (d.hist !== undefined) { hist = !hist; sureClear = false; if (hist) void pullPhone().then((p) => { phoneTalk = (p?.talk ?? []).filter((t) => t.by === 'phone').reverse(); if (hist) paint() }); return paint() }
-    if (d.chat) { const c = readChats().find((x) => x.id === d.chat); if (c) { leaveChat(); chatId = c.id; log = tidy(c.log); seen = log.length; hist = false } return paint() }
-    if (d.delchat) { writeChats(readChats().filter((x) => x.id !== d.delchat)); if (d.delchat === chatId) { leaveChat(); log = []; chatId = ''; seen = 0 } return paint() }
-    if (d.clearchats !== undefined) { if (!sureClear) { sureClear = true; return paint() } try { localStorage.removeItem(CHATS) } catch { /* nothing kept */ } leaveChat(); log = []; chatId = ''; seen = 0; sureClear = false; return paint() }
+    if (d.folb !== undefined) { fol = fol === null ? '' : null; hist = false; return paint() }
+    if (d.fol !== undefined) { fol = d.fol; return paint() }
+    if (d.hist !== undefined) { hist = !hist; fol = null; sureClear = false; if (hist) void pullPhone().then((p) => { phoneTalk = (p?.talk ?? []).filter((t) => t.by === 'phone').reverse(); if (hist) paint() }); return paint() }
+    if (d.chat) { const c = readChats().find((x) => x.id === d.chat); if (c) { leaveChat(); load(c); writeChats([{ ...c, at: Date.now() }, ...readChats().filter((x) => x.id !== c.id)]); setNow(c.id); hist = false } return paint() }
+    if (d.delchat) { writeChats(readChats().filter((x) => x.id !== d.delchat)); if (d.delchat === chatId) { leaveChat(); log = []; chatId = ''; setNow(''); seen = 0 } return paint() }
+    if (d.clearchats !== undefined) { if (!sureClear) { sureClear = true; return paint() } try { localStorage.removeItem(CHATS) } catch { /* nothing kept */ } leaveChat(); log = []; chatId = ''; setNow(''); seen = 0; sureClear = false; return paint() }
     if (d.slash !== undefined) { const i2 = panel.querySelector<HTMLInputElement>('.askform input')!; i2.value = '/'; i2.focus(); i2.dispatchEvent(new Event('input')); return }
     if (d.forget) { forgetNote(+d.forget); return paint() }
     if (d.unremind) { dropReminder(d.unremind); return paint() }
@@ -473,7 +484,7 @@ export function mountAssistant(parent: HTMLElement) {
   const touch = (e: Event) => { const i = (e.target as HTMLElement).dataset.tmsg, m = i ? log[+i]?.a : undefined; if (m?.kind === 'tmsg' && m.state === 'wait') { holdMsgs(); panel.querySelector<HTMLTextAreaElement>(`[data-tmsg="${i}"]`)?.focus() } }; for (const k of ['focusin', 'pointerdown', 'beforeinput']) panel.addEventListener(k, touch)
   panel.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.auto !== undefined && !t.checked) holdMsgs() })
   addEventListener('cortex:terminal', () => close())
-  addEventListener('cortex:tmsg', (e) => { const c = (e as CustomEvent<{ id: string; name: string; direct: boolean }>).detail; log.push({ me: `Reply to ${c.name}` }, { a: { kind: 'tmsg', text: '', to: [c], message: '' } }); log = log.slice(-24); open('ask'); requestAnimationFrame(() => [...panel.querySelectorAll<HTMLTextAreaElement>('[data-tmsg]')].pop()?.focus()) })
+  addEventListener('cortex:tmsg', (e) => { const c = (e as CustomEvent<{ id: string; name: string; direct: boolean }>).detail; log.push({ me: `Reply to ${c.name}` }, { a: { kind: 'tmsg', text: '', to: [c], message: '' } }); log = log.slice(-LINES); open('ask'); requestAnimationFrame(() => [...panel.querySelectorAll<HTMLTextAreaElement>('[data-tmsg]')].pop()?.focus()) })
   // a message job that went out, or was refused: kept in your activity, and told when Ask is closed. What was there at start is not told again
   const told = new Set<string>(); let started = false
   onJobs(() => {
@@ -486,17 +497,20 @@ export function mountAssistant(parent: HTMLElement) {
     }
     started = true
   })
-  addEventListener('cortex:job', ((e: CustomEvent<string>) => { const ids = e.detail ? [e.detail] : following().map((j) => j.id); log = log.filter((m) => !(m.a?.kind === 'job' && m.a.text === 'Following:')); log.push({ a: { kind: 'job', text: 'Following:', ids } }); open('ask') }) as EventListener)
+  addEventListener('cortex:job', ((e: CustomEvent<string>) => { fol = e.detail || ''; hist = false; open('ask') }) as EventListener)
+  // the notch asked something, or work moved on: what is on screen follows
+  addEventListener('storage', (e) => { if ((e.key === CHATS || e.key === NOW) && follow() && !panel.hidden && mode === 'ask') paint() })
+  onJobs(() => { if (!panel.hidden && mode === 'ask' && (fol !== null || panel.querySelector('[data-folb] em')?.textContent !== (following().length ? String(following().length) : undefined))) paint() })
   addEventListener('cortex:ask', ((e: CustomEvent<string | { text: string; work?: boolean; wait?: boolean }>) => { open('ask'); const d = e.detail; void (typeof d === 'string' ? ask(d) : ask(d.text, d)) }) as EventListener)
   // an answer to an important Teams message: Cortex writes it, you read it, and only your press on Send sends it
   addEventListener('cortex:treply', ((e: CustomEvent<{ chat?: string; title: string; body: string; ask: string }>) => { const d = e.detail, who = d.title.replace(/^Urgent: |^You were tagged in | needs you$/g, ''), c = teamsChats().find((x) => x.id === d.chat) ?? teamsChats().find((x) => x.name.toLowerCase() === who.toLowerCase()); if (!c) return void openChat(d.chat ?? '')
-    const m: Tmsg = { kind: 'tmsg', text: '', to: [c], message: '' }; log.push({ me: `Reply to ${c.name}: “${d.body.slice(0, 220)}”` }, { a: m }); log = log.slice(-24); open('ask'); void prepare(m, `They wrote: "${d.body.slice(0, 700)}". Write the lead's answer. Hint: ${d.ask.slice(0, 200)}.`, false, '\nThis is an ANSWER to what they wrote, in the language they used (Roman letters stay Roman). Never decide, approve or promise for the lead: where the lead must decide or fill something in, put it in [square brackets].') }) as EventListener)
+    const m: Tmsg = { kind: 'tmsg', text: '', to: [c], message: '' }; log.push({ me: `Reply to ${c.name}: “${d.body.slice(0, 220)}”` }, { a: m }); log = log.slice(-LINES); open('ask'); void prepare(m, `They wrote: "${d.body.slice(0, 700)}". Write the lead's answer. Hint: ${d.ask.slice(0, 200)}.`, false, '\nThis is an ANSWER to what they wrote, in the language they used (Roman letters stay Roman). Never decide, approve or promise for the lead: where the lead must decide or fill something in, put it in [square brackets].') }) as EventListener)
   // full screen: the whole window for the conversation, with the text in a readable column. Kept between visits
   const setFull = (on: boolean) => { panel.classList.toggle('full', on); const b = panel.querySelector<HTMLElement>('[data-full]')!; b.setAttribute('aria-pressed', String(on)); b.querySelector('span')!.textContent = on ? 'Exit full screen' : 'Full screen'; try { localStorage.setItem('cx.askfull', on ? '1' : '') } catch { /* not kept */ } }
   panel.querySelector('[data-full]')!.addEventListener('click', () => setFull(!panel.classList.contains('full'))); if (localStorage.getItem('cx.askfull') === '1') setFull(true)
   // from the ask-anywhere bar: come up in full view, with what was asked and answered there. A last question without an answer is asked here
   addEventListener('cortex:ask-full', ((e: CustomEvent<{ q: string; a: string }[]>) => {
-    open('ask'); setFull(true); const l = Array.isArray(e.detail) ? e.detail : [], last = l[l.length - 1]; for (const t of l) if (t.q && t.a) log.push({ me: t.q }, { a: { kind: 'text', text: t.a } }); log = log.slice(-24); paint()
+    open('ask'); setFull(true); const l = Array.isArray(e.detail) ? e.detail : [], last = l[l.length - 1]; for (const t of l) if (t.q && t.a && !log.some((m) => m.me === t.q)) log.push({ me: t.q }, { a: { kind: 'text', text: t.a } }); log = log.slice(-LINES); paint()
     // Cortex may have only just been opened: the question waits until the team's data is here
     if (last?.q && !last.a) { let n = 0; const go = () => { if (store.get('org')) ask(last.q); else if (n++ < 40) setTimeout(go, 500) }; go() }
   }) as EventListener)
