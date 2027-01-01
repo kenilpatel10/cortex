@@ -10,8 +10,8 @@ export const SETUPS: Setup[] = [
   { id: 'light', name: 'Light', sub: 'A flat home screen and little motion. Easiest on the battery.', set: { home: 'lean', anim: 'reduced', top: 'hide', bars: 'hover', off: [] } },
 ]
 /** What the person set that a setup does not touch (the Terminals list) is kept. */
-export const setupPatch = (x: Setup, s: Settings): Pick<Settings, Key> => ({ ...x.set, off: [...x.set.off, ...(s.off ?? []).filter((k) => k === 'rail' || k === 'handles')] })
-const plain = (s: Partial<Settings>) => [s.home ?? '3d', s.anim ?? 'full', s.top ?? 'hide', s.bars ?? 'hover', (s.off ?? []).filter((k) => k !== 'rail' && k !== 'handles').sort().join()].join('|')
+export const setupPatch = (x: Setup, s: Settings): Pick<Settings, Key> => ({ ...x.set, off: [...x.set.off, ...(s.off ?? []).filter((k) => k === 'rail' || k === 'handles' || k === 'pick')] })
+const plain = (s: Partial<Settings>) => [s.home ?? '3d', s.anim ?? 'full', s.top ?? 'hide', s.bars ?? 'hover', (s.off ?? []).filter((k) => k !== 'rail' && k !== 'handles' && k !== 'pick').sort().join()].join('|')
 /** The setup that is on now, or '' when it was changed by hand. */
 export const setupOf = (s: Settings): string => SETUPS.find((x) => plain(x.set) === plain(s))?.id ?? ''
 
@@ -27,6 +27,9 @@ const SAY: Record<string, string> = {
   'by:right': 'Right-click anywhere and the round menu opens at the pointer.', 'by:space': 'Press Space while you are not typing and the round menu opens at the pointer.', extra: 'One more place in the round menu.',
   'at:notch': 'It gets an icon of its own in the notch.', 'at:more': 'It becomes a tab behind the last icon.', 'at:off': 'It leaves the notch. Search (⌘K) still opens it.',
   'spot:side': 'Whether this screen has an icon in the side bar.', 'spot:round': 'Whether this screen is in the round menu.',
+  't:view': 'Whether this view has a tab at the top of Terminals. Its key still opens it.', 't:list': 'Whether the panel with your sessions and files stands at the left in this view.', 't:first:last': 'Terminals opens with the view you used last.', 't:first': 'Terminals always opens with this view.',
+  't:work:board': 'Every session is a tile on an open board you move and zoom.', 't:work:panes': 'The terminals you choose fill the window, side by side.', 't:scroll:move': 'Scrolling moves the board and the Map. Pinch to zoom.', 't:scroll:zoom': 'Scrolling zooms the board and the Map. Drag to move.', 't:size': 'The size of new tiles, and of all of them after Tidy up.', 't:live': 'More tiles stay connected at once; fewer is lighter on the computer.', 't:mini': 'The small map in the corner of the board.', 't:dots': 'The dots behind the tiles.', 't:font': 'The size of the letters in every terminal.',
+  't:fold': 'How many quiet sessions a project shows before the rest is folded.', 't:brain': 'The particle brain in the middle of the Map.', 't:look:bots': 'Each session is a robot that says what it is about.', 't:look:screens': 'Each session shows the last lines of its screen.', 't:big': 'How large they are drawn in the Overview.', 't:rest': 'Also show the sessions that have nothing to do.',
   'off:live': 'The song, the timer or a nearly used plan limit stands beside the icons.', 'off:handles': 'A short line at the edge shows where a hidden bar comes out.', 'off:rail': 'In Terminals, point at the left edge and a hidden session list slides out.', 'off:pick': 'Select text in a terminal and a small bar offers to send it, add it to the chat, explain it or open it in a new terminal.', 'off:feed': 'Who reviewed or merged what, at the bottom of the home screen.', 'off:sync': 'How fresh your Azure data is, in the corner. It always comes back when something is wrong.',
 }
 export const sayOf = (key: string, val = ''): string => SAY[`${key}:${val}`] ?? SAY[key.startsWith('at:') ? 'at:' + val : key] ?? SAY[key.split(':').slice(0, 2).join(':')] ?? SAY[key.split(':')[0]!] ?? ''

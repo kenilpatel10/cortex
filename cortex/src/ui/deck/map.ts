@@ -7,10 +7,10 @@ import type { Sess } from './line'
 
 /** The Map: every project and its terminals on one canvas. What matters now is a large card you can read; what is long finished is one quiet row. It only draws; what a click does is decided by the Terminals screen. */
 export type Mark = 'need' | 'work' | 'fresh' | 'limit' | 'done' | 'idle' | 'sleep' | 'shell'
-export interface MapData { list: Sess[]; sel: string; mark(s: Sess): Mark; word(s: Sess): string; ago(s: Sess): string; note(s: Sess): string; short(n: string): string; on(id: string): boolean; git(path: string): string; text(s: Sess): string; /** the one that ends with the next click */ sure: string }
-export interface DeckMap { draw(): void; fit(): void; go(id: string): void; rest(on: boolean): void; stop(): void }
+export interface MapData { list: Sess[]; sel: string; mark(s: Sess): Mark; word(s: Sess): string; ago(s: Sess): string; note(s: Sess): string; short(n: string): string; on(id: string): boolean; git(path: string): string; text(s: Sess): string; /** the one that ends with the next click */ sure: string; /** your choices */ fold: number; brain: boolean; scroll: 'move' | 'zoom' }
+export interface DeckMap { draw(): void; fit(): void; zoom(k: number): void; go(id: string): void; rest(on: boolean): void; stop(): void }
 const keep = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k) ?? ''; localStorage.setItem(k, v) } catch { /* private mode */ } return '' }
-const BIG = new Set<Mark>(['need', 'work', 'fresh', 'limit']), ORDER: Mark[] = ['need', 'work', 'fresh', 'limit', 'done', 'idle', 'shell', 'sleep'], FOLD = 6
+const BIG = new Set<Mark>(['need', 'work', 'fresh', 'limit']), ORDER: Mark[] = ['need', 'work', 'fresh', 'limit', 'done', 'idle', 'shell', 'sleep']
 
 /** The state as one small ring: it turns while working, draws itself and its check when finished, and sends out a ripple when it waits for you. */
 export const ring = (m: Mark) => `<svg class="rg ${m}" viewBox="0 0 28 28" aria-hidden="true"><circle class="t" cx="14" cy="14" r="11"/><circle class="a" cx="14" cy="14" r="11" pathLength="100"/>${m === 'fresh' ? '<path class="k" pathLength="100" d="M9.2 14.4l3.3 3.2 6.3-6.6"/>' : m === 'need' || m === 'limit' ? '<path class="k" pathLength="100" d="M14 8.6v6.6M14 19v.1"/>' : '<circle class="c" cx="14" cy="14" r="3.4"/>'}</svg>`
@@ -19,7 +19,7 @@ export function openMap(host: HTMLElement, give: () => MapData): DeckMap {
   host.innerHTML = `<div class="mpw"><svg class="mpe" width="1" height="1" aria-hidden="true"></svg><button class="mph" data-mp="fit" title="Show everything"><canvas></canvas><span></span></button><div class="mpns"></div></div><div class="mpc"></div>`
   const $ = <T extends Element>(q: string) => host.querySelector<T>(q)!, world = $<HTMLElement>('.mpw'), wires = $<SVGSVGElement>('.mpe'), nodes = $<HTMLElement>('.mpns'), ctl = $<HTMLElement>('.mpc'), hub = $<HTMLElement>('.mph span'), still = matchMedia('(prefers-reduced-motion:reduce)')
   const orb = startOrb($<HTMLCanvasElement>('.mph canvas'), { n: 1100, dust: false, spin: 1.8, intro: true, dot: 0.8, fps: 40 })
-  let moved: Record<string, Pt> = {}, auto = true, raf = 0, groups: Group[] = [], one = false, cam = { x: 0, y: 0, z: 0.5 }, to = { ...cam }, first = true; const wide = new Set<string>()
+  let moved: Record<string, Pt> = {}, auto = true, raf = 0, groups: Group[] = [], one = false, cam = { x: 0, y: 0, z: 0.5 }, to = { ...cam }, first = true, bare = false, quiet = false; const wide = new Set<string>()
   try { const j = JSON.parse(keep('dk.spots') || '{}') as Record<string, Pt>; for (const [k, p] of Object.entries(j ?? {})) if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) moved[k] = { x: p.x, y: p.y } } catch { /* the usual places */ }
   const now = new Map<string, Pt>(); let goal = new Map<string, At>()
 
@@ -41,7 +41,7 @@ export function openMap(host: HTMLElement, give: () => MapData): DeckMap {
   const zoom = (k: number, x = host.clientWidth / 2, y = host.clientHeight / 2, glide = true) => { const z = Math.max(0.2, Math.min(2, to.z * k)), r = z / to.z; to = { z, x: x - (x - to.x) * r, y: y - (y - to.y) * r }; auto = false; if (glide) run(); else jump() }
 
   const draw = () => {
-    one = host.clientWidth > 0 && host.clientWidth < host.clientHeight * 1.15; const fold = one ? 4 : FOLD, d = give(), by = new Map<string, Sess[]>(); for (const s of d.list) by.set(s.group, [...(by.get(s.group) ?? []), s])
+    one = host.clientWidth > 0 && host.clientWidth < host.clientHeight * 1.15; const d = give(), most = d.fold || 1e3, fold = one ? Math.min(4, most) : most; bare = !d.brain; host.classList.toggle('nobrain', bare); const by = new Map<string, Sess[]>(); for (const s of d.list) by.set(s.group, [...(by.get(s.group) ?? []), s])
     const root = (l: Sess[]) => { const n = new Map<string, number>(); for (const s of l) if (s.cwd && s.cwd !== '/') n.set(s.cwd, (n.get(s.cwd) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '' }
     const gs = [...by].map(([n, l]) => { const k = 'g:' + n; l.sort((a, b) => ORDER.indexOf(d.mark(a)) - ORDER.indexOf(d.mark(b)) || b.since - a.since || (a.id < b.id ? -1 : 1)); const hot = l.filter((s) => BIG.has(d.mark(s))), cold = l.filter((s) => !BIG.has(d.mark(s))), all = wide.has(k) || cold.length <= fold, shown = [...hot, ...(all ? cold : cold.filter((s, i) => i < fold - 1 || s.id === d.sel))]; return { k, n, l, shown, more: cold.length > fold ? (all ? -1 : l.length - shown.length) : 0, path: root(l) } })
     groups = gs.map((g) => ({ k: g.k, l: [...g.shown.map((s) => ({ k: s.id, big: BIG.has(d.mark(s)) })), ...(g.more ? [{ k: 'm:' + g.n, big: false }] : [])] }))
@@ -59,7 +59,7 @@ export function openMap(host: HTMLElement, give: () => MapData): DeckMap {
     if (auto) { look(); if (first && host.clientWidth) cam = { ...to, z: to.z * 0.8, x: to.x + (host.clientWidth / 2 - to.x) * 0.2, y: to.y + (host.clientHeight / 2 - to.y) * 0.2 } } if (host.clientWidth) first = false; paint(); run()
   }
   /** The brain always turns while the Map is on screen, faster while something works. */
-  let quiet = false; const spin = () => { if (!quiet) orb.on(true) }; addEventListener('visibilitychange', spin)
+  const spin = () => orb.on(!quiet && !bare); addEventListener('visibilitychange', spin)
 
   // ---------- hands ----------
   let slid = false
@@ -81,9 +81,9 @@ export function openMap(host: HTMLElement, give: () => MapData): DeckMap {
     if (slid) { slid = false; e.stopPropagation(); e.preventDefault(); return } const b = (e.target as HTMLElement).closest<HTMLElement>('[data-mp]'); if (!b) return; e.stopPropagation(); const w = b.dataset.mp, k = b.closest<HTMLElement>('[data-k]')?.dataset.k ?? ''
     if (w === 'in' || w === 'out') zoom(w === 'in' ? 1.25 : 0.8); else if (w === 'fit') fit(); else if (w === 'tidy') { moved = {}; keep('dk.spots', '{}'); auto = true; draw() } else if (w === 'more') { const g = 'g:' + k.slice(2); if (!wide.delete(g)) wide.add(g); auto = true; draw() } else if (w === 'near') { const g = groups.find((x) => x.k === k); auto = false; look([k, ...(g?.l.map((i) => i.k) ?? [])], 1.35); run() }
   }
-  const wheel = (e: WheelEvent) => { if ((e.target as HTMLElement).closest('.mpc')) return; e.preventDefault(); const o = host.getBoundingClientRect(); if (e.ctrlKey || e.metaKey) zoom(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01), e.clientX - o.left, e.clientY - o.top, false); else { to = { ...to, x: to.x - e.deltaX, y: to.y - e.deltaY }; auto = false; jump() } }
+  const wheel = (e: WheelEvent) => { if ((e.target as HTMLElement).closest('.mpc')) return; e.preventDefault(); const o = host.getBoundingClientRect(); if (e.ctrlKey || e.metaKey || give().scroll === 'zoom') zoom(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01), e.clientX - o.left, e.clientY - o.top, false); else { to = { ...to, x: to.x - e.deltaX, y: to.y - e.deltaY }; auto = false; jump() } }
   const fit = () => { auto = true; look(); run() }
   host.addEventListener('pointerdown', down); host.addEventListener('click', click, true); host.addEventListener('wheel', wheel, { passive: false })
   const ro = new ResizeObserver(() => { if (!host.clientWidth) return; if (one !== host.clientWidth < host.clientHeight * 1.15) { auto = true; draw() } else if (auto) { look(); run() } }); ro.observe(host)
-  return { draw, fit, rest(on) { quiet = on; if (on) orb.on(false); else spin() }, go(id) { if (!goal.has(id)) return; const b = bounds(goal, [id]), z = Math.max(0.8, Math.min(1.1, to.z)); auto = false; to = { z, x: host.clientWidth / 2 - ((b.l + b.r) / 2) * z, y: host.clientHeight / 2 - ((b.t + b.b) / 2) * z }; run() }, stop() { cancelAnimationFrame(raf); removeEventListener('visibilitychange', spin); orb.on(false); ro.disconnect(); host.innerHTML = '' } }
+  return { draw, fit, zoom: (k) => zoom(k), rest(on) { quiet = on; if (on) orb.on(false); else spin() }, go(id) { if (!goal.has(id)) return; const b = bounds(goal, [id]), z = Math.max(0.8, Math.min(1.1, to.z)); auto = false; to = { z, x: host.clientWidth / 2 - ((b.l + b.r) / 2) * z, y: host.clientHeight / 2 - ((b.t + b.b) / 2) * z }; run() }, stop() { cancelAnimationFrame(raf); removeEventListener('visibilitychange', spin); orb.on(false); ro.disconnect(); host.innerHTML = '' } }
 }

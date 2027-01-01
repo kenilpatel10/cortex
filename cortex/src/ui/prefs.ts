@@ -9,6 +9,7 @@ import { EXTRA, extras, moved, roundBy, shownToo, spots, tools, type Tool } from
 import { li } from './lucide'
 import { mock, pair } from './mock'
 import { demoOf, sayOf, SETUPS, setupOf, setupPatch } from '../core/setups'
+import { deckPress, deckSet, VIEWS } from '../core/deckset'
 import { clapOn, setClap } from '../voice/voice'
 
 /**
@@ -56,6 +57,7 @@ export function prefState(id: string): string {
   if (id === 'look') return `${baseOf(s).name}, ${accentOf(s).name.toLowerCase()}`
   if (id === 'notch') return `${tools().filter((t) => t.at === 'notch').length} icons, ${{ hover: 'hides everywhere', hide: 'hides while you work', show: 'always there' }[s.top ?? 'hide']}`
   if (id === 'nav') return `${s.bars === 'off' ? 'No side bar' : `Bar at the ${s.side ?? 'right'}`}${by ? `, menu on ${by}` : ''}`
+  if (id === 'deck') { const d = deckSet(); return `${d.views.filter((v) => v.on).length} views, ${d.work === 'board' ? 'open board' : 'side by side'}` }
   if (id === 'desk') return desk ? (desk.stay ? 'At the notch of your screen' : 'Shortcuts only') : clapOn() ? 'Clap to talk is on' : ''
   return ''
 }
@@ -97,10 +99,30 @@ function nav(): string {
     <div class="cfl" data-sort="screens">${spots(ids).map((x) => { const v = views().find((y) => y.id === x.id)!, n = x.id === 'brain' && s.home === 'lean' ? 'Home' : v.name; return `<div class="cfr" data-id="${x.id}">${grip(x.id, n)}<i>${icon(v.icon)}</i><span><b>${n}</b>${!x.side && !x.round ? `<small>${v.own3d && x.id !== 'brain' ? 'Switched off, never drawn' : 'Only through search and its key'}</small>` : ''}</span><em class="cft">${tick(x.id, 'side', x.side, n + ' in the side bar')}</em><em class="cft">${tick(x.id, 'round', x.round, n + ' in the round menu')}</em></div>` }).join('')}</div>
     <h4 class="sh4">Also on screen</h4><div class="cfl">
     ${row('rows', 'Small handles at the edges', 'They show where a hidden bar comes out', sw('off:handles', shownToo('handles'), 'Small handles at the edges'))}
-    ${row('term', 'Session list on hover', 'In Terminals, a hidden list slides out at the left edge', sw('off:rail', shownToo('rail'), 'Session list on hover'))}
-    ${row('send', 'Bar for selected text', 'In Terminals, select text to send it, add it to a chat or open it in a new terminal', sw('off:pick', shownToo('pick'), 'Bar for selected text'))}
     ${row('activity', 'Activity messages', 'Who reviewed or merged what, at the bottom of the home screen', sw('off:feed', shownToo('feed'), 'Activity messages'))}
     ${row('cloud-ok', 'Sync status', 'It always comes back when something is wrong', sw('off:sync', shownToo('sync'), 'Sync status'))}</div>${reset('nav')}`
+}
+/** Everything about the Terminals screen. */
+function deckHtml(): string {
+  const d = deckSet(), S: [string, string][] = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], t = (k: string, on: boolean, n: string) => sw('t:' + k, on, n), name = (id: string) => VIEWS.find(([x]) => x === id)![1], tick = (k: string, on: boolean, n: string) => `<em class="cft">${t(k, on, n)}</em>`, board = d.work === 'board'
+  return `<h3>Terminals</h3><p class="slead">Which views you have, and how each one looks and behaves. Every choice works at once.</p><div class="sa"><button class="act" data-set="t:see">${li('eye', 14)}See it in Terminals</button></div>
+    <h4 class="sh4">Views</h4><div class="cfhd"><span>Drag to change the order of the tabs</span><em>Tab</em><em>Side panel</em></div>
+    <div class="cfl" data-sort="deck">${d.views.map((v) => { const [, n, ic, sub] = VIEWS.find(([x]) => x === v.id)!; return `<div class="cfr" data-id="${v.id}">${grip(v.id, n)}<i>${li(ic, 17)}</i><span><b>${n}</b><small>${sub}</small></span>${tick('view:' + v.id, v.on, n + ' has a tab')}${tick('list:' + v.id, d.list.includes(v.id), 'Side panel in ' + n)}</div>` }).join('')}</div>
+    <div class="cfl">${row('term', 'Terminals opens with', '', seg('t:first', d.first, 'Terminals opens with', [['last', 'Last used'], ...d.views.filter((v) => v.on && v.id !== 'lay').map((v) => [v.id, name(v.id)] as [string, string])]))}
+    ${row('rows', 'Side panel on hover', 'Where the panel is hidden, it slides out at the left edge', sw('off:rail', shownToo('rail'), 'Side panel on hover'))}</div>
+    <h4 class="sh4">Workspace</h4><div class="cfl">
+    ${row('layers', 'Arranged as', board ? 'Every session is a tile you place freely' : 'The terminals you choose fill the window', seg('t:work', d.work, 'Arranged as', [['board', 'Open board'], ['panes', 'Side by side']]))}
+    ${board ? row('full', 'Size of a new tile', 'Tidy up gives all of them this size', seg('t:size', d.size, 'Size of a new tile', S)) + row('graph', 'Small map', 'In the corner of the board', t('mini', d.mini, 'Small map')) + row('grid', 'Dots behind the tiles', '', t('dots', d.dots, 'Dots behind the tiles')) + row('zap', 'Terminals live at once', 'Fewer is lighter on the computer', seg('t:live', String(d.live), 'Terminals live at once', [['6', '6'], ['12', '12'], ['20', '20']])) : ''}
+    ${row('edit', 'Text size', '', seg('t:font', String(d.font), 'Text size', [...new Set([11, 12, 13, 14, 16, d.font])].sort((a, b) => a - b).map((n) => [String(n), String(n)])))}
+    ${row('send', 'Bar for selected text', 'Select text to copy it, send it, or open it in a new terminal', sw('off:pick', shownToo('pick'), 'Bar for selected text'))}</div>
+    <h4 class="sh4">Map</h4><div class="cfl">
+    ${row('brain', 'Brain in the middle', 'Off: only the number of sessions', t('brain', d.brain, 'Brain in the middle'))}
+    ${row('rows', 'Quiet sessions in a project', 'The rest is folded into one line', seg('t:fold', String(d.fold), 'Quiet sessions in a project', [['3', '3'], ['6', '6'], ['12', '12'], ['0', 'All']]))}</div>
+    <h4 class="sh4">Overview</h4><div class="cfl">
+    ${row('user', 'Shown as', '', seg('t:look', d.look, 'Shown as', [['bots', 'Robots'], ['screens', 'Screens']]))}
+    ${row('full', 'Size', '', seg('t:big', d.big, 'Size in the Overview', S))}
+    ${row('moon', 'Resting sessions', 'Also the ones with nothing to do', t('rest', d.rest, 'Resting sessions'))}</div>
+    <h4 class="sh4">Board and Map</h4><div class="cfl">${row('dot', 'Scrolling', d.scroll === 'move' ? 'Pinch, or ⌘ and scroll, zooms' : 'Drag the empty part to move', seg('t:scroll', d.scroll, 'Scrolling', [['move', 'Moves'], ['zoom', 'Zooms']]))}</div>${reset('deck')}`
 }
 /** Water reminders, shown under Alerts. */
 function waterHtml(): string {
@@ -131,10 +153,10 @@ export function alertsHere(fold: (id: string, name: string, sub: string, body: s
     <div class="sa"><button class="act pri" data-set="try">${li('bell', 14)}Show me one</button>${dk === 'default' ? '<button class="act" data-set="allow">Allow desktop alerts</button>' : ''}</div>
     <h4 class="sh4">More</h4>${fold('bell', 'The bell in this window', `${ks.filter((k) => p[k]).length} of ${ks.length} kinds`, `<div class="cfl">${ks.map((k) => one(k, KI[k] ?? 'bell', KIND_LABEL[k])).join('')}</div>`)}${fold('day', 'Reminders through the day', [p.nudges && 'plan and close the day', w.on && 'water'].filter(Boolean).join(', ') || 'off', `<div class="cfl">${one('nudges', 'calendar', 'Plan and close the day', 'In the morning, at midday and in the evening')}</div>${waterHtml()}`)}`
 }
-export const PREF_TABS = ['start', 'look', 'notch', 'nav', 'desk']
+export const PREF_TABS = ['start', 'look', 'notch', 'nav', 'deck', 'desk']
 /** Made of buttons only: these are redrawn in place, so a switch slides and nothing blinks. */
-export const LIVE_TABS = ['start', 'look', 'notch', 'nav']
-export const prefBody = (tab: string, cards: [string, string, string, string, string][] = []): string => (tab === 'start' ? start(cards) : tab === 'look' ? look() : tab === 'notch' ? notch() : tab === 'nav' ? nav() : deskHtml())
+export const LIVE_TABS = ['start', 'look', 'notch', 'nav', 'deck']
+export const prefBody = (tab: string, cards: [string, string, string, string, string][] = []): string => (tab === 'start' ? start(cards) : tab === 'look' ? look() : tab === 'notch' ? notch() : tab === 'nav' ? nav() : tab === 'deck' ? deckHtml() : deskHtml())
 let before: Settings | null = null // what was there before a setup or a reset, for Undo
 /** What pressing this control would change. The picture shows it before you press, and a click saves the same thing. Null: it is not one of the kept settings. */
 function wouldBe(b: HTMLElement): Partial<Settings> | null {
@@ -146,7 +168,9 @@ function wouldBe(b: HTMLElement): Partial<Settings> | null {
   if (k.startsWith('by:')) { const r = { ...roundBy(), [k.slice(3)]: on }; return { round: r, ...(!r.right && !r.space && s.bars === 'off' ? { bars: 'hover' as const } : {}) } } // one way around always stays
   if (k === 'extra') return { roundMore: on ? [...extras(), v] : extras().filter((x) => x !== v) }
   if (k.startsWith('off:')) { const id = k.slice(4), l = s.off ?? []; return { off: on ? l.filter((x) => x !== id) : [...l, id] } }
-  if (k === 'reset') return v === 'notch' ? { tools: undefined, hover: undefined, hoverMs: undefined, top: undefined, off: (s.off ?? []).filter((x) => x !== 'live') } : { screens: undefined, hide: undefined, bars: undefined, side: undefined, round: undefined, roundMore: undefined, off: (s.off ?? []).filter((x) => x === 'live') }
+  if (k.startsWith('t:')) { const p = deckPress(k.slice(2), v, on, s); return p && { deck: { ...s.deck, ...p } } }
+  if (k === 'reset' && v === 'deck') return { deck: undefined, off: (s.off ?? []).filter((x) => x !== 'rail' && x !== 'pick') }
+  if (k === 'reset') return v === 'notch' ? { tools: undefined, hover: undefined, hoverMs: undefined, top: undefined, off: (s.off ?? []).filter((x) => x !== 'live') } : { screens: undefined, hide: undefined, bars: undefined, side: undefined, round: undefined, roundMore: undefined, off: (s.off ?? []).filter((x) => x === 'live' || x === 'rail' || x === 'pick') }
   return ['theme', 'tint', 'home', 'anim', 'top', 'bars', 'side', 'hoverMs'].includes(k) ? ({ [k]: v } as Partial<Settings>) : null
 }
 /** A click on one of these controls. True when it was one; `again` draws the page anew, `away` closes it to show Cortex itself. */
@@ -154,6 +178,7 @@ export function prefClick(b: HTMLElement, again: () => void, away: () => void): 
   const k = b.dataset.set, v = b.dataset.val ?? '', on = b.getAttribute('aria-checked') !== 'true'; if (!k) return false
   if (k.startsWith('d:')) { void shell()?.desk?.(k.slice(2), v || (b.getAttribute('role') === 'switch' ? on : v)).then((d) => { desk = d ?? desk; again() }); return true }
   if (k === 'real') { away(); return true }
+  if (k === 't:see') { away(); dispatchEvent(new CustomEvent('cortex:view', { detail: 'terminals' })); return true }
   if (k === 'try') { pushLocal({ type: 'reminder.try', tone: 'info', title: 'This is an alert', body: 'Real ones look and sound like this.' }); return true }
   if (k.startsWith('n:')) setPref(k.slice(2) as never, on); else if (k === 'allow') { void Promise.resolve(askDesktop()).then(again); return true }
   else if (k === 'clap') { void setClap(on).then((e) => { clapErr = e ?? ''; again() }); return true }
@@ -182,7 +207,7 @@ export function prefPicture(box: HTMLElement): void {
 export const prefDrawn = (box: HTMLElement): void => { picture(box) }
 export function prefChange(t: HTMLSelectElement, again: () => void): boolean { const k = t.dataset.water; if (!k) return false; setWater({ [k]: Number(t.value) }); again(); return true }
 const saveTools = (l: Tool[]) => setSetting({ tools: l.map((t) => ({ id: t.id, at: t.at })) })
-const reorder = (kind: string, ids: string[]) => { const by = (x: { id: string }) => ids.indexOf(x.id); if (kind === 'tools') saveTools(tools().sort((a, b) => by(a) - by(b))); else setSetting({ screens: spots(screenIds()).sort((a, b) => by(a) - by(b)) }) }
+const reorder = (kind: string, ids: string[]) => { const by = (x: { id: string }) => ids.indexOf(x.id); if (kind === 'deck') setSetting({ deck: { ...now().deck, views: deckSet().views.sort((a, b) => by(a) - by(b)) } }); else if (kind === 'tools') saveTools(tools().sort((a, b) => by(a) - by(b))); else setSetting({ screens: spots(screenIds()).sort((a, b) => by(a) - by(b)) }) }
 /** Rows are moved by their handle: drag it, or press the up and down arrows on it. */
 export function prefSort(box: HTMLElement, again: () => void): void {
   const ids = (l: HTMLElement) => [...l.querySelectorAll<HTMLElement>(':scope>[data-id]')].map((x) => x.dataset.id!)
@@ -203,7 +228,7 @@ export const FIND: [string, string, string][] = [
   ['Make Cortex yours', 'setup preset focus light usual start undo ready', 'start'], ['Names to get right when you speak', 'voice words speech names', 'desk'],
   ['Theme', 'colour color dark black graphite nebula ocean ember midnight', 'look'], ['Accent', 'colour color blue violet pink cyan silver', 'look'], ['Home screen', '3d lean interface', 'look'], ['Motion', 'animation reduced', 'look'],
   ['Open under the pointer', 'hover notch cursor', 'notch'], ['What goes where', 'notch icons tabs more teams brief ask talk bell claude ideas deskdive order hide', 'notch'], ['What is running', 'song timer music chip', 'notch'],
-  ['Hide the notch', 'slide away always', 'notch'], ['Side bar', 'navigation dock hide slide left right off', 'nav'], ['Round menu', 'right click space radial pie anywhere', 'nav'], ['Screens', 'order hide show office people 3d navigation', 'nav'], ['Also on screen', 'handles session list activity messages sync status hide', 'nav'], ['How an alert shows', 'sound chime glow desktop test try water drink reminder', 'alerts'],
+  ['Hide the notch', 'slide away always', 'notch'], ['Side bar', 'navigation dock hide slide left right off', 'nav'], ['Round menu', 'right click space radial pie anywhere', 'nav'], ['Screens', 'order hide show office people 3d navigation', 'nav'], ['Also on screen', 'handles activity messages sync status hide', 'nav'], ['Terminals', 'workspace map overview layouts tabs order board canvas panes side panel session list hover default open', 'deck'], ['Workspace board', 'tile size small map dots zoom scroll live text font selected text bar', 'deck'], ['Overview', 'robots screens size resting', 'deck'], ['Map', 'brain fold projects sessions', 'deck'], ['How an alert shows', 'sound chime glow desktop test try water drink reminder', 'alerts'],
   ['Ask from anywhere', 'shortcut notch sign island place', 'desk'], ['Shortcuts from any app', 'option key log reminder note idea terminals selected text select anywhere', 'desk'], ['Start at login', 'autostart', 'desk'], ['Live wallpaper', 'background brain battery', 'desk'], ['Open links in', 'browser safari chrome', 'desk'], ['Clap twice to talk', 'microphone voice', 'desk'],
   ['You', 'name company profile', 'you'], ['Connections', 'azure tfs token pat cadence agent os hub teams sign in connect', 'conn'], ['Projects', 'folder repository repos code', 'repos'], ['Team areas', 'module owner', 'areas'],
   ['Reviews', 'model automatic pull request rules review', 'ai'], ['Assistant', 'brief morning notes memory nudges', 'brain'], ['My team', 'alerts members people', 'alerts'], ['How much reaches you', 'notification alerts quiet all nothing', 'alerts'], ['Phone', 'mobile tailscale pair', 'phone'], ['Is everything running', 'health programs computer', 'pc'],

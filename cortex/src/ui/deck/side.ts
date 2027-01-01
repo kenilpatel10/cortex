@@ -23,14 +23,14 @@ function diffHtml(t: string): string {
 }
 
 /** The project beside its agents: what changed, its files with an editor, and search. */
-export function openSide(host: HTMLElement, o: { give(text: string): void; close(): void }): SidePanel {
+export function openSide(host: HTMLElement, o: { give(text: string): void; close(): void; count?(n: number): void }): SidePanel {
   let root = '', name = '', tab: Tab = (keep('dk.tab') as Tab) || 'changes', over = false, timer = 0, chg: Changes = {}, err = '', busy = false, say = '', msg = '', sure = '', q = '', inText = true, sq = 0
   let file: { path: string; how: 'edit' | 'new' | 'staged' | 'open'; dirty?: boolean; at?: number } | null = null, ed: { text(): string; stop(): void } | null = null
   const dirs = new Map<string, Row[]>(), openDirs = new Set<string>()
   const el = h('div', 'dks', `<header><div class="dkst" role="tablist"></div><button data-x title="Hide this panel">${li('x', 14)}</button></header><div class="dksb"></div>`); host.replaceChildren(el)
   const tabs = el.querySelector<HTMLElement>('.dkst')!, body = el.querySelector<HTMLElement>('.dksb')!
   const n = () => (chg.staged?.length ?? 0) + (chg.open?.length ?? 0)
-  const drawTabs = () => patch(tabs, ([['changes', 'Changes', 'commit'], ['files', 'Files', 'folder'], ['search', 'Search', 'search']] as [Tab, string, string][]).map(([k, t, i]) => `<button role="tab" data-t="${k}" aria-selected="${tab === k}">${li(i, 13)}${t}${k === 'changes' && n() ? `<em>${n()}</em>` : ''}</button>`).join(''))
+  const drawTabs = () => (o.count?.(n()), patch(tabs, ([['changes', 'Changes', 'commit'], ['files', 'Files', 'folder'], ['search', 'Search', 'search']] as [Tab, string, string][]).map(([k, t, i]) => `<button role="tab" data-t="${k}" aria-selected="${tab === k}">${li(i, 13)}${t}${k === 'changes' && n() ? `<em>${n()}</em>` : ''}</button>`).join('')))
   const shut = () => { ed?.stop(); ed = null; file = null }
   /** Leaving a file with unsaved typing asks once. */
   const leave = (go: () => void) => { if (file?.dirty && sure !== 'leave') { sure = 'leave'; flag('You have not saved this file. Press again to leave it as it was.'); return } sure = ''; shut(); go() }

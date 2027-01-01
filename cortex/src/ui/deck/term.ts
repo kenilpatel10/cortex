@@ -52,6 +52,10 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const onOver = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
   wrap.addEventListener('paste', onPaste, true); wrap.addEventListener('drop', onDrop); wrap.addEventListener('dragover', onOver)
   const free = grab(wrap, t)
+  // drawn larger or smaller (the board's zoom, a borrowed size), the terminal would take the pointer for another cell: the place is counted back to its own size first
+  type At = (e: { clientX: number; clientY: number }, el: HTMLElement, ...r: unknown[]) => unknown
+  const core = (t as unknown as { _core?: { _mouseService?: Record<string, At> } })._core?._mouseService
+  if (core) for (const k of ['getCoords', 'getMouseReportCoords']) { const f = core[k]?.bind(core); if (f) core[k] = (e, el, ...r) => { const b = el.getBoundingClientRect(), z = el.offsetWidth ? b.width / el.offsetWidth : 1; return f(Math.abs(z - 1) < 0.002 || !z ? e : { clientX: b.left + (e.clientX - b.left) / z, clientY: b.top + (e.clientY - b.top) / z }, el, ...r) } }
   const ro = new ResizeObserver(fit); ro.observe(host); void document.fonts?.ready.then(fit)
   return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); free(); line.off(id); t.dispose(); wrap.remove() } }
 }
