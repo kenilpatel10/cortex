@@ -7,12 +7,13 @@ import { ping } from '../ui/sound'
 import { ClapDetector } from './clap'
 
 /** Talk to Cortex. The microphone is open only while you talk (or all the time if you turn on "clap twice"). Audio stays in memory and is dropped after it is turned into text. */
-let worker: Worker | null = null, seq = 0; const wait = new Map<number, (r: { text?: string; error?: string }) => void>()
+let worker: Worker | null = null, seq = 0, idle = 0; const wait = new Map<number, (r: { text?: string; error?: string }) => void>()
+// The speech engine takes some 850 MB for as long as it is there, and one second to load. So it comes when you start to talk, and goes again when nobody has talked for a while
+const REST = 180000, rest = () => { clearTimeout(idle); idle = window.setTimeout(() => { if (wait.size) return rest(); worker?.terminate(); worker = null }, REST) }
 const call = (audio?: Float32Array) => new Promise<{ text?: string; error?: string }>((res) => {
-  if (!worker) { worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); worker.onmessage = (e) => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id) }; worker.onerror = (e) => { wait.forEach((f) => f({ error: e.message || 'The speech engine did not start.' })); wait.clear(); worker?.terminate(); worker = null } }
-  const id = ++seq; wait.set(id, res); worker.postMessage({ id, audio }, audio ? [audio.buffer] : [])
+  if (!worker) { worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); worker.onmessage = (e) => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id); rest() }; worker.onerror = (e) => { wait.forEach((f) => f({ error: e.message || 'The speech engine did not start.' })); wait.clear(); worker?.terminate(); worker = null } }
+  const id = ++seq; wait.set(id, res); rest(); worker.postMessage({ id, audio }, audio ? [audio.buffer] : [])
   // an engine that never answers must not leave "Working out what you said" on the screen for ever: give up, and start a fresh engine next time
-  if (audio) localStorage.setItem('cortex.talked', '1')
   if (audio) setTimeout(() => { if (!wait.has(id)) return; worker?.terminate(); worker = null; wait.forEach((f) => f({ error: 'The speech engine did not answer. Try again.' })); wait.clear() }, 40000)
 })
 export const transcribe = (audio?: Float32Array) => call(audio)
@@ -112,6 +113,4 @@ export function mountVoice(): void {
   document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest?.('[data-talk]')) void talk() }); addEventListener('cortex:talk', () => void talk()); addEventListener('cortex:say-screen', () => void sayScreen()); addEventListener('cortex:talk-screen', () => { void ping(0.6, 0); void toggleLive().then((w) => { if (w) desktop({ id: 'scr' + Date.now(), at: Date.now(), type: 'screen', tone: 'warn', title: 'Live control did not start', body: w }) }) }); mountEar()
   addEventListener('keydown', (e) => { const t = e.target as HTMLElement; if ((e.key === 'v' || e.key === 'V') && !e.metaKey && !e.ctrlKey && !e.altKey && !t.matches?.('input,textarea,select') && !t.isContentEditable && !document.querySelector('.ws.booted')) { e.preventDefault(); void talk() } })
   if (clapOn()) void setClap(true)
-  // loading the speech engine takes about 15 seconds: for someone who talks to Cortex it is loaded shortly after the app opens, so the first sentence is not kept waiting
-  if (localStorage.getItem('cortex.talked') === '1') setTimeout(() => { void call() }, 8000)
 }

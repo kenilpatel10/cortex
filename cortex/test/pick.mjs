@@ -30,5 +30,6 @@ for (const f of readdirSync('src').filter((x) => x.endsWith('.ts') && x !== 'mai
   for (const [v, page] of [['26.5', 'Accessibility'], ['27.2.1', 'Accessibility'], ['27.3', 'Override'], ['27.3.1', 'Override'], ['28.0', 'Override'], ['', 'Accessibility']]) is('where macOS ' + (v || 'unknown') + ' asks', allowHow(v).includes(page), true) }
 // Electron gives the clipboard as a promise: used as text at once, the menu never came up
 { const m = readFileSync('desktop/pick.cjs', 'utf8').split('\n').filter((l) => /clipboard\.(selection\??\.)?readText/.test(l)); is('the clipboard is read in one place, and waited for', m.length === 1 && /await \(kind/.test(m[0]), true) }
+{ const v = readFileSync('src/voice/voice.ts', 'utf8'); is('the speech engine is not loaded before you talk', /setTimeout\([^\n]*call\(\)/.test(v.slice(v.indexOf('export function mountVoice'))), false); is('and it is let go when nobody talks', /worker\?\.terminate\(\); worker = null \}, REST\)/.test(v), true) }
 is('the app lifts the limit of six connections, or typing waits for ever', /^app\.commandLine\.appendSwitch\('ignore-connections-limit', '127\.0\.0\.1'\)/m.test(readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8')), true)
 console.log(`pick: ${n - bad} of ${n} passed`); process.exit(bad ? 1 : 0)
