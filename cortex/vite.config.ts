@@ -6,5 +6,5 @@ export default defineConfig({
   server: { port: 5180, proxy: { '/api': 'http://127.0.0.1:4318' } },
   worker: { format: 'es' },
   optimizeDeps: { exclude: ['@huggingface/transformers', 'onnxruntime-web'] },
-  build: { target: 'es2022', chunkSizeWarningLimit: 700, rollupOptions: { input: ['index.html', 'phone.html', 'quick.html', 'wall.html'], output: { manualChunks: { three: ['three'], gsap: ['gsap'] } } } },
+  build: { target: 'es2022', chunkSizeWarningLimit: 700, rollupOptions: { input: ['index.html', 'phone.html', 'quick.html', 'pick.html', 'wall.html'], output: { manualChunks: { three: ['three'], gsap: ['gsap'] } } } },
 })

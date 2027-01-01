@@ -1,3 +1,4 @@
+import { shows } from '../core/hand'
 import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { teamsSend } from '../ui/quicksend'
@@ -80,6 +81,7 @@ register({
         ${hist ? `<section><h4>${li('activity', 13)}Activity</h4><ul class="tgact">${hist}</ul></section>` : ''}</div>
         <div class="tgmain">${d === undefined ? pload('Reading the ticket…', 'md', { fill: true }) : d === 'err' ? '<p class="tgn">Could not read this ticket from TFS.</p>' : (sec('Description', it!.description) + sec('Steps to reproduce', it!.repro) + sec('Acceptance criteria', it!.accept) + sec('System info', it!.sysinfo)) || '<p class="tgn">This ticket has no description.</p>'}<section><h4>${li('message', 13)}Comments${talk.length ? ` (${talk.length})` : ''}</h4>${commentBox(x.id)}${talk.length ? `<ul class="tktalk">${talk.join('')}</ul>` : ''}</section></div></div></div>`
     }
+    const noSeen = shows(() => (sel ? { k: 'ticket', id: sel, name: myItems().find((x) => x.id === sel)?.title } : null))
     const draw = () => {
       const items = myItems(), err = myItemsError()
       if (!items.length) { patch(el, `<header class="tgtop"><h2>Tickets</h2></header><p class="tgn">${esc(err ?? (mineLoaded() ? 'Nothing is assigned to you in TFS right now.' : 'Loading your work items from TFS…'))}</p>`); return }
@@ -119,6 +121,6 @@ register({
     const off = onTriage(() => { if (!gone) draw() }), offS = store.on('org', () => { const b = basis(); if (b !== based) { based = b; queued.clear() } void pump() })
     const offA = onAos(() => { if (!gone) draw() }); void loadAos(); const aosT = window.setInterval(() => void loadAos(), 60000)
     draw(); void loadMine().then(() => { draw(); if (sel) void loadDetail(sel); void pump() })
-    return { unmount() { gone = true; removeEventListener('keydown', keys); removeEventListener('cortex:ticket', onTk); off(); offS?.(); offA(); clearInterval(aosT); el.remove() } }
+    return { unmount() { noSeen(); gone = true; removeEventListener('keydown', keys); removeEventListener('cortex:ticket', onTk); off(); offS?.(); offA(); clearInterval(aosT); el.remove() } }
   },
 })

@@ -1,3 +1,4 @@
+import { openNow } from '../core/hand'
 import { pload } from './pload'
 import { patch } from './patch'
 import { onEvent } from '../core/events'
@@ -296,17 +297,20 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
   if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text }, en); log = log.slice(-24); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
   // work, not a question: a ticket, a branch, a server, a Claude terminal. The AI reads the sentence; what it plans is shown as a card that starts by itself unless you stop it
   const wk = rt.to === 'work' && rt.forced ? rt.text : undefined
-  if (rt.to === 'work') {
+  // going somewhere, or a plain reminder or note: at once, no AI. All else is thought about
+  const AT_ONCE = ['remember', 'remind', 'forgetall', 'go', 'workspace', 'open'], think = rt.to === 'think' && hasCap('claude') && !AT_ONCE.includes(answer(o, text, store.get('activity')).kind)
+  if (rt.to === 'work' || think) {
     const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text }, entry); log = log.slice(-24)
     const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, said) }; paint()
     const pr = [...said.matchAll(/\b(\d{3,7})\b/g)].map((x) => o.prs.find((p) => p.id === x[1])).find(Boolean), shown = document.querySelector<HTMLElement>('.drawer.open [data-aosadd], .tgp [data-aosadd]')?.dataset.aosadd
     const offStep = onEvent('agent', (m) => { let e: { from?: string; step?: string } = {}; try { e = JSON.parse(m.data) } catch { return } if (e.from === 'desk' && e.step && busy === mine && (entry.a as { pending?: boolean } | undefined)?.pending) { entry.a = { kind: 'text', text: e.step, pending: true }; paint() } })
-    const r = await planJob(said, { spoken, auto: !o2.wait && autoSend(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
+    const r = await planJob(said, { spoken, auto: !o2.wait && autoSend(), ...(think ? { reason: true } : {}), open: openNow(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
     offStep(); clearInterval(mine.timer); busy = null; const k = log.indexOf(entry); seen = k < 0 ? log.length : k
     if (r.show) dispatchEvent(new CustomEvent('cortex:terminal', { detail: r.show }))
     if (r.why === 'stopped') { entry.a = { kind: 'text', text: 'Stopped. Nothing was started.' }; return paint() }
+    if (think && !r.ok && /^The AI did not answer/.test(r.why ?? '')) { const byData = answer(o, text, store.get('activity')); if (!(byData.kind === 'text' && byData.unknown)) { entry.a = byData; return paint() } } // no AI just now: what the fixed rules know
     if (r.none && !wk) { log.splice(Math.max(0, k - 1), 2); return ask('/ask ' + text) }
-    entry.a = r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: [r.job.id] } : { kind: 'text', text: r.say ?? r.why ?? 'That is not something I can start. Say which ticket, branch or project.' }
+    entry.a = r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: r.say ?? r.why ?? 'That is not something I can start. Say which ticket, branch or project.' }
     return paint()
   }
   if (rt.to === 'planday') text = STARTERS[2]!.q // "plan my day" is a request, not a task called "my day"

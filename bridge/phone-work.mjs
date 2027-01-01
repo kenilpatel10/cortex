@@ -209,8 +209,8 @@ const list = async () => (await D.jobsState()).jobs.filter((j) => j.by !== 'butt
 const VERB = /^(?:pl(?:ease|s|z)\s+)?(tell|ask|aks|message|mesage|msg|ping|remind|inform|notify)\s+(.+)$/i
 /** "tell jay the build is red": a message is only made when the name can be one direct chat. It always waits for your press on the phone. */
 async function message(text) {
-  const m = VERB.exec(text); if (!m || /^(me|us|him|her|them|everyone|it|claude)\b/i.test(m[2])) return null
-  const chats = (D.chats() || []).filter((c) => c.direct && !String(c.id).startsWith('n:')), words = m[2].split(/\s+/), low = (x) => x.toLowerCase()
+  const m = VERB.exec(text); if (!m || /\b(this|these|those|above|same|copied|link)\b|\b(?:about|send|share|with|on) (?:that|it)\b|\bthat[.!]*$/i.test(text) || /\b(and|then|also|both|plus)\b|&/i.test(text) || /^(me|us|him|her|them|everyone|it|claude)\b/i.test(m[2])) return null
+  const chats = (D.chats() || []).filter((c) => /@unq\.gbl/.test(c.id)), words = m[2].split(/\s+/), low = (x) => x.toLowerCase()
   const two = chats.filter((c) => low(c.name) === low(words.slice(0, 2).join(' '))), one = two.length ? two : chats.filter((c) => low(c.name).split(/\s+/)[0] === low(words[0]))
   if (!one.length) return null
   if (one.length > 1) return { ok: true, say: `Which ${words[0]}? I know ${one.slice(0, 5).map((c) => c.name).join(', ')}. Say the full name.` }

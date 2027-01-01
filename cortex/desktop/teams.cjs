@@ -21,7 +21,15 @@ const inject = () => { if (!atTeams()) return; try { win.webContents.executeJava
 async function run(c) {
   if (!atTeams()) return { ok: false, why: 'notab' }
   if (c.type === 'open') { win.show(); win.focus() }
-  const n = ++n0; return new Promise((done) => { waits.set(n, done); setTimeout(() => { if (waits.delete(n)) done({ ok: false, why: 'reload' }) }, 40000); win.webContents.send('teams:do', n, { type: c.type, id: c.id, name: c.name, text: c.text }) })
+  let r = await hand(c); if (r.why !== 'notlisted') return r
+  // not in the list: nothing was typed yet. Go to the chat by its own address, and do it there
+  try { await win.loadURL(new URL(win.webContents.getURL()).origin + '/l/chat/' + encodeURIComponent(c.id) + '/conversations') } catch { /* Teams moves on to its own page while loading: that counts as an error here */ }
+  // tried again only while the page has no script yet ('reload': nothing was done). No answer in time is 'unsure', and is never sent a second time
+  for (let i = 0; i < 30; i++) { await sleep(500); if (!atTeams()) continue; r = await hand({ ...c, here: true }); if (r.why !== 'reload') return r }
+  return { ok: false, why: 'notfound' }
+}
+const hand = (c) => {
+  const n = ++n0; return new Promise((done) => { waits.set(n, done); setTimeout(() => { if (waits.delete(n)) done({ ok: false, why: c.type === 'send' ? 'unsure' : 'slow' }) }, 75000); win.webContents.send('teams:do', n, { type: c.type, id: c.id, name: c.name, text: c.text, here: c.here === true }) })
 }
 async function loop() {
   if (looping) return; looping = true

@@ -1,3 +1,4 @@
+import { shows } from '../core/hand'
 import { shownToo } from '../core/places'
 import '../ui/deck/deck.css'
 import { esc, h } from '../ui/dom'
@@ -8,6 +9,7 @@ import { reserveKeys } from '../ui/keys'
 import { register } from './registry'
 import { get, openLine, post, type Msg, type Sess } from '../ui/deck/line'
 import { openTerm, type Term } from '../ui/deck/term'
+import { picking } from '../ui/deck/pick'
 import { openChat, type Chat } from '../ui/deck/chat'
 import { openSide, type SidePanel } from '../ui/deck/side'
 import { doing, gist, tidy } from '../ui/deck/gist'
@@ -23,7 +25,9 @@ import { alike, arrange, drop, FLIP, ids, KINDS, offers, only, place, put, ratio
  *   Map     a canvas of every project with its terminals around it; a click opens the terminal live beside it
  *   Also    Overview (every session's screen at once), a new agent or shell, one task for several agents, typing to all panes at once
  */
-let wanted = ''
+let wanted = '', wantPut: { id: string; text: string } | null = null
+/** Text from another app, for the message box of a session. */
+addEventListener('cortex:put', ((e: CustomEvent<{ id: string; text: string }>) => { wantPut = e.detail; dispatchEvent(new CustomEvent('cortex:terminal', { detail: e.detail.id })) }) as EventListener)
 addEventListener('cortex:terminal', ((e: CustomEvent<string>) => { wanted = e.detail || ''; dispatchEvent(new CustomEvent('cortex:view', { detail: 'terminals' })) }) as EventListener)
 const full = (id: string) => (/^tile-/.test(id) ? 'hm:' + id : id)
 const keep = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k) ?? ''; localStorage.setItem(k, v) } catch { /* private mode */ } return '' }
@@ -77,7 +81,7 @@ register({
       if (!j.sessions) { err = j.error ?? 'The sessions could not be read.'; drawBar(); drawRail(); return }
       err = ''; list = j.sessions; engine = !!j.engine; app = !!j.app; canStart = !!j.canStart
       if (engine && (list.length || loaded)) { const t0 = tree; for (const id of open()) if (!sess(id)) { tree = drop(tree, id); if (max === id) max = '' } if (t0 !== tree) store() }
-      if (wanted) { const w = full(wanted); wanted = ''; view = 'work'; show(w) } else if (!loaded && !tree) { const f = [...list].filter((s) => s.kind === 'agent').sort((a, b) => RANK[look(a)] - RANK[look(b)] || b.since - a.since)[0]; if (f) { tree = { id: f.id }; cur = f.id } }
+      if (wanted) { const w = full(wanted); wanted = ''; view = 'work'; show(w); givePut() } else if (!loaded && !tree) { const f = [...list].filter((s) => s.kind === 'agent').sort((a, b) => RANK[look(a)] - RANK[look(b)] || b.since - a.since)[0]; if (f) { tree = { id: f.id }; cur = f.id } }
       const first = !loaded; loaded = true; if (dock && !sess(dock)) undock(); if (!open().includes(cur) && cur !== dock) cur = open()[0] ?? ''; drawBar(); drawRail(); drawTop(); lay(); if (view === 'map') { map?.draw(); if (first && !dock) map?.fit() } if (view === 'all') paintAll(); for (const s of list) if (look(s) === 'need' && panes.has(s.id)) void question(s.id)
     }
 
@@ -319,7 +323,21 @@ register({
     const onSubmit = (e: SubmitEvent) => { const f = e.target as HTMLFormElement; if (f.closest('.dkp,.dkside')) return; e.preventDefault(); if (f.classList.contains('dkform')) { void submit(f); return } const id = menu.dataset.s!, d = new FormData(f); if (f.dataset.f === 'lay') { const n = String(d.get('name') ?? '').trim(), o = saved.find((x) => x.name.toLowerCase() === n.toLowerCase()); if (!n || !tree) return; if (o) o.tree = tree; else saved.push({ name: n, tree }); keepSaved(); f.reset(); drawGal(); say(o ? `“${n}” was updated.` : `“${n}” was saved.`); return } menu.hidden = true; if (f.dataset.f === 'name') void act(id, 'rename', { name: d.get('name') }, 'Renamed.'); else { const op = (e.submitter as HTMLElement | null)?.dataset.o ?? 'connect'; void act(id, op, { to: d.get('to') }, op === 'connect' ? 'Its finished replies now go there.' : 'Its replies no longer go there.') } }
     const onInput = (e: Event) => { const t = e.target as HTMLInputElement; if (t.closest('.dkq')) { query = t.value.trim(); drawRail(); if (view === 'all') paintAll(); if (view === 'map') map?.draw() } else if (t.closest('.dksw')) { pi = 0; drawPick() } else if (t.closest('.dkfind')) panes.get(t.closest<HTMLElement>('.dkp')!.dataset.p!)?.term?.find(t.value) }
     const onChange = (e: Event) => { const t = e.target as HTMLSelectElement, f = t.closest<HTMLFormElement>('.dkform'); if (t.dataset.r) { setRules({ [t.dataset.r]: (e.target as HTMLInputElement).checked }); drawGal(); return } if (f && /^(folder|agent)$/.test(t.name)) past(f); if (f) brief(f) }
+    const putIn = (id: string, t: string) => { if (!panes.has(id)) show(id, open().length ? 'r' : undefined); const p = panes.get(id); if (p?.chat) p.chat.put(t); else { line.write(id, t, true); focus(id); p?.term?.focus() } say('Added to the message box. Nothing is sent yet.') }
+    const givePut = () => { const p = wantPut; wantPut = null; if (p) window.setTimeout(() => { if (!gone) putIn(p.id, p.text) }, 500) }
+    /** What you can do with text you select in a pane. */
+    const asSrc = (s: Sess) => ({ id: s.id, name: s.name, agent: s.kind === 'agent', cwd: s.cwd })
+    const sel = picking(el, {
+      src: (id) => { const s = sess(id); return s ? asSrc(s) : null }, text: (id) => panes.get(id)?.term?.text() ?? '', agents: () => list.filter((s) => s.kind === 'agent' && !s.asleep && s.live !== false).map(asSrc),
+      put: (id, t) => putIn(id, t),
+      folders: async () => (await getOpts())?.folders ?? [],
+      start: async (d) => { const r = await post<{ id?: string }>('/start', { kind: 'agent', agent: keep('dk.agent') || 'claude', mode: '', model: '', ...d }); if (!r.id) return r.error ?? 'It could not be started.'; await load(); show(r.id, open().length ? 'r' : undefined); return '' },
+      back: () => { if (cur && (view === 'work' || dock)) focus(cur) },
+    })
+    // the shortcut for selected text asks the page; a terminal's selection is not one the browser knows
+    ;(window as unknown as { cortexPicked?: () => string }).cortexPicked = () => panes.get(cur)?.term?.text() ?? ''
     const onKey = (e: KeyboardEvent) => {
+      if (sel.key(e)) return
       if (gone || el.offsetParent === null && !el.isConnected) return; const t = e.target as HTMLElement, mod = MAC ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey, k = e.key.toLowerCase(), done = () => { e.preventDefault(); e.stopPropagation() }
       if (!modal.hidden) { if (e.key === 'Escape') { done(); shutModal() } else if (modal.querySelector('.dksw')) { if (k === 'arrowdown' || k === 'arrowup') { done(); pi += k === 'arrowdown' ? 1 : -1; drawPick() } else if (k === 'enter') { done(); const x = picks()[pi]; if (x) take(x.id) } } else if (k === 'enter' && e.metaKey) { done(); modal.querySelector('form')?.requestSubmit() } return }
       if (e.key === 'Escape' && view !== 'work' && menu.hidden && !t.closest?.('.dkp,.dkq,.dkside')) { done(); if (dock) { undock(); return } goWork(); drawTop(); if (cur) focus(cur); return }
@@ -342,12 +360,13 @@ register({
     const onDrop = (e: DragEvent) => { if (!drag) return; const id = drag, w = to; onDragEnd(); if (!w || w.id === id || !work.contains(e.target as HTMLElement)) return; e.preventDefault(); max = ''; if (!tree || !w.id) tree = { id }; else if (w.side === 'c') tree = open().includes(id) ? swap(tree, id, w.id) : swapOut(tree, w.id, id); else tree = put(tree, id, w.id, w.side); tree = roomy(tree, W(), H(), lr.across); cur = id; store(); lay(); drawRail(); drawTop(); focus(id) }
     const onDragEnd = () => { drag = ''; to = null; dz.hidden = true; el.classList.remove('drag') }
     $('.dkgrip').addEventListener('pointerdown', (e) => { const g = e.currentTarget as HTMLElement; e.preventDefault(); g.setPointerCapture(e.pointerId); const mv = (q: PointerEvent) => { const w = Math.max(280, Math.min(el.clientWidth * 0.62, el.getBoundingClientRect().right - q.clientX)); sideEl.style.width = w + 'px'; keep('dk.sidew', String(Math.round(w))) }; g.addEventListener('pointermove', mv); g.addEventListener('pointerup', () => g.removeEventListener('pointermove', mv), { once: true }) })
-    const onWant = () => { if (wanted) { const w = full(wanted); wanted = ''; show(w) } }
+    const onWant = () => { if (wanted) { const w = full(wanted); wanted = ''; show(w); givePut() } }
     el.addEventListener('click', onClick); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput); el.addEventListener('change', onChange); addEventListener('keydown', onKey, true); addEventListener('cortex:terminal', onWant); el.addEventListener('dragstart', onDragStart); el.addEventListener('dragover', onDragOver); el.addEventListener('drop', onDrop); el.addEventListener('dragend', onDragEnd)
     rail.addEventListener('dblclick', (e) => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) popup(r, r.dataset.s!) })
     const ro = new ResizeObserver(() => { if (!gone) lay() }); ro.observe(work); const sw = Number(keep('dk.sidew')); if (sw) sideEl.style.width = sw + 'px'
     const free = reserveKeys(['n']); if (view !== 'work') paintView(); drawRail(); drawTop(); if (keep('dk.side')) sideShow(true); void load(); let n = 0
     const timer = window.setInterval(() => { if (document.visibilityState !== 'visible') return; n++; if (n % 2 === 0) { void load(); if (n % 4 === 0 || n === 2) void listen() } else if (view === 'all') void drawAll(); else if (view === 'lay') drawGal(); else if (view === 'map') void loadMap() }, 2000)
-    return { unmount() { gone = true; clearInterval(timer); clearTimeout(later); clearTimeout(tt); ro.disconnect(); free(); panes.forEach((p) => { p.term?.stop(); p.chat?.stop() }); side?.stop(); map?.stop(); line.stop(); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); el.remove() } }
+    const noSeen = shows(() => { const s = list.find((x) => x.id === cur); return s ? { k: 'terminal', id: s.id, name: s.name } : null })
+    return { unmount() { noSeen(); sel.stop(); delete (window as unknown as { cortexPicked?: unknown }).cortexPicked; gone = true; clearInterval(timer); clearTimeout(later); clearTimeout(tt); ro.disconnect(); free(); panes.forEach((p) => { p.term?.stop(); p.chat?.stop() }); side?.stop(); map?.stop(); line.stop(); removeEventListener('keydown', onKey, true); removeEventListener('cortex:terminal', onWant); el.remove() } }
   },
 })

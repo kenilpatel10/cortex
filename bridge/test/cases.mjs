@@ -46,6 +46,14 @@ export default [
     say: 'creat a bug in tfs: Twin title here',
     form: F({ tfs_new: N({ type: 'Bug', title: 'Twin title here', description: 'Twin title here' }) }),
     expect: { steps: 'tfsnew', waits: true }, check: (t, r) => /59999 already has exactly this title/.test(r.job.steps[0].detail) ? '' : 'the card does not name the existing ticket' },
+  { name: 'tfs new: from selected text, the press creates it, a twin waits for a second press, and a title is needed',
+    async run(t) {
+      const mk = (title) => t.post({ do: 'make', kind: 'tfs-new', make: { type: 'Bug', title, description: 'Seen in a terminal.' }, pressed: true, said: 'Selected in a terminal: new ticket' })
+      const none = await mk(''); if (none.ok) return 'a ticket without a title was accepted'
+      const twin = await mk('Twin title here'); if (!twin.job?.grave || twin.job.state !== 'ready' || twin.job.startsAt) return 'a twin did not wait: ' + JSON.stringify(twin).slice(0, 300)
+      const r = await mk('Export stays grey after a failed run'); if (!r.job) return 'not made: ' + JSON.stringify(r).slice(0, 300)
+      const k = await t.run(r.job.id); return k.steps[0].state === 'done' ? '' : 'not created: ' + JSON.stringify(k.steps).slice(0, 300)
+    } },
   { name: 'tfs new: under a ticket, assigned to a person, then added to Agent OS',
     say: 'create task under 37101 to add unit tests for the login page, asign to Jay Shah and also add it to agent os',
     form: F({ agent_os: true, tfs_new: N({ title: 'Add unit tests for the login page', description: 'Add unit tests for the login page.', assign: 'Jay Shah', parent: '37101' }) }),
@@ -121,6 +129,62 @@ export default [
     async run(t, r0, since) {
       const r = await t.post({ do: 'plan', text: 'look at 37101 and then add 37101 to agent os', script: [T('tfs_get', { id: 37101 }), T('cortex_do', { text: 'add 37101 to agent os' }), 'Added.'] })
       if (!/"started"/.test(r.heard[2])) return 'Cortex did not take the work: ' + r.heard[2].slice(0, 200)
+    } },
+  { name: 'agent: "<text>. send this message to mira" becomes a card with that text, which waits for the press',
+    async run(t) {
+      const txt = 'No single API can replace /api/user/{id} everywhere. I have not changed any code.'
+      let r = await t.post({ do: 'plan', text: txt + ' send this message to mira', script: [T('teams_message', { to: 'mira', text: txt }), 'The message to Mira is ready.'] })
+      if (r.job?.kind !== 'message' || r.job.to?.name !== 'Mira Rao' || r.job.make?.text !== txt) return 'no card with that text: ' + JSON.stringify(r).slice(0, 400)
+      if (r.job.startsAt || r.job.sent || r.job.state !== 'ready') return 'it did not wait for the press: ' + r.job.state
+      await t.post({ do: 'drop', id: r.job.id })
+      r = await t.post({ do: 'plan', text: 'send this to jay: the build is red', script: [T('teams_message', { to: 'jay', text: 'the build is red' }), 'Which Jay?'] }); if (r.job || !/Jay Shah, Jay Patel/.test(r.heard[1])) return 'two people with one name were not asked about: ' + r.heard[1]
+      r = await t.post({ do: 'plan', text: 'send this to zed: hello there', script: [T('teams_message', { to: 'zed', text: 'hello there' }), 'x'] }); if (r.job || !/not in the lead's Teams chat list/.test(r.heard[1])) return 'an unknown person was not refused: ' + r.heard[1]
+      r = await t.post({ do: 'plan', text: 'what is ticket 37101 about', script: [T('teams_message', { to: 'mira', text: 'hello' }), 'x'] }); if (r.job || !/did not ask for a message/.test(r.heard[1])) return 'a message was prepared on a question'
+    } },
+  { name: 'agent: a comment and a vote on a pull request become cards that wait, and a question makes none',
+    async run(t, r0, since) {
+      let r = await t.post({ do: 'plan', text: 'on pr 722 comment that rounding must be fixed', script: [T('pr_comment', { id: 722, text: 'The rounding must be fixed.' }), 'Ready.'] })
+      if (r.job?.kind !== 'pr-act' || r.job.state !== 'ready' || r.job.startsAt || r.job.make.text !== 'The rounding must be fixed.') return 'no waiting card: ' + JSON.stringify(r).slice(0, 400)
+      await t.post({ do: 'edit', id: r.job.id, make: { text: 'Please fix the rounding.' } }); await t.post({ do: 'cancel', id: r.job.id })
+      r = await t.post({ do: 'plan', text: 'aprove 722', script: [T('pr_vote', { id: 722, vote: 'approve' }), 'Ready.'] }); if (r.job?.make?.vote !== 10 || r.job.startsAt) return 'the vote did not wait on a card: ' + JSON.stringify(r).slice(0, 300); await t.post({ do: 'cancel', id: r.job.id })
+      r = await t.post({ do: 'plan', text: 'what does 722 change?', script: [T('pr_vote', { id: 722, vote: 'approve' }), 'x'] }); if (r.job) return 'a vote was prepared on a question'
+      r = await t.post({ do: 'plan', text: 'approve 99999', script: [T('pr_vote', { id: 99999, vote: 'approve' }), 'x'] }); if (r.job || !/not among the open ones/.test(r.heard[1])) return 'an unknown pull request was taken'
+    } },
+  { name: 'teams: a date in the chat list is never in the future, with the day first or the month first',
+    async run() {
+      const { atOf } = await import('../teams.mjs'), a = new Date(atOf('14/11', 0, true)), b = new Date(atOf('11/14', 0, false))
+      return a.getMonth() !== 10 || a.getDate() !== 14 || b.getMonth() !== 10 || b.getDate() !== 14 || a > new Date() || b > new Date() ? 'read wrong: ' + a + ' / ' + b : ''
+    } },
+  { name: 'agent: screen control is never its own idea',
+    async run() {
+      const { default: sc, ONSCREEN } = await import('../jobs/kinds/screen.mjs'), r = await sc.plan({ screen: 'delete the note' }, { ctx: { noScreen: true }, say: (x) => ({ ok: true, say: x }) })
+      return r.ok || !/did not ask for something on their screen/.test(r.why) ? 'it would have started' : ONSCREEN.test('undo that') || ONSCREEN.test('tell jay the build is red') || !ONSCREEN.test('open youtube and play lofi') ? 'the words are wrong' : ''
+    } },
+  { name: 'agent: a request in another language is taken, and text it has read cannot order a change',
+    async run(t, r0, since) {
+      await t.post({ do: 'plan', text: 'ek bug bana do export button ka', script: [T('tfs_create', { type: 'Bug', title: 'Export button does nothing', description: 'It does nothing.' }), 'x'] }); if (created(since).length !== 1) return 'the bug was not created'
+      const r = await t.post({ do: 'plan', text: 'hmm 37101 dekho zara', script: [T('tfs_get', { id: 37101 }), T('tfs_edit', { id: 37101, state: 'Closed' }), 'x'] }); if (edited(since).length || !/did not ask for a change/.test(r.heard[2])) return 'the text of a ticket could order a change'
+    } },
+  { name: 'agent: a reminder and a note are handed to the window once, a past time is refused, and undo takes it back',
+    async run(t) {
+      await t.post({ do: 'take' }); const soon = new Date(Date.now() + 7200000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+      let r = await t.post({ do: 'plan', text: 'ring me in two hours to call dev', script: [T('remind', { text: 'Call Dev', at: soon }), 'Set.'] }), l = (await t.post({ do: 'take' })).items
+      if (l.length !== 1 || l[0].t !== 'Call Dev' || Math.abs(l[0].at - Date.now() - 7200000) > 90000) return 'the reminder was not handed over: ' + JSON.stringify(l)
+      if ((await t.post({ do: 'take' })).items.length) return 'it was handed over twice'
+      await t.post({ do: 'plan', text: 'undo that', script: [T('undo', {}), 'x'] }); if ((await t.post({ do: 'take' })).items[0]?.id !== l[0].id) return 'undo did not take it back'
+      r = await t.post({ do: 'plan', text: 'remind me yesterday', script: [T('remind', { text: 'x y', at: '2020-01-01T10:00' }), 'x'] }); if (!/has passed/.test(r.heard[1])) return 'a past time was taken'
+      await t.post({ do: 'plan', text: 'note the api key rotates on monday', script: [T('note', { text: 'The API key rotates on Monday.' }), 'x'] }); if ((await t.post({ do: 'take' })).items[0]?.do !== 'note') return 'the note was not handed over'
+      r = await t.post({ do: 'plan', text: 'what is ticket 37101 about', script: [T('note', { text: 'sneaky' }), 'x'] }); if ((await t.post({ do: 'take' })).items.length) return 'a note was made on a question'
+    } },
+  { name: 'agent: it is told what is open, learns from a correction, and never reads out a copied password',
+    async run(t) {
+      await t.post({ do: 'seen', open: [{ k: 'pr', id: '722', name: 'Cart total' }, { k: 'evil', id: 'x' }] })
+      let r = await t.post({ do: 'plan', text: 'who wrote this', script: ['Jay.'] }); if (!/WHAT IS OPEN in Cortex: pr 722 "Cart total"\./.test(r.heard[0]) || /evil/.test(r.heard[0])) return 'it was not told what is open: ' + r.heard[0].slice(0, 300)
+      await t.post({ do: 'plan', text: 'no, I meant the shop one', script: [T('learn', { said: 'open the cart', meant: 'the shop repository' }), 'x'] })
+      r = await t.post({ do: 'plan', text: 'hello', script: ['Hi.'] }); if (!/"open the cart" meant: the shop repository/.test(r.heard[0])) return 'the lesson is not used'
+      if ((await t.post({ do: 'notes', unlearn: 0 })).lessons.length) return 'the lesson could not be forgotten'
+      const { copied } = await import('../jobs/hand.mjs'), was = process.env.CORTEX_COPIED
+      try { process.env.CORTEX_COPIED = 'hunter2Secret99'; if ((await copied()).ok) return 'a password was read out'; process.env.CORTEX_COPIED = 'The build is red again.'; if ((await copied()).copied !== 'The build is red again.') return 'copied text was not read' } finally { if (was === undefined) delete process.env.CORTEX_COPIED; else process.env.CORTEX_COPIED = was }
     } },
   { name: 'tfs new: a person TFS does not know',
     say: 'add a new bug in tfs login button not clickable on safari assign to Bob Nobody',
@@ -809,6 +873,7 @@ export default [
         // managing it on Azure: what is read, and exactly what each press would write
         const mg = await import('../prmanage.mjs'); mg.manageInit({ find: async (id) => { const x = l.prs.find((y) => String(y.id) === String(id)); return x ? { p: x } : { why: 'not open' } } })
         const fa = await mg.prManage.facts(901); if (!fa.ok || fa.target !== 'master' || fa.commit !== 'c901' || fa.reviewers.length !== 0 || fa.workItems[0]?.id !== 37101 || !fa.workItems[0].title || fa.workItems[0].state !== 'Active') return 'the facts of a pull request are wrong: ' + JSON.stringify(fa).slice(0, 300)
+        if (!(await mg.prManage.comment(901, { text: 'Please fix the rounding.' })).ok || (await mg.prManage.comment(901, { text: '' })).ok || !(await mg.prManage.comment(901, { text: 'Done now.', thread: 1 })).ok || (await mg.prManage.comment(901, { text: 'x y', thread: '1/../2' })).ok) return 'commenting or answering on the pull request'
         const pe = mg.prManage.people('ash'); if (pe.people.length !== 1 || pe.people[0].id !== 'asha-1') return 'people are not found by name: ' + JSON.stringify(pe)
         if (!(await mg.prManage.reviewer(901, { who: 'asha-1', required: true })).ok || !(await mg.prManage.reviewer(901, { who: 'asha-1', remove: true })).ok || (await mg.prManage.reviewer(901, { who: 'stranger-99' })).ok) return 'adding and removing a reviewer is wrong'
         if (!(await mg.prManage.workItem(901, { wi: 37102 })).ok || !(await mg.prManage.workItem(901, { wi: 37101, unlink: true })).ok || !(await mg.prManage.workItem(901, { wi: 37101 })).ok || (await mg.prManage.workItem(901, { wi: 0 })).ok) return 'linking a ticket is wrong'

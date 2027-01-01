@@ -194,6 +194,24 @@ func act(_ j: [String: Any]) -> [String: Any] {
   return ["ok": true]
 }
 
+// ---- what you selected ----
+/** The text selected in the app you are in. The app is asked first (as a screen reader would); only when it does not say, Command+C is pressed once and everything that was on the clipboard is put back. Never from a password field. */
+func picked() -> [String: Any] {
+  guard AXIsProcessTrusted() else { return ["ok": false, "perm": true, "why": "Accessibility is off"] }
+  let app = frontApp().flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? ""
+  if let e = axe(wide, kAXFocusedUIElementAttribute as String) {
+    if axs(e, kAXRoleAttribute as String) == "AXSecureTextField" || axs(e, kAXSubroleAttribute as String) == "AXSecureTextField" { return ["ok": true, "text": "", "app": app, "secure": true] }
+    let t = axs(e, kAXSelectedTextAttribute as String); if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ["ok": true, "text": String(t.prefix(40000)), "app": app] }
+  }
+  // the shortcut's own keys may still be down: wait for them, or the app would get Command+Option+C
+  for _ in 0..<80 { if CGEventSource.flagsState(.hidSystemState).intersection([.maskAlternate, .maskShift, .maskControl, .maskCommand]).isEmpty { break }; nap(10) }
+  let pb = NSPasteboard.general, had = (pb.pasteboardItems ?? []).map { i -> NSPasteboardItem in let c = NSPasteboardItem(); for t in i.types { if let d = i.data(forType: t) { c.setData(d, forType: t) } }; return c }, n = pb.changeCount
+  key(8, .maskCommand); for _ in 0..<50 { if pb.changeCount != n { break }; nap(12) }
+  if pb.changeCount == n { return ["ok": true, "text": "", "app": app] }
+  nap(30); let t = pb.string(forType: .string) ?? ""; pb.clearContents(); if !had.isEmpty { pb.writeObjects(had) }
+  return ["ok": true, "text": String(t.prefix(40000)), "app": app]
+}
+
 @main struct Hands {
   static func main() {
     setvbuf(stdout, nil, _IONBF, 0)
@@ -205,6 +223,7 @@ func act(_ j: [String: Any]) -> [String: Any] {
       case "act": o = act(j)
       case "idle": o = ["ok": true, "idle": idle()]
       case "at": o = at(j)
+      case "picked": o = picked()
       case "perm": o = ["ok": true, "screen": CGPreflightScreenCaptureAccess(), "hands": AXIsProcessTrusted() || CGPreflightPostEventAccess()]
       default: o = ["ok": false, "why": "unknown request"]
       }

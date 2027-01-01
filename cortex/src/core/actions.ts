@@ -14,7 +14,7 @@ export const sendToTerminal = (tile: string, text: string) => post('/api/send', 
 export const spawnAgent = (a: { repo: string; agent: string; name: string; prompt: string }) => post('/api/agent', a)
 export const openUrl = (u: string) => { window.open(u, '_blank', 'noopener') }
 /** Real AI answer (read-only): the bridge runs the local Claude CLI over the snapshot we pass. */
-export async function askAI(question: string, context: string, signal?: AbortSignal, fast = false): Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }> {
+export async function askAI(question: string, context: string, signal?: AbortSignal, fast: boolean | 'text' = false): Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }> {
   try {
     const r = await postJson('/api/ask', { question, context, ...(fast ? { fast } : {}) }, { signal })
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; text?: string; error?: string }

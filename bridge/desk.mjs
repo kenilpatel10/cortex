@@ -11,3 +11,5 @@ M ||= await import('./desk-dive.mjs')
 /** 'mac': Cortex's own helper. 'deskdive': DeskDive. */
 export const deskKind = M.handsReady ? 'mac' : 'deskdive'
 export const { deskAct, deskAnew, deskAt, deskFocus, deskHealth, deskWait, deskCause, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskPeek, deskReady, deskResume, deskSaid, deskState, deskView, deskWhy } = M
+/** Only Cortex's own helper can read what is selected in another app. */
+export const deskPicked = M.deskPicked ?? (async () => ({ ok: false, text: '', app: '', why: 'none' }))

@@ -2,6 +2,7 @@
 // It is its own window (the page is quick.html), so Cortex itself stays where it was, hidden or not.
 //   Option+Space        type            (if another app holds it: Control+Option+A)
 //   Option+Shift+Space  talk            (if another app holds it: Control+Option+V)
+//   Option+S             the menu for text you selected in any app (desktop/pick.cjs); with Control it is G, because Control+Option+S talks about the screen
 //   Option+L, R, N, I   log, reminder, note, idea: the same bar on that tab.  Option+Shift+T: Terminals. Each can be changed or switched off in Settings.
 // Where the system gives apps no global shortcuts (GNOME on Wayland), a system shortcut can run: electron desktop/main.cjs --ask  (or --voice).
 // The window is a fixed, see-through sheet; the island is drawn inside it and changes size by itself, which is what lets it open, close and shrink smoothly.
@@ -15,8 +16,8 @@ const FILE = () => path.join(app.getPath('userData'), 'quick.json'); let at = { 
 const load = () => { try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); if (['top', 'center', 'bottom', 'free'].includes(j.mode)) at = { mode: j.mode, x: +j.x || 0, y: +j.y || 0, stay: j.stay !== false, keys: Object.fromEntries(Object.entries(j.keys ?? {}).filter(([k, v]) => k in CAPS && VALS.includes(v))) } } catch { /* first use: the top */ } }, save = () => { try { fs.writeFileSync(FILE(), JSON.stringify(at)) } catch { /* not kept */ } }
 // The commands with a key of their own. 'alt': Option and the letter (Control+Option works too). 'ctrl': only Control+Option. 'off'.
 // Terminals takes Shift as well: Option+T alone is a key of Claude Code, which runs in those very terminals.
-const CAPS = { log: 'L', remind: 'R', note: 'N', idea: 'I', water: 'W', term: 'T' }, won = {}, VALS = ['alt', 'ctrl', 'off'], choice = (k) => at.keys?.[k] ?? (MAC ? 'alt' : k === 'term' ? 'off' : 'ctrl')
-const combos = (k, v) => v === 'off' ? [] : [...(v === 'alt' ? [(k === 'term' ? 'Alt+Shift+' : 'Alt+') + CAPS[k]] : []), 'Control+Alt+' + CAPS[k]], short = (c) => !c ? '' : MAC ? c.replace('Control+', '⌃').replace('Alt+', '⌥').replace('Shift+', '⇧') : c.replace('Control', 'Ctrl')
+const CAPS = { log: 'L', remind: 'R', note: 'N', idea: 'I', water: 'W', term: 'T', pick: 'S' }, won = {}, VALS = ['alt', 'ctrl', 'off'], choice = (k) => at.keys?.[k] ?? (MAC ? 'alt' : k === 'term' ? 'off' : 'ctrl')
+const combos = (k, v) => v === 'off' ? [] : [...(v === 'alt' ? [(k === 'term' ? 'Alt+Shift+' : 'Alt+') + CAPS[k]] : []), 'Control+Alt+' + (k === 'pick' ? 'G' : CAPS[k])], short = (c) => !c ? '' : MAC ? c.replace('Control+', '⌃').replace('Alt+', '⌥').replace('Shift+', '⇧') : c.replace('Control', 'Ctrl')
 const capKeys = () => ({ ask: short(keys.ask), voice: short(keys.voice), ...Object.fromEntries(Object.keys(CAPS).map((k) => [k, short((won[k] ?? [])[0])])) })
 /** Put the sheet where the island belongs, and work out what the page must know: is there a notch here, and how tall is the menu bar it merges with. */
 function place(same, home) {
@@ -85,7 +86,7 @@ function init(d) {
   // a held shortcut repeats like any held key on macOS: only the first press counts
   const once = (f) => { let last = 0; return () => { const now = Date.now(), held = now - last < 450; last = now; if (!held) f() } }
   keys.ask = first(MAC ? ['Alt+Space', 'Control+Alt+A'] : ['Control+Alt+A', 'Super+Alt+A'], once(() => open(false))); keys.voice = first(MAC ? ['Alt+Shift+Space', 'Control+Alt+V'] : ['Control+Alt+V', 'Super+Alt+V'], once(() => open(true)))
-  const bind = (k) => { for (const c of won[k] ?? []) globalShortcut.unregister(c); const f = once(() => (k === 'term' ? D.toMain('cortex:view', 'terminals') : k === 'water' ? drop(true) : open(false, false, k))); won[k] = combos(k, choice(k)).filter((c) => { try { return globalShortcut.register(c, f) } catch { return false } }) }
+  const bind = (k) => { for (const c of won[k] ?? []) globalShortcut.unregister(c); const f = once(() => (k === 'term' ? D.toMain('cortex:view', 'terminals') : k === 'water' ? drop(true) : k === 'pick' ? D.pick?.() : open(false, false, k))); won[k] = combos(k, choice(k)).filter((c) => { try { return globalShortcut.register(c, f) } catch { return false } }) }
   Object.keys(CAPS).forEach(bind)
   const setKey = (k, v) => { if (!(k in CAPS) || !VALS.includes(v)) return; at = { ...at, keys: { ...at.keys, [k]: v } }; save(); bind(k) }
   ipcMain.on('quick:hide', (e) => { if (mine(e)) win.hide() })

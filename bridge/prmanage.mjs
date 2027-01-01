@@ -73,6 +73,12 @@ export const prManage = {
     const x = await at(id); if (x.why) return { ok: false, why: x.why }; const v = +o?.vote; if (![10, 5, 0, -5, -10].includes(v)) return { ok: false, why: 'Which vote?' }
     try { const me = await azWho(x.a); if (!me) return { ok: false, why: 'Azure DevOps did not say who you are.' }; const r = await x.a.call('PUT', `/reviewers/${encodeURIComponent(me.id)}?api-version=5.0`, { vote: v }, undefined, x.w.root); D.changed(); return [200, 201].includes(r.status) ? { ok: true } : no(r) } catch (e) { return net(e) }
   },
+  /** Writes: a comment of yours on the whole pull request, or an answer in one of its discussions. */
+  async comment(id, o) {
+    const x = await at(id); if (x.why) return { ok: false, why: x.why }; const t = cut(o?.text, 3500), th = cut(o?.thread, 12); if (t.length < 2 || (th && !/^\d{1,9}$/.test(th))) return { ok: false, why: 'Write the comment first.' }
+    const c = { parentCommentId: th ? 1 : 0, content: t, commentType: 1 }
+    try { const r = await x.a.call('POST', th ? `/threads/${th}/comments?api-version=5.0` : '/threads?api-version=5.0', th ? c : { comments: [c], status: 1 }, undefined, x.w.root); D.changed(); return [200, 201].includes(r.status) ? { ok: true } : no(r) } catch (e) { return net(e) }
+  },
   /** Read only: people who can be asked to review, by a part of their name. Known are the people in the Azure teams and on the open pull requests. */
   people(q) { const s = cut(q, 60).toLowerCase(); return { ok: true, people: azPeople().filter((u) => !s || u.name.toLowerCase().includes(s)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 12) } },
   /** Writes: someone is asked to review (required or not), or taken off. */

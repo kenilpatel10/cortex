@@ -14,10 +14,10 @@ import { fmt } from './core/dayapi'
 import { logDay, readKnown } from './core/logday'
 
 interface Step { text: string }
-interface Job { id: string; title: string; state: string; steps: Step[]; startsAt?: number; grave?: boolean }
+interface Job { kind?: string; make?: { text?: string }; id: string; title: string; state: string; steps: Step[]; startsAt?: number; grave?: boolean }
 /** A ticket or a pull request the answer is about. */
 interface Card { k: 'ticket' | 'pr'; id: string; title: string; type?: string; state?: string; who?: string; pri?: string; repo?: string; target?: string; url?: string; done?: string }
-interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; did?: string[]; cards?: Card[] }
+interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; jobs?: string[]; did?: string[]; cards?: Card[] }
 interface Turn { q: string; a: string; bad?: boolean; job?: Job; gone?: string; wait?: boolean; step?: string; did?: string[]; cards?: Card[]; said?: boolean; /** kept by the bar itself (a log, a reminder, a note): its lines, and how to take it back */ rows?: { t: string; r?: string; s?: string }[]; undo?: () => boolean | Promise<boolean>; own?: boolean }
 /** What the bar does with your words. Each has a tab here and a key of its own in every app (desktop/quick.cjs). */
 type Mode = 'ask' | 'log' | 'remind' | 'note' | 'idea'
@@ -110,7 +110,7 @@ function go(to: State, quiet = false, soft = false) {
 const left = (j: Job) => Math.max(0, Math.ceil(((j.startsAt ?? 0) - Date.now()) / 1000))
 function jobHtml(t: Turn): string {
   const j = t.job!, n = left(j), going = !t.gone && j.state === 'ready' && !!j.startsAt && n > 0
-  return `<div class="job"><b>${esc(j.title)}</b><ol>${j.steps.slice(0, 5).map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol><div class="cd">${t.gone ? esc(t.gone) : going ? `Starts by itself in <b style="display:inline">${n}</b> s` : j.state === 'ready' ? (j.grave || !j.startsAt ? 'This one waits for your press.' : 'Started. Follow it in Cortex.') : 'Started. Follow it in Cortex.'}</div>${!t.gone && j.state === 'ready' && (going || !j.startsAt) ? `<div class="acts"><button class="btn pri" data-start="${esc(j.id)}">Start now</button><button class="btn" data-cancel="${esc(j.id)}">Cancel</button></div>` : ''}</div>`
+  return `<div class="job"><b>${esc(j.title)}</b>${(j.kind === 'message' || j.kind === 'pr-act') && j.make?.text ? `<p class="jmsg">${esc(j.make.text)}</p>` : ''}<ol>${j.steps.slice(0, 5).map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol><div class="cd">${t.gone ? esc(t.gone) : going ? `Starts by itself in <b style="display:inline">${n}</b> s` : j.state === 'ready' ? (j.grave || !j.startsAt ? 'This one waits for your press.' : 'Started. Follow it in Cortex.') : 'Started. Follow it in Cortex.'}</div>${!t.gone && j.state === 'ready' && (going || !j.startsAt) ? `<div class="acts"><button class="btn pri" data-start="${esc(j.id)}">${j.kind === 'message' || j.kind === 'pr-act' ? 'Send now' : 'Start now'}</button><button class="btn" data-cancel="${esc(j.id)}">Cancel</button></div>` : ''}</div>`
 }
 const TY: Record<string, string> = { bug: '#ff6b78', task: '#f5c451', 'user story': '#6aa9ff', story: '#6aa9ff', improvement: '#b08cff', feature: '#b08cff', epic: '#ff9d52', issue: '#ff6b78' }
 const tone = (st = '') => (/clos|done|resolv|complet|merged/i.test(st) ? 'ok' : /review|test|qa|hold|wait/i.test(st) ? 'warn' : /conflict|block|fail/i.test(st) ? 'bad' : /active|progress|open|doing|commit/i.test(st) ? 'act' : '')
@@ -122,7 +122,7 @@ function cardHtml(c: Card): string {
   return c.url ? `<a class="cd" href="${esc(c.url)}" target="_blank" rel="noopener" title="Open in the browser">${body}</a>` : `<div class="cd">${body}</div>`
 }
 function turnHtml(t: Turn, i: number): string {
-  const me = `<div class="me"><span>${t.said ? '<i class="sd" title="You said this"></i>' : ''}${esc(t.q)}</span></div>`
+  const me = !t.q ? '' : `<div class="me"><span>${t.said ? '<i class="sd" title="You said this"></i>' : ''}${esc(t.q)}</span></div>`
   if (t.wait) return me + `<div class="a wait">${pload(t.step || 'Thinking…', 'sm')}</div>`
   const un = t.undo ? `<div class="un"><span>${t.a ? md(t.a).replace(/^<p>|<\/p>$/g, '') : ''}</span><button class="btn sm" data-un="${i}">Undo</button></div>` : ''
   if (t.rows) return me + `<div class="ai"><div class="lg">${t.rows.map((x) => `<div><i class="tk">✓</i><b>${esc(x.t)}${x.s ? `<br><small>${esc(x.s)}</small>` : ''}</b>${x.r ? `<em>${esc(x.r)}</em>` : ''}</div>`).join('')}</div>${un}</div>`
@@ -143,6 +143,8 @@ async function ask(text: string, auto = true) {
   t.wait = false; if (busy === ctl) busy = null
   // a sentence the planner has no ready plan for is thought through instead, here: the bar never needs the Cortex window to answer
   if (r.none && !ctl.signal.aborted) { t.wait = true; busy = ctl; paint(); try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, reason: true } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } } t.wait = false; if (busy === ctl) busy = null }
+  // several cards were prepared (two people, one message each): each gets its own, under the answer
+  if (r.jobs && r.jobs.length > 1) { try { const l = ((await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs: Job[] }).jobs; for (const id of r.jobs) { const j = l.find((x) => x.id === id); if (j && id !== r.job?.id) turns.push({ q: '', a: '', job: j }) } } catch { /* they are in Cortex all the same */ } }
   off(); t.did = r.did; t.cards = r.cards; if (r.job) { t.job = r.job; t.a = r.say ?? '' } else { t.a = r.say ?? r.why ?? 'That is not something I can do from here.'; t.bad = !r.say }
   // answered while it was shrunk: the small sign lights up, and waits for you
   fresh = state === 'mini'; paint(); if (state === 'open') box.focus()
@@ -169,7 +171,7 @@ async function takeBack(i: number) {
 }
 async function jobDo(id: string, what: 'start' | 'cancel') {
   const t = turns.find((x) => x.job?.id === id); if (!t) return; const r = (await (await postJson('/api/jobs', { do: what, id })).json().catch(() => ({ ok: false }))) as Told
-  t.gone = what === 'cancel' ? (r.ok ? 'Cancelled. Nothing was started.' : r.why ?? 'It could not be cancelled.') : r.ok ? 'Started. Follow it in Cortex.' : r.why ?? 'It could not be started.'; paint()
+  t.gone = what === 'cancel' ? (r.ok ? 'Cancelled. Nothing was started.' : r.why ?? 'It could not be cancelled.') : r.ok ? (t.job?.kind === 'message' || t.job?.kind === 'pr-act' ? 'Sending it. Cortex tells you when it is through.' : 'Started. Follow it in Cortex.') : r.why ?? 'It could not be started.'; paint()
 }
 function talk() {
   if (busy) return; if (ear) return ear.stop()

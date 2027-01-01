@@ -1,3 +1,4 @@
+import { shows } from '../core/hand'
 import { pload } from '../ui/pload'
 import { patch } from '../ui/patch'
 import { store } from '../core/store'
@@ -220,6 +221,7 @@ register({
     const own = () => page === 'overview' || page === 'owners'
     const syncHost = () => { if (host.dataset.rvhost !== (task ? '' : sel)) { host.dataset.rvhost = task ? '' : sel; host.dataset.sig = ''; host.innerHTML = '' } if (sel && !task && !own()) fillReview(main) }
     const loadDrafts = () => void api<{ drafts: Draft[] }>({ do: 'drafts' }).then((r) => { if (r.ok && JSON.stringify(r.drafts) !== JSON.stringify(draftList)) { draftList = r.drafts; drawList() } })
+    const noSeen = shows(() => (sel ? { k: 'pr', id: sel, name: store.get('org')?.prs.find((x) => x.id === sel)?.title } : null))
     const draw = () => { drawList(); drawHead(); syncHost() }
     const go = (t: Page, file?: string, line?: number) => { page = t; menu = vmenu = false; note = err = ''; if (sel && t !== 'overview' && t !== 'owners') setReviewTab(sel, t, file, line); drawHead(); syncHost(); if (!file) main.scrollTop = 0 }
     const pick = (id: string) => {
@@ -294,6 +296,6 @@ register({
     const poll = setInterval(() => { for (const [k, c] of checks) if (c?.status === 'running') void loadCheck(k) }, 2500)
     const off = store.on('org', () => { drawList(); if (!dlg && !menu && !vmenu && editDesc === null) drawHead(); if (Date.now() - draftsAt > 60000) { draftsAt = Date.now(); loadDrafts() } }), off2 = onReview((id) => { if (id !== sel || task) return; const t = reviewInfo(id).tab; if (!own() && t !== page) page = t; if (editDesc === null) drawHead() })
     let draftsAt = Date.now(); loadDrafts(); draw(); if (sel) pick(sel); choose = pick
-    return { unmount() { choose = null; clearInterval(poll); off?.(); off2(); removeEventListener('keydown', key); el.remove() } }
+    return { unmount() { noSeen(); choose = null; clearInterval(poll); off?.(); off2(); removeEventListener('keydown', key); el.remove() } }
   },
 })

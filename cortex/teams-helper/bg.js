@@ -22,7 +22,12 @@ async function run(c) {
   const t = (await tabs())[0]; if (!t) return { ok: false, why: 'notab' }
   await chrome.tabs.update(t.id, { active: true }) // Teams only works properly in a tab that is showing
   if (c.type === 'open') { await chrome.windows.update(t.windowId, { focused: true }).catch(() => {}) }
-  try { return await chrome.tabs.sendMessage(t.id, c) } catch { return { ok: false, why: 'reload' } } // the tab was open before the helper was installed
+  let r; try { r = await chrome.tabs.sendMessage(t.id, c) } catch { return { ok: false, why: 'reload' } } // the tab was open before the helper was installed
+  if (r?.why !== 'notlisted') return r
+  // not in the list: nothing was typed yet. Go to the chat by its own address, and do it there
+  await chrome.tabs.update(t.id, { url: new URL(t.url).origin + '/l/chat/' + encodeURIComponent(c.id) + '/conversations' })
+  for (let i = 0; i < 40; i++) { await new Promise((w) => setTimeout(w, 500)); if (i < 3 || (await chrome.tabs.get(t.id)).status !== 'complete') continue; try { return await chrome.tabs.sendMessage(t.id, { ...c, here: true }) } catch (e) { if (!/Receiving end does not exist/i.test(String(e?.message))) return { ok: false, why: c.type === 'send' ? 'unsure' : 'notfound' } } } // only "its script is not in the page yet" is tried again: anything else may already have sent
+  return { ok: false, why: 'notfound' }
 }
 let busy = false
 async function loop() {

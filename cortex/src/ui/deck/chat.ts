@@ -5,7 +5,7 @@ import { get } from './line'
 import { md } from './md'
 
 interface Item { r: 'user' | 'ai' | 'tool'; t: string; at: number; name?: string; d?: string; out?: string; err?: boolean; done?: boolean; old?: string; neu?: string; todo?: { s: string; t: string }[] }
-export interface Chat { stop(): void; focus(): void }
+export interface Chat { stop(): void; focus(): void; /** Adds text to the message box. */ put(t: string): void }
 const base = (p: string) => p.split('/').slice(-2).join('/')
 const VERB: Record<string, [string, string]> = { Bash: ['Ran', 'term'], Read: ['Read', 'file'], Edit: ['Edited', 'edit'], Write: ['Wrote', 'edit'], MultiEdit: ['Edited', 'edit'], Grep: ['Searched', 'search'], Glob: ['Looked for', 'search'], WebFetch: ['Opened', 'globe'], WebSearch: ['Searched the web', 'globe'], Task: ['Started an agent', 'users'], Agent: ['Started an agent', 'users'], TodoWrite: ['Updated the plan', 'list'], Skill: ['Used a skill', 'sparkles'] }
 const chunk = (s: string, c: string, sign: string) => s.split('\n').slice(0, 40).map((l) => `<span class="${c}">${sign} ${esc(l)}</span>`).join('')
@@ -38,5 +38,5 @@ export function openChat(host: HTMLElement, id: string, o: { send(text: string, 
   box.addEventListener('keydown', (e) => { if (e.key === 'Tab' && !sl.hidden) { e.preventDefault(); box.value = sl.querySelector<HTMLElement>('.on')?.dataset.c + ' '; grow() } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.metaKey) { e.preventDefault(); void send() } else if (e.key === 'Escape') { e.stopPropagation(); if (!sl.hidden) sl.hidden = true; else box.blur() } })
   root.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return; if (b.dataset.c) { box.value = b.dataset.c + ' '; grow(); box.focus() } else if (b.dataset.k) o.key(b.dataset.k === 'stop' ? '\x1b' : '\x1b[Z'); else if ('copy' in b.dataset) { void navigator.clipboard.writeText(b.nextElementSibling?.textContent ?? ''); b.textContent = 'Copied' } })
   void draw().then(() => { list.scrollTop = list.scrollHeight }); timer = window.setInterval(() => { if (document.visibilityState === 'visible') void draw() }, 1200)
-  return { stop() { over = true; clearInterval(timer); root.remove() }, focus: () => box.focus() }
+  return { stop() { over = true; clearInterval(timer); root.remove() }, focus: () => box.focus(), put(t) { box.value = (box.value.trim() ? box.value.trimEnd() + '\n\n' : '') + t; grow(); box.focus(); box.scrollTop = box.scrollHeight } }
 }

@@ -101,6 +101,8 @@ export const deskWait = (ms) => around('look', async () => {
   }
   return { changed, still, ms: Date.now() - t0 }
 })
+/** The text selected in the app in front, whatever app that is. */
+export const deskPicked = async () => { const r = await call({ do: 'picked' }, 5000); if (r.perm) perm.at = 0; return { ok: !!r.ok, perm: !!r.perm, secure: !!r.secure, text: String(r.text || ''), app: String(r.app || '').slice(0, 80), why: r.ok ? '' : String(r.why || '') } }
 /** Milliseconds since anyone used the mouse or keyboard (the helper's own moves count too). */
 export const deskIdle = async () => { const r = await call({ do: 'idle' }, 3000); return r.ok ? Math.round(r.idle * 1000) : null }
 /** One small picture of the screen as it is now, for the phone's "Show me". It does not touch what a running task has seen. */

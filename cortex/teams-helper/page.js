@@ -22,13 +22,26 @@ let last = '', beat = 0
 const report = () => { const c = list(), k = JSON.stringify(c); if (c.length && (k !== last || Date.now() - beat > 20000)) { last = k; beat = Date.now(); chrome.runtime.sendMessage({ chats: c }).catch(() => {}) } }
 const tick = setInterval(() => { if (!chrome.runtime?.id) return clearInterval(tick); report() }, 4000); setTimeout(report, 1500) // stops by itself when a newer helper takes over
 
-async function open(id, name) {
-  const e = items().find((x) => idOf(x) === id); if (!e) { if (name) return { ok: false, why: 'notlisted' }; location.assign('/l/chat/' + id + '/conversations'); return { ok: true } }
+const at = (id) => items().find((x) => idOf(x) === id)
+/** Teams draws only the part of the list that shows: look further down for an older chat, then put the list back where it was. */
+async function look(id) {
+  let p = items()[0]; while (p && !(p.scrollHeight > p.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement; if (!p) return null
+  const was = p.scrollTop, t0 = Date.now(); let same = 0; p.scrollTop = 0
+  while (Date.now() - t0 < 9000 && same < 4) { await sleep(220); const e = at(id); if (e) return e; const y = p.scrollTop; p.scrollTop = y + p.clientHeight * 0.8; same = p.scrollTop === y ? same + 1 : 0 } // the end of the list may still be loading more
+  p.scrollTop = was; return null
+}
+/** `here`: the page was just sent to this chat by its own address, so it is not looked for in the list. */
+async function open(id, name, here) {
+  if (here) { // Teams may first ask whether to use the app or the browser
+    const ok = await until(() => { if (title().toLowerCase() === norm(name).toLowerCase()) return true; [...document.querySelectorAll('button,a')].find((x) => /^(use the web app instead|continue on this browser)$/i.test(norm(x.innerText)))?.click(); return false }, 25000)
+    return ok ? { ok: true } : { ok: false, why: 'notfound' }
+  }
+  const e = at(id) ?? (name ? await look(id) : null); if (!e) { if (name) return { ok: false, why: 'notlisted' }; location.assign('/l/chat/' + id + '/conversations'); return { ok: true } }
   e.scrollIntoView({ block: 'nearest' }); e.click(); if (!name) return { ok: true }
   return (await until(() => title().toLowerCase() === norm(name).toLowerCase(), 9000)) ? { ok: true } : { ok: false, why: 'wrongchat' }
 }
-async function send({ id, name, text }) {
-  const o = await open(id, name); if (!o.ok) return o
+async function send({ id, name, text, here }) {
+  const o = await open(id, name, here); if (!o.ok) return o
   const b = await until(box, 8000); if (!b) return { ok: false, why: 'nobox' }
   await sleep(500); if (norm(box()?.innerText)) return { ok: false, why: 'draft' } // you have something half written there
   const same = () => norm(box()?.innerText) === norm(text), clear = () => { const x = box(); if (!x) return; x.focus(); getSelection().selectAllChildren(x); document.execCommand('delete') }
@@ -50,5 +63,5 @@ async function send({ id, name, text }) {
   if (gone() || there()) { if (there() && same()) clear(); return { ok: true, why: (await until(there, 5000)) ? '' : 'unseen' } }
   clear(); return { ok: false, why: 'notsent' }
 }
-chrome.runtime.onMessage.addListener((c, _s, done) => { (c.type === 'open' ? open(c.id) : c.type === 'send' ? send(c) : Promise.resolve({ ok: false, why: 'unknown' })).then(done, (e) => done({ ok: false, why: String(e.message || e).slice(0, 80) })); return true })
+chrome.runtime.onMessage.addListener((c, _s, done) => { (c.type === 'open' ? open(c.id) : c.type === 'send' ? send(c) : c.type === 'find' ? open(c.id, c.name, c.here) : Promise.resolve({ ok: false, why: 'unknown' })).then(done, (e) => done({ ok: false, why: String(e.message || e).slice(0, 80) })); return true })
 }

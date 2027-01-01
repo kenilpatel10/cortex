@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import { plain } from '../../core/theme'
 import type { SearchAddon } from '@xterm/addon-search'
 import { HDR } from '../../core/http'
+import { grab } from './grab'
 import type { Line, Msg } from './line'
 
 /** A real terminal in a pane: it takes the size of its pane, and what you type goes to the session. */
@@ -21,7 +22,7 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const [{ Terminal: T }, { FitAddon }, { SearchAddon: S }, { WebLinksAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-search'), import('@xterm/addon-web-links')])
   await Promise.race([Promise.all(['13px', 'bold 13px'].map((f) => document.fonts.load(`${f} "JetBrains Mono"`))), new Promise((r) => setTimeout(r, 900))]).catch(() => []) // the letters are measured once, so their font has to be there first
   const wrap = document.createElement('div'); wrap.className = 'dkx'; host.replaceChildren(wrap)
-  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.12, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, linkHandler, theme: colours() })
+  const t: Terminal = new T({ fontSize: o.font, lineHeight: 1.12, fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace', scrollback: 8000, cursorBlink: false, allowProposedApi: true, macOptionIsMeta: true, macOptionClickForcesSelection: true, linkHandler, theme: colours() })
   const fa = new FitAddon(), se: SearchAddon = new S(); t.loadAddon(fa); t.loadAddon(se); t.loadAddon(new WebLinksAddon((_e, url) => openLink(url))); t.open(wrap)
   let live = false, over = false, mine = { cols: 80, rows: 24 }, timer = 0
   const want = () => { const d = host.clientWidth > 40 && host.clientHeight > 30 ? fa.proposeDimensions() : undefined; return d && d.cols > 0 ? { cols: Math.max(20, Math.min(400, d.cols)), rows: Math.max(5, Math.min(200, d.rows)) } : null }
@@ -50,6 +51,7 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const onDrop = (e: DragEvent) => { const f = [...(e.dataTransfer?.files ?? [])]; if (!f.length) return; e.preventDefault(); e.stopPropagation(); f.forEach((x) => (x.type.startsWith('image/') ? void picture(x) : o.note('Only pictures can be dropped here. Use the Files panel to add a project file.'))) }
   const onOver = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
   wrap.addEventListener('paste', onPaste, true); wrap.addEventListener('drop', onDrop); wrap.addEventListener('dragover', onOver)
+  const free = grab(wrap, t)
   const ro = new ResizeObserver(fit); ro.observe(host); void document.fonts?.ready.then(fit)
-  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); line.off(id); t.dispose(); wrap.remove() } }
+  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); free(); line.off(id); t.dispose(); wrap.remove() } }
 }

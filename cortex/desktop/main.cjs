@@ -205,10 +205,11 @@ function buildTray() {
 
 const lock = app.requestSingleInstanceLock(); if (!lock) app.quit()
 /** A system-wide shortcut. One that another program holds is refused without an error, so it is noted and named in the tray menu. */
+let pick = null
 const keysLost = [], key = (combo, f) => { let ok = false; try { ok = globalShortcut.register(combo, f) } catch { /* not a combination this system knows */ } if (!ok) keysLost.push(combo.replace('Alt', MAC ? 'Option' : 'Alt')) }
 // a system shortcut can run: electron desktop/main.cjs --note (or --log, --remind, --idea, --terminals); the running app answers. --capture is the older name of --note
 const asked = (argv) => argv.includes('--capture') ? 'note' : ['log', 'remind', 'note', 'idea'].find((k) => argv.includes('--' + k))
-app.on('second-instance', (_e, argv) => { if (asked(argv)) quick?.open(false, false, asked(argv)); else if (argv.includes('--terminals')) toMain('cortex:view', 'terminals'); else if (argv.includes('--ask')) quick?.open(false); else if (argv.includes('--voice')) quick?.open(true); else if (argv.includes('--talk')) say('cortex:talk-screen'); else if (argv.includes('--say')) say('cortex:say-screen'); else if (argv.includes('--stop')) say('cortex:screen-stop'); else showWindow() })
+app.on('second-instance', (_e, argv) => { if (asked(argv)) quick?.open(false, false, asked(argv)); else if (argv.includes('--terminals')) toMain('cortex:view', 'terminals'); else if (argv.includes('--pick')) pick?.run(); else if (argv.includes('--ask')) quick?.open(false); else if (argv.includes('--voice')) quick?.open(true); else if (argv.includes('--talk')) say('cortex:talk-screen'); else if (argv.includes('--say')) say('cortex:say-screen'); else if (argv.includes('--stop')) say('cortex:screen-stop'); else showWindow() })
 const say = (ev) => win?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('${ev}'))`, true).catch(() => {}) // without bringing Cortex forward: it is about the app you are in
 app.whenReady().then(async () => {
   if (!lock) return // another Cortex is running and was told to come forward: this one is on its way out
@@ -227,7 +228,8 @@ app.whenReady().then(async () => {
   ipcMain.on('cortex:show', showWindow); ipcMain.on('cortex:water', () => quick?.water()); ipcMain.on('cortex:aside', () => { if (win && !win.isDestroyed()) win.minimize() }) // out of the way, so the app behind is in front
   // The keys of the bar are in quick.cjs. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --log, --note and so on instead.
   // A held shortcut repeats like any held key on macOS, so only the first press counts.
-  quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain })
+  quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain, pick: () => pick?.run() })
+  pick = require('./pick.cjs').init({ port: PORT, bport: BPORT, icon: path.join(__dirname, 'icon.png'), openOut, toMain, main: () => win })
   { const k = quickKeys(); if (!k.ask) keysLost.push('the Ask shortcut'); if (!k.voice) keysLost.push('the Ask by voice shortcut'); if (tray) buildTrayMenu?.() }
   if (MAC) {
     const once = (ev) => { let last = 0; return () => { const now = Date.now(), held = now - last < 450; last = now; if (!held) say(ev) } }

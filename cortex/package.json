@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node test/split.mjs && node test/route.mjs && node test/noai.mjs",
+    "test": "node test/split.mjs && node test/route.mjs && node test/noai.mjs && node test/pick.mjs",
     "preview": "vite preview",
     "desktop": "vite build && electron .",
     "desktop:run": "electron ."

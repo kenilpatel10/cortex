@@ -5,6 +5,9 @@ export default {
   kind: 'claude', outside: 'nothing by itself: what Claude may do is set by the briefing',
   does: 'Opens a Claude terminal in Hivemind, in the group of the right folder, with a briefing: the work, the ticket, the folder and branch, the skill to use, the limits, and how to report.',
   async run(j) {
+    // the Hivemind app is closed: the terminal opens in Cortex's own engine, in the same folder with the same briefing
+    const alone = async (why) => { const r = await D.deckStart?.(j.folder || j.project.path, nice(j.title), await briefing(j)).catch((e) => ({ error: e.message })); if (!r?.ok) throw new Error(r?.error || why); j.aside = false; j.tile = r.tile; D.fresh(); return 'Open in Terminals, and working on it.' + (j.way?.skill ? ` It uses the ${j.way.skill} skill.` : '') }
+    if (D.deckStart && !(await D.sh('hive', ['ctl', 'agents', '--json'])).ok) return alone('No terminal could be opened.')
     const w = await home(); if (!w) throw new Error('Hivemind did not answer. Open the Hivemind app, then press Try again.')
     let frame = j.project?.group, aside = false; const own = j.folder && j.folder !== j.project?.path
     const open = async (folder, name) => { const f = await D.sh('hive', ['ctl', 'frame', 'add', `--folder=${folder}`, ...(name ? [`--name=${name}`] : []), ...ws(w), '--json'], undefined, 20000); try { return { id: JSON.parse(f.out).frame } } catch { return { err: f } } }

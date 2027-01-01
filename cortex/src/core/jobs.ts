@@ -4,7 +4,7 @@ import { onEvent } from './events'
 import { postJson } from './http'
 
 /** Work started from Ask: a branch in its own folder, its local server, a Claude terminal, and the ticket they belong to. The bridge (bridge/jobs.mjs) does the steps and follows them; this is its live state. */
-export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence' | 'review'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
+export interface JobStep { kind: 'ticket' | 'folder' | 'server' | 'claude' | 'tell' | 'aos' | 'tfsnew' | 'teams' | 'aosstart' | 'cadence' | 'review' | 'pract'; text: string; detail?: string; note?: string; state: 'todo' | 'run' | 'done' | 'failed' | 'you' }
 export interface Job {
   id: string; at: number; /** done: finished, with nothing left to follow (a sent message). */ state: 'ready' | 'running' | 'active' | 'done'; title: string; said: string; steps: JobStep[]; grave?: boolean; startsAt?: number; pending?: string
   ticket?: string; tfs?: { title: string; type: string; state: string }; project?: { name: string } | null; branch?: string; fresh?: boolean; change?: boolean; folder?: string; tile?: string; server?: { port: number; url: string }
@@ -51,7 +51,7 @@ function take(v: Job[]) {
 }
 export async function signThenAdd(id: string): Promise<boolean> { const ok = await aosSignIn(); if (ok) await jobDo({ do: 'retry', id, you: true }); return ok }
 export async function pullJobs(): Promise<void> { try { const j = (await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs?: Job[] }; if (j.jobs) take(j.jobs) } catch { /* the bridge is away: keep what is shown */ } }
-export interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; /** A terminal to show. */ show?: string }
+export interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; /** Every card that was prepared, when there is more than one. */ jobs?: string[]; /** A terminal to show. */ show?: string }
 export async function jobDo(b: object, signal?: AbortSignal): Promise<Told> {
   try { const r = await postJson('/api/jobs', b, { signal }); if (!r.ok) return { ok: false, why: r.status === 404 ? 'Restart Cortex to use this.' : 'The bridge answered ' + r.status }; return (await r.json()) as Told } catch (e) { return { ok: false, why: (e as Error).name === 'AbortError' ? 'stopped' : 'The bridge is not reachable.' } }
 }
@@ -62,10 +62,14 @@ export async function makeJob(b: object): Promise<Told> { const r = await jobDo(
 /** A job for a press on a button anywhere in Cortex: made, run at once and waited for, so the button can show the outcome where it was pressed.
  *  drop: a job that did not go through is taken off the list, because the button already says why. */
 export async function runJob(b: object, o: { drop?: boolean } = {}): Promise<{ ok: boolean; why: string; note: string; job?: Job }> {
-  const r = await makeJob({ ...b, pressed: true }); if (!r.job) return { ok: false, why: r.why ?? 'The Cortex app is not running.', note: '' }
-  const id = r.job.id, open = (j?: Job) => !j || j.state === 'ready' || j.state === 'running'
+  const r = await makeJob({ ...b, pressed: true }); return r.job ? waitJob(r.job.id, o, r.job) : { ok: false, why: r.why ?? 'The Cortex app is not running.', note: '' }
+}
+/** Waits for a job that was started. */
+export async function waitJob(id: string, o: { drop?: boolean } = {}, j0: Job | undefined = job(id)): Promise<{ ok: boolean; why: string; note: string; job?: Job }> {
+  const open = (j?: Job) => !j || j.state === 'ready' || j.state === 'running'
   for (let i = 0; i < 520 && open(job(id)); i++) { await new Promise((s) => setTimeout(s, 250)); if (i % 8 === 7) await pullJobs() }
-  const j = job(id) ?? r.job, stuck = j.steps.find((s) => s.state !== 'done'), ok = !open(j) && !stuck
+  const j = job(id) ?? j0; if (!j) return { ok: false, why: 'That work is no longer here.', note: '' }
+  const stuck = j.steps.find((s) => s.state !== 'done'), ok = !open(j) && !stuck
   if (!ok && o.drop) void jobDo({ do: 'finish', id })
   return { ok, why: ok ? '' : stuck?.note || 'It did not finish.', note: j.steps[j.steps.length - 1]?.note ?? '', job: j }
 }

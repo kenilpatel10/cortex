@@ -35,7 +35,7 @@ process.env.CORTEX_WORKS_REPOS = path.join(T, 'repos')
 const m = await mock(T), port = await free(), B = `http://127.0.0.1:${port}`
 const phonePort = await free()
 // pretend Teams chats, so no test reads the real list
-writeFileSync(path.join(T, 'teams.json'), JSON.stringify({ at: Date.now(), on: false, live: [], chats: [{ id: '19:jay_shah@unq.gbl.spaces', name: 'Jay Shah', direct: true }, { id: '19:jay_patel@unq.gbl.spaces', name: 'Jay Patel', direct: true }, { id: '19:mira_rao@unq.gbl.spaces', name: 'Mira Rao', direct: true }, { id: '19:team@thread.v2', name: 'Frontend team', direct: false }] }))
+writeFileSync(path.join(T, 'teams.json'), JSON.stringify({ at: Date.now(), on: false, live: [], chats: [{ id: '19:jay_shah@unq.gbl.spaces', name: 'Jay Shah' }, { id: '19:jay_patel@unq.gbl.spaces', name: 'Jay Patel' }, { id: '19:mira_rao@unq.gbl.spaces', name: 'Mira Rao' }, { id: '19:team@thread.v2', name: 'Frontend team' }] }))
 // two connection files of the user's own: one good, one that must be skipped without stopping the bridge
 mkdirSync(path.join(T, 'connections'), { recursive: true })
 writeFileSync(path.join(T, 'connections', 'builds.mjs'), "export default { id: 'builds', name: 'Builds', what: 'Pretend build server', fields: [{ k: 'team', label: 'Team' }], check: async (c) => ({ ok: true, text: 'Team ' + c.team }), lists: [{ id: 'recent', title: 'Recent builds', as: 'cards', columns: [{ k: 'name', label: 'Build', type: 'link', href: 'url' }, { k: 'state', label: 'State', type: 'badge' }], rows: async (c) => [{ name: 'shop #12', url: 'http://builds.example.test/12', state: 'Passed', team: c.team, hidden: 'NOT-A-COLUMN' }] }] }\n")

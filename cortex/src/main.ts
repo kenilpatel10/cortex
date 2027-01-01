@@ -3,6 +3,7 @@ import './ui/style.css'
 import { store } from './core/store'
 import { hearDay, keepKnown } from './core/logday'
 import { startKeep } from './core/keep'
+import { startHand } from './core/hand'
 import { knownWork } from './core/dayapi'
 import type { OrgSnapshot } from './core/models'
 import { ParticleEngine } from './particles/engine'
@@ -71,7 +72,7 @@ const motionFlag = () => { document.documentElement.dataset.motion = store.get('
 if (engine) engine.setAnimLevel(lowPower ? 'reduced' : store.get('settings').anim)
 initWorkspace(app, engine)
 mountAssistant(app); mountHub(app); mountVoice(); startPhone(); mountQuickLog(app); mountNotifications(app); mountPalette(app); startNotify(); startReminders(); startTriageWatch(); mountExclusive(); mountIsle(app); mountEdges(app); mountJobs(app); startWorks(); startTeams(); void pullLimits(); setInterval(() => void pullLimits(), 30000)
-hearDay(); void startKeep()
+hearDay(); void startKeep(); startHand()
 addEventListener('cortex:view', ((e: CustomEvent<string>) => void show(e.detail)) as EventListener)
 if (engine) engine.setCount(store.get('settings').particles || 'auto')
 

@@ -152,7 +152,7 @@ async function startShell(cwd, name) {
 /** Starts an agent straight in the engine, for when the Hivemind app is closed. Its program is run directly, with its words as separate arguments: no shell reads them. */
 const onPath = (c) => String(process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, c)).find((f) => path.isAbsolute(f) && existsSync(f)) || ''
 async function startAgent(sh, j, folder) {
-  const agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 4000), id = 'cx-' + Date.now().toString(36) + randomBytes(3).toString('hex')
+  const agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 12000), id = 'cx-' + Date.now().toString(36) + randomBytes(3).toString('hex')
   if (agent !== 'claude' && agent !== 'codex') return { ok: false, error: 'Cortex can start Claude and Codex by itself. Open Hivemind once for other agents.' }
   if (!MODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
   if (resume && !UUID.test(resume)) return { ok: false, error: 'That past session is not known.' }
@@ -354,3 +354,11 @@ export async function deck(req, res, { sh, send }) {
 }
 /** Called once when Cortex starts: the sessions are ready before the screen is opened. */
 export const deckReady = (sh) => { if (AUTO) void keepEngine(SOCK, sh).catch(() => {}) }
+
+// ---- for the rest of Cortex when the Hivemind app is closed: the same sessions, seen and worked through the engine itself
+const asTile = (x) => x.tile || 'tile-own-' + x.id.replace(/^[a-z]+:/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '-')
+/** `repos`: the projects already known. They are handed in, never asked for here: the list of projects itself waits for this answer. */
+export async function deckAgents(sh, repos = []) { const r = await deckList(sh), by = new Map(repos.map((p) => [p.path, p.name])); return r.app ? [] : r.sessions.filter((x) => x.kind === 'agent').map((x) => ({ tile: asTile(x), name: x.name, agent: x.agent, state: x.state, since: x.since, session: x.session || null, repo: by.get(x.cwd) || x.group || path.basename(x.cwd || ''), repoPath: x.cwd || '', supervised: false, line: String(x.line || x.says || '').slice(0, 200) })) }
+export async function deckSend(sh, tile, text) { const s = (await deckList(sh)).sessions.find((x) => asTile(x) === tile); return s ? act(sh, { op: 'send', id: s.id, text }) : { ok: false, error: 'That terminal is not there any more.' } }
+/** A Claude for a job, in the job's own folder. */
+export async function deckStart(sh, folder, name, prompt) { extra.add(folder); const r = await start(sh, { kind: 'agent', agent: 'claude', folder, name, prompt }); return r.ok ? { ok: true, tile: asTile({ tile: OWN.test(r.id) ? '' : r.id.slice(3), id: r.id }) } : r }

@@ -7,6 +7,7 @@ import { KINDS } from './kinds/index.mjs'
 import { named, numbers, rules } from './rules.mjs'
 import { cue } from '../works/route.mjs'
 import { agent, agentFits } from './agent.mjs'
+import { ONSCREEN } from './kinds/screen.mjs'
 
 const acts = KINDS.flatMap((k) => k.acts || [])
 export const FORM = `You read one instruction from an engineering lead and fill in a form. The instruction may be full of typos, or come from speech. Reply with ONE JSON object and nothing else:
@@ -50,7 +51,7 @@ export async function plan(text, ctx, form, script) {
   if (form === 'rules' && !quick) return { ok: false, why: 'no rule fits' }
   // about work items, and no fixed rule is sure: Claude works it out with its tools on TFS, and answers. The tests hand in a form, so this is only the real thing
   // script: only the tests hand it in. It is what the AI would have said, line by line, so the same case gives the same result; what a tool answers is real
-  if (script || (!quick && !form && (ctx?.reason === true || agentFits(text)))) { const heard = [], r = await agent(text, { ...ctx, shown: c.shown, run: async (t) => { const c2 = await gather(t, ctx), q = rules(t, c2); return q || !script ? filled(t, ctx, c2, q) : { ok: true, none: true } } }, script ? async (m) => { heard.push(m); return { ok: true, text: String(script[heard.length - 1] ?? 'Done.') } } : undefined); return r.ok ? { ok: true, say: r.say, how: 'agent', did: r.did, cards: r.cards, ...(script ? { heard } : {}) } : r }
+  if (script || (!quick && !form && (ctx?.reason === true || agentFits(text)))) { const heard = [], r = await agent(text, { ...ctx, shown: c.shown, run: async (t) => { const cx = { ...ctx, noScreen: !ONSCREEN.test(text) }, c2 = await gather(t, cx), q = rules(t, c2); return q || !script ? filled(t, cx, c2, q) : { ok: true, none: true } } }, script ? async (m) => { heard.push(m); return { ok: true, text: String(script[heard.length - 1] ?? 'Done.') } } : undefined); return r.ok ? { ok: true, say: r.say, how: 'agent', did: r.did, cards: r.cards, steps: r.steps, ...(r.job ? { job: r.job, jobs: r.jobs } : {}), ...(script ? { heard } : {}) } : r }
   const out = await filled(text, ctx, c, quick || form); const kept = out.job && jobs.find((j) => j.id === out.job.id) // what is returned may be a copy: mark the job that is kept, and tell it again so the card shows it
   if (kept && !kept.how) { kept.how = out.job.how = quick ? 'rules' : 'ai'; change() }
   return quick ? { ...out, how: 'rules' } : out

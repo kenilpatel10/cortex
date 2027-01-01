@@ -38,8 +38,10 @@ const CASES = [
   // ---- plain questions are never work
   ['what is the status of ticket 51234?', 'work'], // a question about a work item is reasoned about: Cortex reads the ticket itself
   ['which tickets of pankaj are still open', 'work'], ['undo that', 'work'],
-  ['who is blocked today', 'answer'],
-  ['how many prs are open', 'answer'],
+  ['who is blocked today', 'think'],
+  ['how many prs are open', 'think'],
+  ['No single API can replace it everywhere. I have not changed any code. send this message to jay', '!message'],
+  ['tell jay about this', '!message'], ['ask krinal and jay for there update', '!message'], ['tell jay the build is red and comment on 1690', '!message'], ['reply yes to him', 'think'], ['tell jay that the build is red', 'message'],
   // ---- day
   ['plan my day', 'planday'],
   ['day: review the two open prs', 'day'],

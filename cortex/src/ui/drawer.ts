@@ -1,3 +1,4 @@
+import { shows } from '../core/hand'
 import { patch } from './patch'
 import { ymd } from '../core/dayapi'
 import { avatar } from './avatar'
@@ -24,6 +25,7 @@ let el: HTMLElement | null = null, cur: { kind: EntityKind; id: string } | null 
 export function mountDrawer(parent: HTMLElement) {
   el = h('aside', 'drawer glass'); el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Details'); parent.appendChild(el)
   el.addEventListener('click', onClick)
+  shows(() => { const o = store.get('org'); return !cur ? null : cur.kind === 'pr' ? { k: 'pr', id: cur.id, name: o?.prs.find((x) => x.id === cur!.id)?.title } : cur.kind === 'item' ? { k: 'ticket', id: cur.id, name: o?.items.find((x) => x.id === cur!.id)?.title } : cur.kind === 'member' ? { k: 'person', id: o?.members.find((x) => x.id === cur!.id)?.name ?? '' } : null })
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) closeDrawer() })
   addEventListener('cortex:review-open', () => closeDrawer()) // the same pull request opens on the Reviews screen, with room for the diff
   store.on('org', () => { if (cur && !composing) render() })

@@ -4,6 +4,7 @@
 //   plan.mjs  sentence -> filled form -> job        run.mjs  doing the steps, and following the job
 // Never done here: starting an Agent OS task (it is added to the backlog; you start it), pushing, merging, deploying, or changing the branch of a folder you already have open.
 // Check every change with:  node test/run.mjs
+import { saw, take } from './hand.mjs'
 import { readFile } from 'node:fs/promises'
 import { change, FILE, init, jobs, pub } from './core.mjs'
 import { focus } from './local.mjs'
@@ -37,6 +38,8 @@ export async function jobsDo(b) {
   if (b.do === 'about') return jobsAbout()
   if (b.do === 'make') { const k = KINDS.find((x) => x.name === b.kind); return k?.make ? await k.make(b) : { ok: false, why: 'That kind of job cannot be made this way.' } }
   if (b.do === 'notes') return agentNotes(b)
+  if (b.do === 'take') return take()
+  if (b.do === 'seen') return saw(b)
   if (b.do === 'plan') { const t = String(b.text || '').trim().slice(0, 1500); return t ? plan(t, b.ctx, process.env.CORTEX_TEST === '1' ? b.form : undefined, process.env.CORTEX_TEST === '1' && Array.isArray(b.script) ? b.script : undefined) : { ok: false, why: 'Nothing was said.' } }
   const j = jobs.find((x) => x.id === b.id && x.state !== 'gone'); if (!j) return { ok: false, why: 'That work is no longer here.' }
   const done = (why) => why ? { ok: false, why } : { ok: true }

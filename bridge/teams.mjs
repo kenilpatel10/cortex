@@ -9,6 +9,7 @@ import readline from 'node:readline'
 
 const FILE = process.env.CORTEX_TEAMS_FILE || path.join(os.homedir(), '.cortex', 'teams.json')
 let st = { at: 0, chats: [], on: true, live: [] }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* no snapshot yet */ }
+for (const c of st.chats) if (c.at > Date.now() + 864e5) c.at = Date.now() - 90 * 864e5 // read with day and month the wrong way round: old, until the list says when
 const save = () => { mkdirSync(path.dirname(FILE), { recursive: true }); writeFileSync(FILE, JSON.stringify(st, null, 1), { mode: 0o600 }) }
 let proc = null, err = '', told = () => {}, seen = [], again = 0, fresh = () => {}
 /** Called once for every new message, with what is known of its chat: this is where it is judged. */
@@ -35,13 +36,16 @@ function heard(line) {
 const MAN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'teams-helper', 'manifest.json'), version = () => { try { return JSON.parse(readFileSync(process.env.CORTEX_HELPER_MANIFEST || MAN, 'utf8')).version } catch { return undefined } }
 const H = { seen: 0, n: 0, queue: [], wait: null, acks: new Map() }
 export const helperOn = () => Date.now() - H.seen < 45000
-const atOf = (w, i) => { const n = new Date(), t = /^(\d{1,2}):(\d{2})\s*([AP]M)?$/i.exec(w), d = /^(\d{1,2})\/(\d{1,2})/.exec(w), k = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.slice(0, 3).toLowerCase()); if (t) { let h = +t[1]; if (/pm/i.test(t[3] || '') && h < 12) h += 12; if (/am/i.test(t[3] || '') && h === 12) h = 0; n.setHours(h, +t[2], 0, 0) } else if (d) { n.setMonth(+d[1] - 1, +d[2]); n.setHours(18, 0, 0, 0); if (n > new Date()) n.setFullYear(n.getFullYear() - 1) } else if (k >= 0) { n.setDate(n.getDate() - ((n.getDay() - k + 7) % 7 || 7)); n.setHours(18, 0, 0, 0) } else { n.setDate(n.getDate() - 1); n.setHours(18, 0, 0, 0) } return n.getTime() - i }
+/** Teams writes a date the way the computer does: 14/11 or 11/14. A number above 12 anywhere in the list tells which comes first; otherwise what was seen last time. */
+const dayFirst = (ws) => { for (const w of ws) { const d = /^(\d{1,2})\/(\d{1,2})/.exec(w || ''); if (d && +d[1] > 12) return true; if (d && +d[2] > 12) return false } return st.dm === true }
+export const atOf = (w, i, dm = false) => { const n = new Date(), t = /^(\d{1,2}):(\d{2})\s*([AP]M)?$/i.exec(w), d = /^(\d{1,2})\/(\d{1,2})/.exec(w), k = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.slice(0, 3).toLowerCase()); if (t) { let h = +t[1]; if (/pm/i.test(t[3] || '') && h < 12) h += 12; if (/am/i.test(t[3] || '') && h === 12) h = 0; n.setHours(h, +t[2], 0, 0) } else if (d) { n.setMonth(+d[dm ? 2 : 1] - 1, +d[dm ? 1 : 2]); n.setHours(18, 0, 0, 0); if (n > new Date()) n.setFullYear(n.getFullYear() - 1) } else if (k >= 0) { n.setDate(n.getDate() - ((n.getDay() - k + 7) % 7 || 7)); n.setHours(18, 0, 0, 0) } else { n.setDate(n.getDate() - 1); n.setHours(18, 0, 0, 0) } return n.getTime() - i }
 const str = (v, n) => String(v ?? '').slice(0, n)
 export function helperSays(b) {
   H.seen = Date.now()
   if (b.n) { H.acks.get(b.n)?.({ ok: b.ok === true, why: str(b.why, 80) }); H.acks.delete(b.n); return }
   if (!Array.isArray(b.chats)) return; const was = new Map(st.chats.map((c) => [c.id, c])), now = Date.now(), news = []
-  const list = b.chats.slice(0, 60).filter((c) => /^(19:[\w.:@=-]{5,200}|48:notes)$/.test(c?.id) && c.name).map((c, i) => ({ id: c.id, name: str(c.name, 120), at: atOf(str(c.when, 12), i), text: str(c.text, 300), unread: c.unread === true, tag: c.tag === true }))
+  const dm = dayFirst(b.chats.map((c) => c?.when)); st.dm = dm
+  const list = b.chats.slice(0, 60).filter((c) => /^(19:[\w.:@=-]{5,200}|48:notes)$/.test(c?.id) && c.name).map((c, i) => ({ id: c.id, name: str(c.name, 120), at: atOf(str(c.when, 12), i, dm), text: str(c.text, 300), unread: c.unread === true, tag: c.tag === true }))
   for (const c of list) { const o = was.get(c.id); if (o && o.text === c.text && Math.abs(o.at - c.at) < 120000) c.at = o.at; if (c.unread && (!o ? now - c.at < 180000 && was.size : o.text !== c.text || (!o.unread && now - c.at < 180000)) && now - c.at < 600000) news.push(c) }
   const ids = new Set(list.map((c) => c.id)), key = JSON.stringify(list); st.chats = [...list, ...st.chats.filter((c) => !ids.has(c.id))].slice(0, 80); st.at = now
   for (const c of news) { const x = { id: 'tm' + now + Math.random().toString(36).slice(2, 5), at: now, cid: c.id, title: c.name, text: c.text, ...(c.tag ? { tag: true } : {}) }; st.live = [x, ...st.live].slice(0, 80); void fresh(x, c) }
@@ -55,7 +59,7 @@ export async function helperDo(type, { id, text }) {
   const c = st.chats.find((x) => x.id === id); if (!c) return { ok: false, why: 'unknownchat' }; if (!helperOn()) return { ok: false, why: 'nohelper' }
   if (type === 'send' && (!String(text || '').trim() || text.length > 4000)) return { ok: false, why: 'text' }
   const n = ++H.n, cmd = { n, type, id: c.id, name: c.name, ...(type === 'send' ? { text: String(text) } : {}) }
-  return new Promise((done) => { H.acks.set(n, done); setTimeout(() => { if (H.acks.delete(n)) done({ ok: false, why: type === 'send' ? 'unsure' : 'slow' }) }, type === 'send' ? 35000 : 5000); if (H.wait) H.wait(cmd); else H.queue.push({ cmd, born: Date.now() }) })
+  return new Promise((done) => { H.acks.set(n, done); setTimeout(() => { if (H.acks.delete(n)) done({ ok: false, why: type === 'send' ? 'unsure' : 'slow' }) }, type === 'send' || type === 'find' ? 110000 : 5000); if (H.wait) H.wait(cmd); else H.queue.push({ cmd, born: Date.now() }) })
 }
 function start() {
   if (proc || !st.on || process.platform !== 'linux') return; err = ''

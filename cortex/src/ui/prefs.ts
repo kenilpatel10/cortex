@@ -98,6 +98,7 @@ function nav(): string {
     <h4 class="sh4">Also on screen</h4><div class="cfl">
     ${row('rows', 'Small handles at the edges', 'They show where a hidden bar comes out', sw('off:handles', shownToo('handles'), 'Small handles at the edges'))}
     ${row('term', 'Session list on hover', 'In Terminals, a hidden list slides out at the left edge', sw('off:rail', shownToo('rail'), 'Session list on hover'))}
+    ${row('send', 'Bar for selected text', 'In Terminals, select text to send it, add it to a chat or open it in a new terminal', sw('off:pick', shownToo('pick'), 'Bar for selected text'))}
     ${row('activity', 'Activity messages', 'Who reviewed or merged what, at the bottom of the home screen', sw('off:feed', shownToo('feed'), 'Activity messages'))}
     ${row('cloud-ok', 'Sync status', 'It always comes back when something is wrong', sw('off:sync', shownToo('sync'), 'Sync status'))}</div>${reset('nav')}`
 }
@@ -108,7 +109,7 @@ function waterHtml(): string {
   return `<div class="cfl">${row('drop', 'Remind me to drink', w.on ? 'A small card in the notch asks when it is time' : 'Off', sw('water', w.on, 'Water reminders'))}
     ${w.on ? row('gauge', 'Goal and hours', '', `<div class="cfsel">${pick('goal', [4, 6, 8, 10, 12], (n) => n + ' glasses')}${pick('every', [30, 45, 60, 75, 90, 120], (n) => `every ${n} min`)}${hrs('from', 0)}${hrs('to', 1)}</div>`) : ''}</div>`
 }
-const CAP: Record<string, [string, string, string]> = { log: ['check-circle', 'Log work', 'Into My Day and Cadence'], remind: ['timer', 'Set a reminder', 'It rings at the notch, in any app'], note: ['items', 'Write a note', 'Kept in Notes and reminders'], idea: ['idea', 'Keep an idea', 'Kept in Notes and reminders'], water: ['drop', 'Drink water', 'The water card, in any app'], term: ['term', 'Open Terminals', 'Brings Cortex forward on that screen'] }
+const CAP: Record<string, [string, string, string]> = { log: ['check-circle', 'Log work', 'Into My Day and Cadence'], remind: ['timer', 'Set a reminder', 'It rings at the notch, in any app'], note: ['items', 'Write a note', 'Kept in Notes and reminders'], idea: ['idea', 'Keep an idea', 'Kept in Notes and reminders'], water: ['drop', 'Drink water', 'The water card, in any app'], term: ['term', 'Open Terminals', 'Brings Cortex forward on that screen'], pick: ['send', 'Use selected text', 'Select text in any app, then press it: send, explain, ticket, new terminal'] }
 function deskHtml(): string {
   const d = desk, no = 'Only in the Cortex app, not in a browser'
   return `<h3>Desktop and voice</h3><p class="slead">Cortex outside its own window: at the screen’s notch, in the menu bar, and by voice.</p>
@@ -203,7 +204,7 @@ export const FIND: [string, string, string][] = [
   ['Theme', 'colour color dark black graphite nebula ocean ember midnight', 'look'], ['Accent', 'colour color blue violet pink cyan silver', 'look'], ['Home screen', '3d lean interface', 'look'], ['Motion', 'animation reduced', 'look'],
   ['Open under the pointer', 'hover notch cursor', 'notch'], ['What goes where', 'notch icons tabs more teams brief ask talk bell claude ideas deskdive order hide', 'notch'], ['What is running', 'song timer music chip', 'notch'],
   ['Hide the notch', 'slide away always', 'notch'], ['Side bar', 'navigation dock hide slide left right off', 'nav'], ['Round menu', 'right click space radial pie anywhere', 'nav'], ['Screens', 'order hide show office people 3d navigation', 'nav'], ['Also on screen', 'handles session list activity messages sync status hide', 'nav'], ['How an alert shows', 'sound chime glow desktop test try water drink reminder', 'alerts'],
-  ['Ask from anywhere', 'shortcut notch sign island place', 'desk'], ['Shortcuts from any app', 'option key log reminder note idea terminals', 'desk'], ['Start at login', 'autostart', 'desk'], ['Live wallpaper', 'background brain battery', 'desk'], ['Open links in', 'browser safari chrome', 'desk'], ['Clap twice to talk', 'microphone voice', 'desk'],
+  ['Ask from anywhere', 'shortcut notch sign island place', 'desk'], ['Shortcuts from any app', 'option key log reminder note idea terminals selected text select anywhere', 'desk'], ['Start at login', 'autostart', 'desk'], ['Live wallpaper', 'background brain battery', 'desk'], ['Open links in', 'browser safari chrome', 'desk'], ['Clap twice to talk', 'microphone voice', 'desk'],
   ['You', 'name company profile', 'you'], ['Connections', 'azure tfs token pat cadence agent os hub teams sign in connect', 'conn'], ['Projects', 'folder repository repos code', 'repos'], ['Team areas', 'module owner', 'areas'],
   ['Reviews', 'model automatic pull request rules review', 'ai'], ['Assistant', 'brief morning notes memory nudges', 'brain'], ['My team', 'alerts members people', 'alerts'], ['How much reaches you', 'notification alerts quiet all nothing', 'alerts'], ['Phone', 'mobile tailscale pair', 'phone'], ['Is everything running', 'health programs computer', 'pc'],
 ]

@@ -1,5 +1,5 @@
 import { change, D, step, str } from '../core.mjs'
-import { add } from '../run.mjs'
+import { add, startNow } from '../run.mjs'
 /** Put on the job what its card shows for a checked item. `v` is what TFS answered when asked whether it would take it. */
 function dress(j, m, v) {
   const twin = v.twin ? `Ticket ${v.twin} already has exactly this title. Start only if you want a second one.` : ''
@@ -21,6 +21,13 @@ export default {
     const steps = [step('tfsnew', '')]; if (f.agent_os) steps.push(step('aos', 'Then add it to Agent OS, waiting in the backlog'))
     // a ticket with the same title waits for your press instead of counting down
     return { ok: true, job: add(dress({ kind: this.name, said: c.text, brief: '', steps, kinds: await D.tfsKinds(), auto: v.twin ? 0 : c.wait(this), grave: !!v.twin }, m, v)) }
+  },
+  /** Made by a button whose own card showed the title and the text: the press is the go-ahead. A twin still waits for a second press. */
+  async make(b) {
+    const m = { type: str(b.make?.type, 40) || 'Task', title: str(b.make?.title, 250), description: str(b.make?.description, 8000), assign: '', parent: '', fixVersion: '', priority: '' }; if (!m.title) return { ok: false, why: 'It needs a title.' }
+    const v = await D.tfsNew(m, true); if (!v.ok) return { ok: false, why: 'Nothing was created. ' + v.error }
+    const r = { ok: true, job: add(dress({ kind: this.name, said: str(b.said, 300), brief: '', steps: [step('tfsnew', '')], kinds: await D.tfsKinds(), auto: 0, grave: !!v.twin, ...(b.pressed ? { by: 'button' } : {}) }, m, v)) }
+    if (b.pressed && !v.twin) startNow(r.job.id); return r
   },
   /** A change made on the card before it starts: kind of item, title or text. TFS is asked again, and nothing changes if it would refuse. */
   async edit(j, b) {

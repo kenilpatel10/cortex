@@ -16,7 +16,7 @@ export async function home() { const n = {}, s = await D.cached(); if (s.hiveLoo
 /** Only the terminals, straight from Hivemind: cheap enough to ask every few seconds, unlike the full scan of every project. */
 /** How `hive` is told which workspace: by its folder, or not at all when Hivemind keeps one workspace for everything ('*'). */
 export const ws = (w) => (w && w !== '*' ? [`--repo=${w}`] : [])
-export async function terms() { const w = await home(); if (!w) return null; const r = await D.sh('hive', ['ctl', 'agents', ...ws(w), '--json']); try { return JSON.parse(r.out).agents } catch { return null } }
+export async function terms() { const w = await home(); if (!w) return null; const r = await D.sh('hive', ['ctl', 'agents', ...ws(w), '--json']); try { const l = JSON.parse(r.out).agents; if (l) return l } catch { /* the Hivemind app is closed */ } return D.deckSend ? (await D.cached()).sessions : null }
 export async function groups() { const w = await home(); if (!w) return []; const r = await D.sh('hive', ['ctl', 'frames', ...ws(w), '--json']); try { return (JSON.parse(r.out).frames || []).map((f) => ({ id: f.id, name: f.name })) } catch { return [] } }
 /** Where the pull requests of this project live, worked out from an open pull request's own address. Used when the folder's saved remotes are stale or point somewhere else. */
 export async function prHome(repo) {
@@ -47,5 +47,5 @@ export const plain = (h) => String(h || '').replace(/<(br|\/p|\/div|\/li|\/h\d|\
 export const nice = (t) => String(t).replace(/[^\w .:#-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'Work'
 export const fail = (o) => /FORBIDDEN/.test(o.err || '') ? 'Hivemind did not allow it: this needs `hive grant create` once.' : (o.err || 'Hivemind did not answer').slice(0, 200)
 /** Type a message into a terminal. Returns what went wrong, or nothing. */
-export async function send(tile, text) { if (!TILE.test(tile || '')) return 'This work has no terminal.'; const o = await D.sh('hive', ['ctl', 'send', '--json', tile, String(text).replace(/^-+/, '')], undefined, 20000); return o.ok ? '' : fail(o) }
+export async function send(tile, text) { if (!TILE.test(tile || '')) return 'This work has no terminal.'; const o = await D.sh('hive', ['ctl', 'send', '--json', tile, String(text).replace(/^-+/, '')], undefined, 20000); if (o.ok) return ''; const r = await D.deckSend?.(tile, text).catch(() => null); return r?.ok ? '' : fail(o) }
 export async function focus(j) { if (!TILE.test(j.tile || '')) return 'This work has no terminal.'; const o = await D.sh('hive', ['ctl', 'focus', j.tile, '--json']); return o.ok ? '' : fail(o) }

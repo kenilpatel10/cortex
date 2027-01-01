@@ -29,7 +29,7 @@ export async function termSessions(sh, agent, folder, known) {
 }
 /** Opens the project's folder in Hivemind (or uses the one that is open) and starts the agent in it. */
 export async function termNew(sh, j, more = []) {
-  const folder = String(j.folder || ''), agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 4000)
+  const folder = String(j.folder || ''), agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 12000)
   const known = [...await projects(), ...more], p = known.find((x) => x.path === folder)
   if (!p) return { ok: false, error: 'That folder is not one of your projects.' }
   if (!(await agents(sh)).includes(agent)) return { ok: false, error: 'That agent is not installed.' }
