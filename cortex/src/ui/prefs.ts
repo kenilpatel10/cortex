@@ -105,7 +105,7 @@ function nav(): string {
 function waterHtml(): string {
   const w = water(), hrs = (k: 'from' | 'to', lo: number) => `<select data-water="${k}" aria-label="${k === 'from' ? 'From' : 'Until'}">${Array.from({ length: 24 }, (_, i) => i + lo).map((n) => `<option value="${n}"${w[k] === n ? ' selected' : ''}>${String(n).padStart(2, '0')}:00</option>`).join('')}</select>`
   const pick = (k: 'goal' | 'every', l: number[], f: (n: number) => string) => `<select data-water="${k}" aria-label="${k === 'goal' ? 'Goal' : 'How often'}">${[...new Set([...l, w[k]])].sort((x, y) => x - y).map((n) => `<option value="${n}"${w[k] === n ? ' selected' : ''}>${f(n)}</option>`).join('')}</select>`
-  return `<div class="cfl">${row('drop', 'Remind me to drink', w.on ? 'A glass comes out of the notch when it is time' : 'Off', sw('water', w.on, 'Water reminders'))}
+  return `<div class="cfl">${row('drop', 'Remind me to drink', w.on ? 'A small card in the notch asks when it is time' : 'Off', sw('water', w.on, 'Water reminders'))}
     ${w.on ? row('gauge', 'Goal and hours', '', `<div class="cfsel">${pick('goal', [4, 6, 8, 10, 12], (n) => n + ' glasses')}${pick('every', [30, 45, 60, 75, 90, 120], (n) => `every ${n} min`)}${hrs('from', 0)}${hrs('to', 1)}</div>`) : ''}</div>`
 }
 function deskHtml(): string {

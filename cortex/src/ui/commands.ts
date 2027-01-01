@@ -29,7 +29,7 @@ export const COMMANDS: Command[] = [
   { name: 'note', args: '<text>', desc: 'Keep a note in your brief', icon: 'items', needsArg: true },
   { name: 'mode', args: 'reviews · triage · standup · focus', desc: 'Set up the screen for what you are doing', icon: 'sparkles', needsArg: true },
   { name: 'idea', args: '<text>', desc: 'Keep an idea', icon: 'idea', needsArg: true },
-  { name: 'water', args: 'show', desc: 'Count a glass of water, or show the glass', icon: 'drop' },
+  { name: 'water', args: 'show', desc: 'Count a glass of water, or show the reminder', icon: 'drop' },
   { name: 'timer', args: '25 · 10 tea · stop', desc: 'Start or stop a timer', icon: 'timer', needsArg: true },
   { name: 'chrome', args: 'github.com · how to…', desc: 'Open a site, or search the web', icon: 'globe', needsArg: true },
   { name: 'youtube', args: '<search>', desc: 'Search YouTube', icon: 'music', needsArg: true },
@@ -90,7 +90,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'ask': return a ? { ai: a } : { kind: 'text', text: 'Add your question, for example `/ask why is #528 stuck`.' }
     case 'msg': return a ? messageCard(a) ?? { kind: 'text', text: `I don't have a Teams chat that matches “${a.split(/\s+/)[0]}”. I know ${chats().length} chats; open that chat in Teams once so I can see it.` } : { kind: 'text', text: 'Say who and what, for example `/msg krinal please check #730`.' }
     case 'idea': return a ? { kind: 'remember', text: 'Idea kept. It is in your brief.', note: a, idea: true } : { kind: 'text', text: 'Add the idea, for example `/idea group the bell by PR`.' }
-    case 'water': if (/^(show|remind|glass)/.test(low)) return { run: () => dispatchEvent(new CustomEvent('cortex:water')), text: 'Pouring a glass. Double-click it when you have finished.' }; return { run: () => drink(), text: `That makes ${water().n + 1} of ${water().goal} glasses today.` }
+    case 'water': if (/^(show|remind|glass)/.test(low)) return { run: () => dispatchEvent(new CustomEvent('cortex:water')), text: 'The water card is in the notch. Press “I drank one” when you have finished.' }; return { run: () => drink(), text: `That makes ${water().n + 1} of ${water().goal} glasses today.` }
     case 'timer': {
       if (/^(stop|off|cancel)/.test(low)) { const t = timer(); stopTimer(); return { kind: 'text', text: t ? `Stopped “${t.label}”.` : 'No timer is running.' } }
       const m = /^(\d{1,3})\s*(?:m|min|mins|minutes?)?\b\s*(.*)$/i.exec(a), n = m ? +m[1]! : 0; return n >= 1 && n <= 600 ? { run: () => startTimer(n, m![2]!.trim() || (n >= 25 ? 'Focus' : 'Timer')), text: `Timer set for ${n} minute${n === 1 ? '' : 's'}. It counts down in the notch.` } : { kind: 'text', text: 'Say how many minutes, for example `/timer 25` or `/timer 10 tea`.' }

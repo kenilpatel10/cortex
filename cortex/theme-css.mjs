@@ -1,7 +1,8 @@
 /**
  * Themes. The styles were written with fixed colours; while they are built, every blue and every dark or grey tone in them is turned into one that follows the theme:
- *   strong blues  → the accent      (--ah: hue turn, --ac: strength)
- *   quiet tones   → the surfaces    (--sh: hue turn, --sc: strength, --sl: lightness of the dark ones)
+ *   strong blues  → the accent      (--th-ah: hue turn, --th-ac: strength)
+ *   quiet tones   → the surfaces    (--th-sh: hue turn, --th-sc: strength, --th-sl: lightness of the dark ones)
+ * The names start with --th- because the app has its own --sh (a shadow, and a height in the ask bar) and --ac (a team's colour): one name for two things leaves a colour empty, so see-through.
  * Green, amber, red and the colours of teams and robots mean something, so they stay as they are.
  */
 const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -16,8 +17,8 @@ const f = (n) => String(+n.toFixed(4))
 export function themed(R, G, B, alpha = '') {
   const { l, c, h } = oklch(R, G, B), cold = h > 225 && h < 290; if (c < 0.004 || !cold) return null
   const a = alpha ? ` / ${alpha}` : ''
-  if (c >= 0.085 && l > 0.42) return `oklch(${f(l)} calc(${f(c)}*var(--ac,1)) calc(${f(h)} + var(--ah,0))${a})`
-  return `oklch(${l < 0.4 ? `calc(${f(l)}*var(--sl,1))` : f(l)} calc(${f(c)}*var(--sc,1)) calc(${f(h)} + var(--sh,0))${a})`
+  if (c >= 0.085 && l > 0.42) return `oklch(${f(l)} calc(${f(c)}*var(--th-ac,1)) calc(${f(h)} + var(--th-ah,0))${a})`
+  return `oklch(${l < 0.4 ? `calc(${f(l)}*var(--th-sl,1))` : f(l)} calc(${f(c)}*var(--th-sc,1)) calc(${f(h)} + var(--th-sh,0))${a})`
 }
 export function themeCss(css) {
   // addresses (pictures inside the file) and registered start values must keep plain colours

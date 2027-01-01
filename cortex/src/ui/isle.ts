@@ -1,7 +1,7 @@
 import { store } from '../core/store'
 /**
  * The island. One black shape hangs from the top edge and everything that opens from the notch lives inside it: Brief and Ask, the bell, the live panel,
- * alerts, reminders, voice and the water glass. The shape follows whichever is open with a real spring, so going from one to another stretches and settles instead of closing and opening.
+ * alerts, reminders, voice and the water reminder. The shape follows whichever is open with a real spring, so going from one to another stretches and settles instead of closing and opening.
  */
 // what you opened yourself comes first; alerts, water and reminders wait behind it and return when you close it
 const ORDER = ['.vox', '.hubp:not([hidden])', '.npanel:not([hidden])', '.asst:not([hidden])', '.notch.show:not(.measure)', '.wisle.open', '.rems:not(:empty)']

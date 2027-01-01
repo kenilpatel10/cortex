@@ -16,7 +16,7 @@ export const ACCENTS: Accent[] = [
 type T = { theme?: string; tint?: string }
 export const baseOf = (s: T): Base => BASES.find((b) => b.id === s.theme) ?? BASES[0]!
 export const accentOf = (s: T): Accent => ACCENTS.find((a) => a.id === s.tint) ?? ACCENTS[0]!
-export const vars = (b: Base, a: Accent): Record<string, string> => ({ '--sh': String(b.sh), '--sc': String(b.sc), '--sl': String(b.sl), '--ah': String(a.ah), '--ac': String(a.ac) })
+export const vars = (b: Base, a: Accent): Record<string, string> => ({ '--th-sh': String(b.sh), '--th-sc': String(b.sc), '--th-sl': String(b.sl), '--th-ah': String(a.ah), '--th-ac': String(a.ac) })
 export function applyTheme(s: T, el: HTMLElement = document.documentElement): void { for (const [k, v] of Object.entries(vars(baseOf(s), accentOf(s)))) el.style.setProperty(k, v); if (el === document.documentElement) dispatchEvent(new CustomEvent('cortex:theme')) }
 /** For a page of its own (the ask bar at the notch): what is chosen now, and again whenever it changes in the main window. */
 export function followTheme(): void {

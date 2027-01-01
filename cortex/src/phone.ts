@@ -1,6 +1,6 @@
 import { parseRemind } from './core/memory'
 import { drink, setWater, water } from './core/water'
-import { paintLiquid, ripple, run } from './ui/liquid'
+import { dropsHtml } from './ui/drops'
 import { showWork, startWork, type Tab, heroRot } from './phone-work'
 import { startHealth } from './phone-health'
 import { startOrb } from './phone-orb'
@@ -19,7 +19,7 @@ const keep = () => { localStorage.setItem('cx.items', JSON.stringify(items.slice
 const post = (p: string, b: unknown) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(b) })
 const TABS: Tab[] = ['brain', 'work', 'sessions', 'home']; let tab: Tab = TABS.find((t) => t === (location.hash === '#day' ? 'home' : location.hash.slice(1))) ?? TABS.find((t) => t === localStorage.getItem('cx.tab')) ?? 'brain', work = localStorage.getItem('cx.work') === '1'
 /** The Work tab is there only while the computer allows work from the phone. */
-const tabs = () => { const w = !!token && work, t: Tab = w ? tab : 'home'; $('nav').hidden = !w; $('#dayb').hidden = !w; $('#workoff').hidden = !token || work || !synced; for (const x of TABS) $('#' + x).hidden = !token || t !== x; $('#home').classList.toggle('w', w); document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); showWork(w, t); if (t === 'home' && token) { run(); paintLiquid() } }
+const tabs = () => { const w = !!token && work, t: Tab = w ? tab : 'home'; $('nav').hidden = !w; $('#dayb').hidden = !w; $('#workoff').hidden = !token || work || !synced; for (const x of TABS) $('#' + x).hidden = !token || t !== x; $('#home').classList.toggle('w', w); document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); showWork(w, t) }
 const goTab = (t: Tab) => { const m = $('#' + t), again = tab === t; tab = t; localStorage.setItem('cx.tab', tab); tabs(); scrollTo(0, 0); if (!again) { m.classList.add('enter'); setTimeout(() => m.classList.remove('enter'), 750) } }
 document.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]'); if (b) goTab(b.dataset.tab as Tab) })
 icons(); const pairOrb = startOrb($<HTMLCanvasElement>('#pair canvas'))
@@ -36,8 +36,8 @@ const unsplash = (say = '') => { if (splashed) return; if (say) $('#splash small
   setTimeout(() => { heroRot(splashOrb.rot()); hero.classList.remove('hold'); sp.classList.add('out'); setTimeout(end, 340) }, 900)
 }; setTimeout(go, Math.max(0, 2300 - performance.now())) }
 setTimeout(unsplash, 8000)
-const show = () => { if (!token) unsplash(); $('#pair').hidden = !!token; pairOrb.on(!token); tabs(); if (token) { draw(); run(); paintLiquid(); void sync() } }
-const draw = () => { const w = water(); $('#you b').textContent = w.n >= w.goal ? `Goal reached: ${w.n} glasses` : `${w.n} of ${w.goal} glasses`; $('#you ul').innerHTML = items.slice(-8).reverse().map((x) => `<li>${esc(x.t)}<small>${{ note: 'Note', idea: 'Idea', remind: 'Reminder' }[x.kind]}${x.at ? ' · ' + new Date(x.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''} · ${x.sent ? 'on your computer' : 'waiting to send'}</small></li>`).join('') }
+const show = () => { if (!token) unsplash(); $('#pair').hidden = !!token; pairOrb.on(!token); tabs(); if (token) { draw(); void sync() } }
+const draw = () => { const w = water(); $('#you .wd').innerHTML = dropsHtml(22); $('#you b').textContent = w.n >= w.goal ? `Goal reached: ${w.n} glasses` : `${w.n} of ${w.goal} glasses`; $('#you ul').innerHTML = items.slice(-8).reverse().map((x) => `<li>${esc(x.t)}<small>${{ note: 'Note', idea: 'Idea', remind: 'Reminder' }[x.kind]}${x.at ? ' · ' + new Date(x.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''} · ${x.sent ? 'on your computer' : 'waiting to send'}</small></li>`).join('') }
 const live = (ok: boolean) => { const l = $('.live'); l.textContent = ok ? '● Connected' : 'Not connected'; l.classList.toggle('ok', ok) }
 async function sync() {
   if (busy || !token) return; busy = true
@@ -45,12 +45,12 @@ async function sync() {
     const send = items.filter((x) => !x.sent), d = owed ? 1 : 0, r = await post('/p/sync', { items: send.map(({ id, kind: k, t, at }) => ({ id, kind: k, t, at })), ...(d ? { drink: d } : {}) })
     if (r.status === 401) { token = ''; localStorage.removeItem('cx.token'); keyKeep(); busy = false; return show() } if (!r.ok) throw 0
     const j = (await r.json()) as { water?: { n: number; date: string; goal: number; last: number } | null; work?: boolean }; if (!!j.work !== work || !synced) { synced = true; work = !!j.work; localStorage.setItem('cx.work', work ? '1' : '0'); tabs() } send.forEach((x) => { x.sent = true }); owed -= d; keep(); live(true); if (!work) unsplash()
-    if (j.water && !owed && j.water.date === water().date && j.water.n !== water().n) { setWater({ n: j.water.n, goal: j.water.goal, last: j.water.last }); ripple(0.5, -0.05) }
+    if (j.water && !owed && j.water.date === water().date && j.water.n !== water().n) { setWater({ n: j.water.n, goal: j.water.goal, last: j.water.last }) }
     draw()
   } catch { live(false); unsplash('Your computer did not answer') } busy = false; if (owed) setTimeout(() => void sync(), 200)
 }
-const sip = () => { drink(); ripple(0.5, -0.07); navigator.vibrate?.(18); owed++; keep(); draw(); void sync() }
-let tap = 0; const cv = $('#you canvas'); cv.addEventListener('click', (e) => { const n = Date.now(); ripple(e.offsetX / cv.clientWidth, -0.03); if (n - tap < 420) { tap = 0; sip() } else tap = n }); cv.addEventListener('keydown', (e) => { if (e.key === 'Enter') sip() })
+const sip = () => { drink(); navigator.vibrate?.(18); owed++; keep(); draw(); void sync() }
+$('#you .wgo').addEventListener('click', sip)
 let pairing = false
 $('#pair form').addEventListener('submit', (e) => { e.preventDefault(); const m = $('#pair .msg'), c = $<HTMLInputElement>('#code'), b = $<HTMLButtonElement>('#pair button'); if (pairing) return; if (c.value.length !== 6) { m.textContent = 'The code has 6 digits.'; return } pairing = true; b.disabled = true; m.textContent = 'Connecting…'
   post('/p/pair', { code: c.value, name: IOS ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Phone' }).then(async (r) => { const j = (await r.json()) as { token?: string; error?: string }; if (j.token) { token = j.token; localStorage.setItem('cx.token', token); c.value = ''; m.textContent = ''; keyKeep(); show(); void pushKeep(post).then(() => pushDraw()) } else { m.textContent = j.error ?? 'That did not work.'; c.value = ''; c.focus() } }).catch(() => { m.textContent = 'The computer did not answer.' }).finally(() => { pairing = false; b.disabled = false }) })
