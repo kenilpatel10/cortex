@@ -2,6 +2,7 @@
 // It sends the sentence to the same planner as Ask. An answer is shown here; work that Cortex starts (a terminal, a review, a message) is shown as a short card with its countdown.
 import { postJson } from './core/http'
 import { watchFix } from './core/fix'
+import { fixNote, fixReminder } from './core/keepfix'
 import { addAsked, CHATS, lastAsked, NOW, setNow, tail } from './core/chats'
 import { phaseOf, tellJob } from './core/jobtell'
 import type { Job as Live } from './core/jobs'
@@ -129,7 +130,7 @@ function go(to: State, quiet = false, soft = false) {
   clearTimeout(byeT); const from = state; state = to; if (to !== 'note') dry()
   // out of nothing: start from the notch's own shape, then grow
   if (from === 'closed' && to !== 'closed') { state = 'closed'; snap = true; fit(); void isle.offsetWidth; snap = false; fit(); void isle.offsetWidth; state = to; if (to === 'open') brain.intro() }
-  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); if (!soft) { shell?.focus(); box.focus(); fix.warm() } }
+  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); fix.warm(); if (!soft) { shell?.focus(); box.focus() } }
   else if (to === 'note') { fit(); if (from === 'closed') burst() }
   else if (to === 'mini') { if (!box.value && !busy && !ear) { mode = 'ask'; box.placeholder = MODES.ask.ph } box.blur(); fit(); if (!soft) shell?.rest() }
   else { fit(); byeT = window.setTimeout(() => { if (state === 'closed') shell?.hide() }, 380) }
@@ -176,18 +177,18 @@ async function ask(text: string, auto = true, typed?: string) {
   if (r.jobs && r.jobs.length > 1) { try { const l = ((await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs: Job[] }).jobs; for (const id of r.jobs) { const j = l.find((x) => x.id === id); if (j && id !== r.job?.id) turns.push({ q: '', a: '', job: j }) } } catch { /* they are in Cortex all the same */ } }
   off(); t.did = r.did; t.cards = r.cards; if (r.job) { t.job = r.job; t.a = r.say ?? '' } else { t.a = r.say ?? r.why ?? 'That is not something I can do from here.'; t.bad = !r.say }
   // the same talk is in Cortex: kept with what you asked there
-  if (!ctl.signal.aborted) addAsked(text, r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: t.a, src: 'Answered at the notch' }, typed)
+  if (!ctl.signal.aborted) addAsked(t.q, r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: t.a, src: 'Answered at the notch' }, t.typed)
   // answered while it was shrunk: the small sign lights up, and waits for you
   fresh = state === 'mini'; paint(); if (state === 'open') box.focus()
 }
 /** What you typed or said goes where the open tab says. */
-const send = (text: string, typed?: string) => (mode === 'ask' ? ask(text, true, typed) : mode === 'log' ? logIt(text) : keepIt(text))
+const send = (text: string, typed?: string) => (mode === 'ask' ? ask(text, true, typed) : mode === 'log' ? logIt(text) : keepIt(text, typed))
 /** A short thing was kept: show it, then go back to the notch by itself, unless you are going on. */
 const leave = () => { clearTimeout(byeMode); byeMode = window.setTimeout(() => { if (state !== 'open' || box.value || busy || ear) return; if (hot) return leave(); turns = turns.filter((t) => !t.own); fresh = false; go(L.stay ? 'mini' : 'closed') }, 2600) }
-function keepIt(text: string) {
+function keepIt(text: string, typed?: string) {
   text = text.trim(); if (!text || busy) return; const said = spoken; spoken = false; let t: Turn
-  if (mode === 'remind') { const r = parseRemind(text); if (!r) { box.value = text; return paint() } addReminder(r); t = { q: text, a: '', said, own: true, rows: [{ t: r.t, r: when(r.at) }], undo: () => { dropReminder(r.id); return true } } }
-  else { const idea = mode === 'idea'; addNote(text, idea); const at = kept().at(-1)?.at; t = { q: text, a: '', said, own: true, rows: [{ t: idea ? 'Idea kept' : 'Note kept', s: 'In Notes and reminders' }], undo: () => { if (at === undefined) return false; dropNote(at); return true } } }
+  if (mode === 'remind') { const r = parseRemind(text); if (!r) { box.value = text; return paint() } addReminder(r); if (typed === text) fixReminder(r.id, text, (f, n) => { t.q = f; t.typed = text; t.rows = [{ t: n.t, r: when(n.at) }]; paint() }); t = { q: text, a: '', said, own: true, rows: [{ t: r.t, r: when(r.at) }], undo: () => { dropReminder(r.id); return true } } }
+  else { const idea = mode === 'idea'; addNote(text, idea); const at = kept().at(-1)?.at; if (!said) fixNote(at, (f) => { t.q = f; t.typed = text; paint() }); t = { q: text, a: '', said, own: true, rows: [{ t: idea ? 'Idea kept' : 'Note kept', s: 'In Notes and reminders' }], undo: () => { if (at === undefined) return false; dropNote(at); return true } } }
   turns = [...turns, t].slice(-8); box.value = ''; paint(); leave()
 }
 async function logIt(text: string) {
@@ -240,9 +241,9 @@ isle.addEventListener('click', (e) => { if (state === 'mini' && (e.target as Ele
   // the Cortex icon always opens the ask bar; the rest of the sign opens what waits
   if (notes.length && !fresh && !busy && e.clientX - isle.getBoundingClientRect().left > 62) return showNotes(true); go('open', true) })
 $('#modes').addEventListener('click', (e) => { const m = (e.target as Element).closest<HTMLElement>('[data-m]')?.dataset.m as Mode | undefined; if (m) { setMode(m); box.focus() } })
-// corrected while you type, in every tab; what was said has its own corrections
+// corrected while you type, in every tab; a reminder waits longer, as a day misspelled would be a wrong day; what was said has its own corrections
 const fix = watchFix(box, (b) => postJson('/api/fix', b).then((r) => r.json()), () => !ear, () => turns.at(-1)?.a ?? '')
-$('#f').addEventListener('submit', (e) => { e.preventDefault(); if (box.readOnly || busy || ear) return; const v = box.value.trim(); if (spoken) return void send(v); void fix.take(v).then((text) => send(text, v)) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); if (box.readOnly || busy || ear) return; const v = box.value.trim(); if (spoken || mode === 'note' || mode === 'idea') return void send(v); void fix.take(v, (f) => { const t = [...turns].reverse().find((x) => x.q === v && !x.own); if (t) { t.q = f; t.typed = v; paint() } }, mode === 'remind' ? 6000 : undefined).then((text) => send(text, v)) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
 micB.addEventListener('click', talk); goB.innerHTML = IC.go; fullB.addEventListener('click', () => shell?.open(turns.filter((t) => !t.wait && !t.own).map((t) => ({ q: t.q, a: t.a || (t.job ? `Started: ${t.job.title}` : '') }))))
 out.addEventListener('click', (e) => { const el = e.target as HTMLElement, cp = el.closest<HTMLElement>('[data-copy]'); if (el.closest('[data-undo]')) return void ask('undo that'); const ub = el.closest<HTMLElement>('[data-un]'); if (ub) return void takeBack(Number(ub.dataset.un)); if (cp) { void navigator.clipboard.writeText(turns[Number(cp.dataset.copy)]?.a ?? '').then(() => { cp.querySelector('span')!.textContent = 'Copied'; setTimeout(() => { const x = cp.querySelector('span'); if (x) x.textContent = 'Copy' }, 1400) }).catch(() => {}); return }
   const jb = el.closest<HTMLElement>('[data-job]'); if (jb) return shell?.main?.('cortex:job', jb.dataset.job)

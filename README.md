@@ -91,7 +91,7 @@ A file in `~/.cortex/connections` is a program that runs with your rights, so on
 ## Spelling in Ask
 
 What you type in Ask, at the notch and on the phone is corrected while you type, so it is mostly ready when you press Enter; it never holds
-Enter for more than a second and a half. Each time you pause, the draft goes to Claude (Sonnet), also when you do not send it, and counts
+Enter for more than a second and a half. Notes, ideas and reminders are kept at once and corrected a moment later. Each time you pause, the draft goes to Claude (Sonnet), also when you do not send it, and counts
 toward your Claude usage. Numbers, branches, paths, links and text in quotes stay as typed. Point at a sentence to see what you typed.
 
 ## Where things are kept

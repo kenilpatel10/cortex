@@ -61,7 +61,7 @@ export function fixer(make, names = () => []) {
   const close = () => { for (const i of [0, 1]) { all[i]?.c.end(); all[i] = null } }
   async function one(p, recent, i) {
     const s = open(i); await s.up; if (!s.c.ready()) return undefined; s.busy = true; s.turns++
-    const r = await s.c.ask(`${recent ? `<recent>\n${recent}\n</recent>\n\n` : ''}${p.before ? `<before>\n${p.before}\n</before>\n\n` : ''}<draft>\n${p.text}\n</draft>`, null, undefined, 6000).catch(() => ({ ok: false })); s.busy = false
+    const r = await s.c.ask(`${recent ? `<recent>\n${recent}\n</recent>\n\n` : ''}${p.before ? `<before>\n${p.before}\n</before>\n\n` : ''}<draft>\n${p.text}\n</draft>`, null, undefined, 30000).catch(() => ({ ok: false })); s.busy = false
     if (!r.ok) { s.c.end(); if (all[i] === s) all[i] = null } else if (s.turns >= TURNS) open(i) // a late answer must not be taken for the next one; a long talk starts again, ahead of the next draft
     return r.ok ? accept(p.text, r.text) ?? p.text : undefined
   }
@@ -86,5 +86,6 @@ export async function fixDo(b) {
   if (process.env.CORTEX_TEST === '1' && !process.env.CORTEX_FIX_MODEL) return { ok: true, text: String(b.text || '') }
   if (!(await D.on())) return { ok: true, text: String(b.text || '') } // no Claude on this computer
   if (b.warm) { mine().warm(); return { ok: true } }
-  return { ok: true, text: await mine().fix(String(b.text || '').slice(0, 2100), b.recent, b.draft === true) }
+  const text = String(b.text || '').slice(0, 2100), t = await mine().fix(text, b.recent, b.draft === true)
+  return { ok: true, text: b.late === true && t === text.trim() ? await mine().fix(text, b.recent) : t } // late: nobody waits for it, so when Claude did not answer it is asked once more (an answer is kept, so a right sentence costs nothing)
 }

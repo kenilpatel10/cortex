@@ -459,7 +459,7 @@ export function mountAssistant(parent: HTMLElement) {
     else if (e.key === 'Escape') { e.stopPropagation(); menu.hidden = true }
   })
   menu.addEventListener('mousedown', (e) => { e.preventDefault(); const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cmd]'); const c = COMMANDS.find((x) => x.name === b?.dataset.cmd); if (c) pickCmd(c) })
-  panel.querySelector('.askform')!.addEventListener('submit', (e) => { e.preventDefault(); const i = panel.querySelector<HTMLInputElement>('.askform input')!; if (i.readOnly) return; if (busy) return stopAsk(); const v = i.value.trim(); menu.hidden = true; void fix.take(v).then((text) => { i.value = ''; return ask(text, { typed: v }) }) })
+  panel.querySelector('.askform')!.addEventListener('submit', (e) => { e.preventDefault(); const i = panel.querySelector<HTMLInputElement>('.askform input')!; if (i.readOnly) return; if (busy) return stopAsk(); const v = i.value.trim(); menu.hidden = true; void fix.take(v, (f) => { const m = [...log].reverse().find((x) => x.me === v); if (m) { m.me = f; m.typed = v; paint() } }).then((text) => { i.value = ''; return ask(text, { typed: v }) }) })
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable
     if (e.key === 'Escape' && !panel.hidden && [holdMsgs(), holdJobs()].some(Boolean)) { e.stopPropagation(); return }

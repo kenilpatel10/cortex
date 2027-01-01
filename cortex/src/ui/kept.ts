@@ -1,4 +1,5 @@
 import { addNote, addReminder, doneReminder, dropNote, dropReminder, dueReminders, everything, isTimer, laterAt, notes, parseRemind, putBack, reminders, setNote, setReminder, whenTxt, type Note, type Reminder } from '../core/memory'
+import { fixNote, fixReminder } from '../core/keepfix'
 import { esc } from './dom'
 import { li } from './lucide'
 
@@ -51,7 +52,7 @@ export function wireKept(panel: HTMLElement, again: () => void, isOpen: () => bo
   panel.addEventListener('input', (e) => { if ((e.target as HTMLElement).matches('.kpin input')) hint() })
   panel.addEventListener('submit', (e) => {
     if (!(e.target as HTMLElement).matches('.kpf')) return; e.preventDefault(); const i = panel.querySelector<HTMLInputElement>('.kpin input')!, t = i.value.trim(); if (!t) return
-    if (kind === 'remind') { const r = parseRemind(t); if (!r) return hint(); say('Reminder set.', () => addReminder(r)) } else say(kind === 'idea' ? 'Idea kept.' : 'Note kept.', () => addNote(t, kind === 'idea'))
+    if (kind === 'remind') { const r = parseRemind(t); if (!r) return hint(); say('Reminder set.', () => addReminder(r)); fixReminder(r.id, t) } else say(kind === 'idea' ? 'Idea kept.' : 'Note kept.', () => addNote(t, kind === 'idea')), fixNote(notes().at(-1)?.at)
     i.value = ''; redraw(); panel.querySelector<HTMLInputElement>('.kpin input')?.focus()
   })
   const keep = (i: HTMLInputElement) => { if (!edit || i.dataset.edit !== edit) return; const k = edit, t = i.value.trim(); edit = ''; if (t) { if (k.startsWith('r:')) setReminder(k.slice(2), { t }); else setNote(Number(k.slice(2)), { t }) } again() }
