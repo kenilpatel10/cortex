@@ -52,9 +52,11 @@ a copy of the Electron this folder installed, told to run the code in this folde
   A shortcut that another app already holds is named in the menu of the menu-bar icon.
 - **Screen control** uses `deskdive-app/mac/deskdive`, which is for Apple Silicon only. macOS must allow Cortex itself in System Settings,
   Privacy & Security: Screen & System Audio Recording, Accessibility and Input Monitoring, and the microphone when it asks. Then open
-  Cortex again. `deskdive-app/README.md` has the details.
+  Cortex again. On macOS 27.3 and later, Accessibility for Cortex is on the page System & App Protection Override: press +, choose Cortex,
+  then Override System Protections. `deskdive-app/README.md` has the details.
+- **Selected text** (Option+S in any app) needs that same Accessibility permission. Without it, only text you copied can be used.
 - **After an update**: when `./update.sh` brings a newer Electron it makes Cortex.app again. macOS takes the new app for a new program,
-  so switch Cortex off and on again in those same lists.
+  so switch Cortex off and on again in those same lists (under System & App Protection Override: remove it and add it again).
 - Start Cortex from Applications rather than with `./start.sh` when you use screen control or the microphone: macOS gives its
   permissions to the app that asks, and from a terminal that is the terminal, not Cortex.
 
@@ -109,8 +111,12 @@ takes a session cookie for Setup keeps nothing after Cortex quits.
 ## For developers
 
     cd bridge && node test/run.mjs         # bridge tests, against pretend services only
+    cd bridge && node test/key.mjs         # only the Cortex app may change things or use the screen
     cd cortex && npm test && npm run build
     cd cortex && npm run dev              # the screen alone on http://localhost:5180
+
+The desktop app gives the bridge a new key at each start (`bridge/key.mjs`), and only its own windows have it. So an ordinary browser, or
+`npm run dev`, can look at the app's bridge but not change anything; for that, start a bridge of your own by hand.
 
 Rules the code keeps: a part that is off is never contacted; a secret goes in and never comes back to the page;
 tests never touch a real service.

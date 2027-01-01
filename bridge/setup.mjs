@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import os from 'node:os'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
+import { allowHow } from './mac-allow.cjs'
 import { connDefs } from './connections/index.mjs' // one file per service in connections/: each brings its own entry for the list below
 
 const DIR = process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), F = (n) => path.join(DIR, n)
@@ -57,7 +58,7 @@ const CONNS = [
     open: () => { const u = S.urls.aos; return u ? { label: 'Open Agent OS', url: u } : null } },
   ...connDefs(), // GitHub, Keka and any file you add
   { id: 'teams', name: 'Microsoft Teams', what: 'Sending a message and reading replies, through your own signed-in Teams in Chrome', note: 'Connected by the Cortex helper in Chrome: install the helper, then open Teams in Chrome and sign in. Nothing is typed here.', open: () => ({ label: 'Open Teams in Chrome', url: 'https://teams.microsoft.com' }), fields: [] },
-  { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: process.platform === 'darwin' ? 'Needs the DeskDive program beside Cortex. macOS must allow Cortex under Screen & System Audio Recording and under Accessibility (System Settings, Privacy & Security).' : 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
+  { id: 'deskdive', name: 'Screen control (DeskDive)', what: 'Cortex clicks and types on your screen when you ask it to', note: process.platform === 'darwin' ? `Needs the DeskDive program beside Cortex. In System Settings, Privacy & Security, switch Cortex on under Screen & System Audio Recording, and ${allowHow()}.` : 'Needs the DeskDive program beside Cortex and the “Ubuntu on Xorg” login.', fields: [] },
   { id: 'phone', name: 'Phone', what: 'Cortex on your phone: what needs you, your day, and work you start from there', note: 'Its steps are under Settings, Phone.', fields: [] },
 ]
 /** Any link from Azure DevOps or TFS, cut down to the address of the project: what comes before the first part that starts with "_". */

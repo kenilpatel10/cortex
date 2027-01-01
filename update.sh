@@ -19,7 +19,7 @@ mac_app() {
   echo "This update brings a newer Electron ($have -> $want): making Cortex.app again."
   if "$HERE/scripts/mac-app.sh"; then
     echo "macOS sees the new Cortex.app as a new program: in System Settings, Privacy & Security, switch Cortex off and on again"
-    echo "(Screen & System Audio Recording, Accessibility, Input Monitoring). macOS will also ask again for the microphone."
+    echo "(Screen & System Audio Recording, Input Monitoring, and Accessibility; on macOS 27.3 and later remove and add it under System & App Protection Override). macOS will also ask again for the microphone."
   else
     echo "Cortex.app could not be made again; the one you have still works. To try again: $HERE/scripts/mac-app.sh"
   fi

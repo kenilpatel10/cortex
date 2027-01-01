@@ -38,15 +38,19 @@ const nodeBin = () => { for (const p of richPath().split(':')) { const f = path.
 
 const up = () => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port: BPORT, path: '/api/conn', timeout: 1500 }, (s) => { s.resume(); r(true) }); q.on('error', () => r(false)); q.on('timeout', () => { q.destroy(); r(false) }) })
 /** A bridge left running by an earlier Cortex (it outlives the app when the app is ended without Quit) keeps serving the code it started with.
- *  Checked once when the app opens: when the bridge's files are newer than that program, it is ended, and a new one is started just below. */
+ *  It also has a key this app does not know. So when the app opens it is ended, and a new one is started just below. */
 let bridgeChecked = false
+/** The key of the service started here (bridge/key.mjs). Only Cortex's own windows send it, so no other program on this computer can use what macOS allows Cortex. A new one for every start. */
+let bridgeKey = ''; const keyh = () => (bridgeKey ? { 'x-cortex-key': bridgeKey } : {})
+const sendKey = () => session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`http://127.0.0.1:${PORT}/api/*`] }, (d, cb) => {
+  let own = false; try { own = new URL(d.webContents.getURL()).origin === `http://127.0.0.1:${PORT}` } catch { /* not asked by a window of Cortex */ }
+  cb({ requestHeaders: own ? { ...d.requestHeaders, ...keyh() } : d.requestHeaders }) })
 async function endOldBridge() {
   if (bridgeChecked || process.platform === 'win32') return; bridgeChecked = true
   const run = (cmd, args) => new Promise((r) => require('child_process').execFile(cmd, args, { timeout: 4000, env: { ...process.env, LANG: 'C', LC_ALL: 'C' } }, (_e, out) => r(String(out || '').trim())))
   const pid = +(await run('lsof', ['-nP', '-ti', `tcp:${BPORT}`, '-sTCP:LISTEN'])).split('\n')[0]; if (!pid || pid === process.pid) return
   // only a program that really is this bridge is ended
-  const cmd = await run('ps', ['-o', 'command=', '-p', String(pid)]), since = Date.parse(await run('ps', ['-o', 'lstart=', '-p', String(pid)])); if (!cmd.includes(BRIDGE) || !since) return
-  if (newest(path.dirname(BRIDGE)) <= since) return
+  const cmd = await run('ps', ['-o', 'command=', '-p', String(pid)]); if (!cmd.includes(BRIDGE)) return
   try { process.kill(pid) } catch { return }
   for (let i = 0; i < 20 && await up(); i++) await new Promise((r) => setTimeout(r, 200))
 }
@@ -56,9 +60,10 @@ async function ensureBridge() {
   if (quitting || !fs.existsSync(BRIDGE) || bridgeProc || await up() || bridgeProc) return
   const node = nodeBin()
   // prefer a real Node (the bridge needs node:sqlite); fall back to Electron's own Node
-  const p = bridgeProc = node ? spawn(node, [BRIDGE], { cwd: path.dirname(BRIDGE), env: { ...process.env, PATH: richPath() }, stdio: 'ignore' })
-    : spawn(process.execPath, [BRIDGE], { cwd: path.dirname(BRIDGE), env: { ...process.env, PATH: richPath(), ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' })
-  const gone = () => { if (bridgeProc === p) bridgeProc = null }; p.on('exit', gone); p.on('error', gone)
+  const p = bridgeProc = node ? spawn(node, [BRIDGE], { cwd: path.dirname(BRIDGE), env: { ...process.env, PATH: richPath(), CORTEX_KEYED: '1' }, stdio: ['pipe', 'ignore', 'ignore'] })
+    : spawn(process.execPath, [BRIDGE], { cwd: path.dirname(BRIDGE), env: { ...process.env, PATH: richPath(), ELECTRON_RUN_AS_NODE: '1', CORTEX_KEYED: '1' }, stdio: ['pipe', 'ignore', 'ignore'] })
+  const k = bridgeKey = require('crypto').randomBytes(32).toString('hex'); p.stdin.on('error', () => {}); p.stdin.write(k + '\n')
+  const gone = () => { if (bridgeProc === p) { bridgeProc = null; bridgeKey = '' } }; p.on('exit', gone); p.on('error', gone)
   for (let i = 0; i < 24 && !(await up()); i++) await new Promise((r) => setTimeout(r, 250))
 }
 
@@ -229,14 +234,14 @@ app.whenReady().then(async () => {
   // The keys of the bar are in quick.cjs. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --log, --note and so on instead.
   // A held shortcut repeats like any held key on macOS, so only the first press counts.
   quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain, pick: () => pick?.run() })
-  pick = require('./pick.cjs').init({ port: PORT, bport: BPORT, icon: path.join(__dirname, 'icon.png'), openOut, toMain, main: () => win })
+  pick = require('./pick.cjs').init({ port: PORT, bport: BPORT, keyh, icon: path.join(__dirname, 'icon.png'), openOut, toMain, main: () => win })
   { const k = quickKeys(); if (!k.ask) keysLost.push('the Ask shortcut'); if (!k.voice) keysLost.push('the Ask by voice shortcut'); if (tray) buildTrayMenu?.() }
   if (MAC) {
     const once = (ev) => { let last = 0; return () => { const now = Date.now(), held = now - last < 450; last = now; if (!held) say(ev) } }
     key('Control+Alt+S', once('cortex:talk-screen')); key('Control+Alt+D', once('cortex:say-screen'))
   }
   tidyAutostart(); session.fromPartition('persist:signin').clearStorageData().catch(() => {}) // sign-in pages of an older Cortex kept their cookies on disk
-  await ensureBridge(); void ensureHub()
+  sendKey(); await ensureBridge(); void ensureHub()
   try { await serve() } catch (e) { dialog.showErrorBox('Cortex cannot start', e.code === 'EADDRINUSE' ? `Port ${PORT} on this computer is already used by another program (maybe another Cortex). Close it and start Cortex again.` : String(e.message || e)); quitting = true; return app.quit() }
   wall = require('./wall.cjs').init({ port: PORT }); buildTray(); if (MAC) macMenu(); createWindow(); started = true; setTimeout(() => { if (!win || !win.isFocused()) quick?.sign(); else quick?.away(true) }, 4000); setTimeout(askScreenAccess, 3000); void teams.resume(path.join(__dirname, 'icon.png'), BPORT); rebuildIfStale(); if (asked(process.argv)) quick?.open(false, false, asked(process.argv))
   watchdog = setInterval(() => { void ensureBridge(); void ensureHub() }, 15000)

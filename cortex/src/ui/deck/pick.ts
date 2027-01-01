@@ -40,12 +40,11 @@ const first = (n: string) => n.split(' ')[0] ?? n, inits = (n: string) => n.spli
 
 export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boolean; stop(): void; /** Opens the bar for text that was selected somewhere else. */ open(src: Src, raw: string, x: number, y: number): void; /** You went on in another app: the bar goes, a card stays. */ left(): void } {
   let bar: HTMLElement | null = null, card: HTMLElement | null = null, from: Src | null = null, raw = '', text = '', hid = 0, at = '', ctl: AbortController | null = null, timer = 0, gone = false
-  // a message begun when the pointer rests on Send, and the last one you closed without sending
-  let pre: { text: string; ctl: AbortController; r: ReturnType<typeof askAI> } | null = null, kept: { text: string; body: string; to: To[] } | null = null, hover = 0
-  const noPre = () => { clearTimeout(hover); pre?.ctl.abort(); pre = null }
+  // the last message you closed without sending
+  let kept: { text: string; body: string; to: To[] } | null = null
   // in the conversation view the browser drops the selection when you type in the card: it is painted for as long as the bar or the card is open
   const HL = (CSS as unknown as { highlights?: { set(k: string, v: unknown): void; delete(k: string): void } }).highlights, paint = (r: Range | null) => { const H = (window as unknown as { Highlight?: new (r: Range) => unknown }).Highlight; if (!HL || !H) return; if (r) HL.set('pk', new H(r)); else HL.delete('pk') }, maybe = () => window.setTimeout(() => { if (!bar && !card) paint(null) }, 0)
-  const offBar = () => { maybe(); clearTimeout(timer); clearTimeout(hover); bar?.remove(); bar = null }
+  const offBar = () => { maybe(); clearTimeout(timer); bar?.remove(); bar = null }
   const offCard = () => { if (!card) return; maybe(); const c = card; c.querySelector('.pkm')?.dispatchEvent(new Event('pkbye')); ctl?.abort(); ctl = null; card = null; c.classList.add('bye'); window.setTimeout(() => c.remove(), 150) }
   const place = (x: HTMLElement, cx: number, cy: number) => { document.body.append(x); const w = x.offsetWidth, ht = x.offsetHeight; x.style.left = Math.max(10, Math.min(innerWidth - w - 10, cx - w / 2)) + 'px'; x.style.top = (cy + 16 + ht < innerHeight - 10 ? cy + 16 : Math.max(10, cy - ht - 16)) + 'px' }
 
@@ -57,7 +56,7 @@ export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boo
       <nav hidden>${url ? b('link', 'external', 'Open the link') : ''}${o.agents().some((s) => s.id !== from!.id) ? b('to', 'layers', 'Give it to another terminal') : ''}${b('ticket', 'items', 'Make a ticket')}${b('note', 'notes', 'Save as a note')}${b('later', 'clock', 'Remind me tomorrow at 9:00')}</nav>`)
     bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected text'); place(bar, x, y); at = `${x},${y}`
     bar.addEventListener('pointerdown', (e) => e.preventDefault()) // the selection stays
-    bar.querySelector('[data-k=send]')!.addEventListener('pointerenter', () => { clearTimeout(hover); if (pre?.text === text || kept?.text === text) return; hover = window.setTimeout(() => { noPre(); const c = new AbortController(); pre = { text, ctl: c, r: ai(WRITE, `=== SELECTED TEXT ===\n${bare(text).slice(0, 14000)}`, c.signal) } }, 140) })
+    // nothing goes to the AI from here: only a press on Send or Explain does that
     bar.addEventListener('click', (e) => { const k = (e.target as HTMLElement).closest<HTMLElement>('[data-k]')?.dataset.k; if (k) void act(k) })
   }
   /** A small answer in place of the bar, with a way back. */
@@ -77,7 +76,6 @@ export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boo
   const TITLE: Record<What, string> = { send: 'Send to someone', new: 'Open in a new terminal', explain: 'What this means', ticket: 'Make a ticket', to: 'Give it to another terminal' }
   const openCard = (w: What, seed = '', who: To[] = [], why = '') => {
     offCard(); offBar(); ctl = new AbortController(); const me = ctl, lines = text.split('\n').length, safe = text.slice(0, 14000), src = from!
-    if (w !== 'send') noPre()
     card = h('section', 'pkc', `<header><b>${TITLE[w]}</b><small>${esc(src.name)}</small><button data-x aria-label="Close" title="Close (Esc)">${li('x', 15)}</button></header>
       <details class="pkq"><summary>${li('chevron', 12)}Selected text <small>${lines} line${lines === 1 ? '' : 's'}</small>${hid ? `<small class="pkw" title="${hid} thing${hid === 1 ? '' : 's'} that look${hid === 1 ? 's' : ''} like a password or key">${li('lock', 12)}${hid} covered</small>` : ''}</summary><pre>${esc(safe)}</pre></details><div class="pkm"></div>`)
     card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', TITLE[w]); const [x, y] = at.split(',').map(Number) as [number, number], box = card.querySelector<HTMLElement>('.pkm')!
@@ -108,7 +106,7 @@ export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boo
     const hello = (t: string) => greet(t, to.length === 1 && !to[0]!.direct ? [] : names()).slice(0, 2000)
     const write = async (how: string) => {
       const was = ta.value; busy = true; st.textContent = how ? 'Changing it…' : 'Writing it…'; draw()
-      const early = !how && pre?.text === mine ? pre : null, r = early ? await early.r : await ai(how ? CHANGE + how : WRITE, `=== SELECTED TEXT ===\n${bare(safe)}${how ? `\n\n=== MESSAGE NOW ===\n${was}` : ''}`, sig); if (early && pre === early) pre = null; if (sig.aborted || !busy) return
+      const r = await ai(how ? CHANGE + how : WRITE, `=== SELECTED TEXT ===\n${bare(safe)}${how ? `\n\n=== MESSAGE NOW ===\n${was}` : ''}`, sig); if (sig.aborted || !busy) return
       busy = false; if (r.ok && r.text) { if (was.trim()) past.push(was); ta.value = hello(r.text.trim()); st.textContent = to.length ? '' : 'Who is it for?' } else { if (!was) ta.value = hello(safe.slice(0, 1900)); st.textContent = 'The AI did not answer' + (was ? '. Your message is as it was' : ', so this is the text itself') } draw(); keepIn()
     }
     /** The card goes away at once and a small line follows the sending. What did not go out comes back with its text. */
@@ -127,7 +125,7 @@ export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boo
     })
     q('form').addEventListener('submit', (e) => { e.preventDefault(); const i = q<HTMLInputElement>('.pkf input'), v = i.value.trim(); if (!v || busy) return; i.value = ''; void write(v) })
     inp.addEventListener('input', () => { list.hidden = false; find() }); inp.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); const f = (inp.value.trim() || !to.length) && (list.querySelector<HTMLElement>('.on') ?? list.querySelector<HTMLElement>('[data-id]')); if (f) add(f.dataset.id!); else if (to.length && !inp.value.trim()) ta.focus() } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { const l = [...list.querySelectorAll<HTMLElement>('[data-id]')], i = l.findIndex((x) => x.classList.contains('on')); if (l.length) { e.preventDefault(); l.forEach((x) => x.classList.remove('on')); l[(i + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length]!.classList.add('on') } } else if (e.key === 'Backspace' && !inp.value && to.length) { to.pop(); find(); draw() } })
-    ta.addEventListener('input', draw); box.addEventListener('pkgo', () => void run()); box.addEventListener('pkbye', () => { if (sent) return; if (pre?.text === mine) noPre(); if (ta.value.trim() && !busy) kept = { text: mine, body: ta.value, to } })
+    ta.addEventListener('input', draw); box.addEventListener('pkgo', () => void run()); box.addEventListener('pkbye', () => { if (sent) return; if (ta.value.trim() && !busy) kept = { text: mine, body: ta.value, to } })
     find(); draw()
     if (seed || was0) { ta.value = seed ? (who.length ? seed : hello(seed)) : was0!.body; st.textContent = why || (was0 ? 'Your message from before' : ''); draw(); window.setTimeout(grow, 0) } else void write('')
   }
@@ -188,6 +186,6 @@ export function picking(el: HTMLElement, o: Hooks): { key(e: KeyboardEvent): boo
     },
     open(src, r, x, y) { offCard(); from = src; raw = r; const c = cover(tidy(r)); text = c.text; hid = c.hid; if (text) showBar(x, y) },
     left() { offBar() },
-    stop() { gone = true; offBar(); offCard(); noPre(); removeEventListener('pointerdown', onDown, true); removeEventListener('pointerup', onUp, true) },
+    stop() { gone = true; offBar(); offCard(); removeEventListener('pointerdown', onDown, true); removeEventListener('pointerup', onUp, true) },
   }
 }

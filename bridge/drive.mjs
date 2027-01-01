@@ -10,6 +10,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
+import { allowHow } from './mac-allow.cjs'
+import { KEY } from './key.mjs'
 import { deskAct, deskAnew, deskAt, deskCause, deskFocus, deskClose, deskCrop, deskGone, deskHalt, deskIdle, deskLaunch, deskLook, deskMarks, deskOnHands, deskOpen, deskOwnBar, deskReady, deskResume, deskSaid, deskState, deskView, deskWait } from './desk.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = process.env.CORTEX_DRIVE_DIR || path.join(os.homedir(), '.cortex', 'drive'), F = (n) => path.join(DIR, n)
@@ -27,7 +29,7 @@ const push = (x) => { Object.assign(S, x); tell(now()); if (x.ink) void deskMark
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const MAC = process.platform === 'darwin'
-const WHY = { perm: 'macOS has not allowed it yet. Open System Settings, Privacy & Security, and switch Cortex on under both Screen & System Audio Recording and Accessibility. Then quit Cortex and open it again.', xorg: 'This needs the “Ubuntu on Xorg” login. Log out, pick your name, press the gear at the bottom right, choose “Ubuntu on Xorg”, and log in.', missing: MAC ? 'The helper that sees and works the screen is not built. It needs Apple\'s command line tools: run xcode-select --install, then open Cortex again.' : 'DeskDive is not installed in deskdive-app/bin.' }
+const WHY = { perm: `macOS has not allowed it yet. Open System Settings, Privacy & Security. Switch Cortex on under Screen & System Audio Recording, and ${allowHow()}. Then quit Cortex and open it again.`, xorg: 'This needs the “Ubuntu on Xorg” login. Log out, pick your name, press the gear at the bottom right, choose “Ubuntu on Xorg”, and log in.', missing: MAC ? 'The helper that sees and works the screen is not built. It needs Apple\'s command line tools: run xcode-select --install, then open Cortex again.' : 'DeskDive is not installed in deskdive-app/bin.' }
 deskGone(() => { if (run) stopDrive('DeskDive stopped.'); liveOff('DeskDive stopped.') })
 const HELD = new Set(['paused', 'editing']) // you have the mouse, or you are typing in the box
 /** The box under Cortex's sign is open: you are typing to it, so it must not move the pointer or press keys meanwhile. */
@@ -295,8 +297,8 @@ deskOwnBar(OWN)
 let over = null, overUp = false, idle = 0
 function overlay() {
   if (over || !OWN) return; const born = Date.now(); overUp = false
-  const p = over = spawn(OVER[0], MAC ? [OVER[1]] : [OVER[1], '--no-sandbox'], { stdio: 'ignore', env: process.env }), end = () => { if (over !== p) return; over = null; overUp = false; held = false; if ((run || live) && Date.now() - born > 3000) overlay() }
-  p.on('error', end); p.on('close', end)
+  const p = over = spawn(OVER[0], MAC ? [OVER[1]] : [OVER[1], '--no-sandbox'], { stdio: ['pipe', 'ignore', 'ignore'], env: process.env }), end = () => { if (over !== p) return; over = null; overUp = false; held = false; if ((run || live) && Date.now() - born > 3000) overlay() }
+  p.on('error', end); p.on('close', end); p.stdin.on('error', () => {}); p.stdin.write(KEY + '\n') // the sign asks the service too, so it gets the key the same way
 }
 /** Before a picture or a move of the pointer the sign gets out of the way and says so; that word is waited for, a third of a second at most. */
 const acks = new Map(); let ackN = 0

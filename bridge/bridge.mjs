@@ -8,6 +8,7 @@
 //
 // Read-only except one action: POST /api/focus brings a terminal tile forward in Hivemind.
 // Binds 127.0.0.1 only. Nothing is sent anywhere. Commit subjects and file names stay on this machine.
+import { KEYH, keyOk } from './key.mjs'
 import { connAbout, connCheck, connDefs, connForget, connRows } from './connections/index.mjs'
 import { kekaLeave, kekaForget } from './connections/keka.mjs'
 import { connectConfirm, connectCookie, connectPending, connectStart, connectStatus, isOn, profile, settings, setupSave, setupState } from './setup.mjs' // first: what was chosen in Setup becomes the default before any address is read
@@ -15,6 +16,7 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import { driveDo, driveHealth, driveListen, driveRouter, driveState } from './drive.mjs'
+import { allowHow } from './mac-allow.cjs'
 import { deskHealth, deskPeek, deskPicked, deskReady, deskWhy } from './desk.mjs'
 import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
 import { jobsDo, jobsInit, jobsState, plain } from './jobs.mjs'
@@ -616,14 +618,14 @@ const TEAMS_FAKE = process.env.CORTEX_TEAMS_FAKE
 const teamsSend = (id, text) => TEAMS_FAKE ? (/FAILME/.test(text) ? Promise.resolve({ ok: false, why: 'notab' }) : writeFile(TEAMS_FAKE, JSON.stringify({ id, text }) + '\n', { flag: 'a' }).then(() => ({ ok: true }))) : helperDo('send', { id, text })
 const AOS_FAKE = process.env.CORTEX_AOS_FAKE
 const fakeAos = async (what, id, title) => { const had = (await readFile(AOS_FAKE, 'utf8').catch(() => '')).split('\n').includes('add ' + id); await writeFile(AOS_FAKE, what + ' ' + id + '\n', { flag: 'a' }); return what === 'start' ? { ok: true } : { ok: true, existed: had, task: { id: 'task-' + id, title, status: 'backlog' }, url: AOS_URL + '/squad/task-' + id } }
-const selfPost = (p, body) => fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) }).then((r) => r.json()).catch(() => null)
+const selfPost = (p, body) => fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1', ...KEYH }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) }).then((r) => r.json()).catch(() => null)
 // the tests never touch the real screen: a pretend task that asks once and then finishes
 const fakeDrive = process.env.CORTEX_DRIVE_FAKE ? (() => { let S = { phase: 'idle', task: '', steps: [], say: '', error: '', ask: null }; return { state: () => ({ ok: true, ...S, desk: 'ok' }), do: async (j) => {
   if (j.do === 'start') { if (S.phase === 'running' || S.phase === 'waiting') return { ok: false, why: 'It is already working on something.' }; S = { phase: 'waiting', task: String(j.task), mode: j.mode || 'drive', steps: [{ text: 'Open Firefox', state: 'done' }], say: '', error: '', ask: { id: 'q1', kind: 'allow', text: 'Press Enter in the search box', why: 'this sends what was typed', typed: 'cats' } } }
   else if (j.do === 'answer' && S.ask?.id === j.id) S = j.yes ? { ...S, phase: 'done', ask: null, say: 'Done', steps: [...S.steps, { text: S.ask.text, state: 'done' }] } : { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   else if (j.do === 'stop') S = { ...S, phase: 'stopped', ask: null, error: 'Stopped.' }
   return { ok: true, ...S } } } })() : null
-workInit({ agentNow, review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
+workInit({ agentNow, review, drive: { on: phoneDeskOn, state: fakeDrive ? fakeDrive.state : driveState, do: fakeDrive ? fakeDrive.do : driveDo, look: fakeDrive ? async () => ({ ok: true, img: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', w: 1, h: 1 }) : deskPeek }, get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1', ...KEYH }, signal: AbortSignal.timeout(30000) }).then((r) => r.json()).catch(() => null), post: selfPost, jobsDo, jobsState, chats: () => teamsState().chats, teamsOn: () => !!process.env.CORTEX_TEAMS_FAKE || helperOn(), rewrite: (q) => selfPost('/api/ask', { question: q, fast: true }) })
 /** Something a job wants you to know now: it joins the other notifications on the desktop, and rings a paired phone that has Work on. */
 async function noteNow(e) {
   if (!alertOk(e)) return; const st = await noteLoad(), ev = { id: e.type + ':' + e.key + ':' + Date.now(), at: Date.now(), ...e }; if (st.events.some((x) => x.type === e.type && x.key === e.key && Date.now() - x.at < 600000)) return
@@ -632,11 +634,11 @@ async function noteNow(e) {
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
 // one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
 driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
-if (process.env.CORTEX_TEST !== '1') briefInit({ get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' } }).then((r) => r.json()).catch(() => null), note: (e) => noteNow(e).catch(() => {}) })
+if (process.env.CORTEX_TEST !== '1') briefInit({ get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1', ...KEYH } }).then((r) => r.json()).catch(() => null), note: (e) => noteNow(e).catch(() => {}) })
 void jobsInit({ ...(process.env.CORTEX_TEST === '1' ? {} : { deckSend: (tile, text) => deckSend(sh, tile, text), deckStart: (folder, name, prompt) => deckStart(sh, folder, name, prompt) }), teamsLive: () => teamsState().live, people: (q) => prManage.people(q).people, prDo: (act, id, o) => (!isOn('azure') ? { ok: false, why: 'Azure DevOps is switched off in Settings.' } : act === 'vote' ? prManage.vote(id, o) : act === 'reviewer' ? prManage.reviewer(id, o) : prManage.comment(id, o)), chats: () => teamsState().chats, screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsEdit, tfsRead, tfsFind, tfsDrop, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
 void worksInit()
 const OFFABLE = { '/api/azure': ['azure', 'Azure DevOps'], '/api/cadence': ['cadence', 'Cadence'], '/api/aos': ['aos', 'Agent OS'], '/api/keka': ['keka', 'Keka'], '/api/tfs': ['tfs', 'TFS'] }
-const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
+const selfGet = (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1', ...KEYH }, signal: AbortSignal.timeout(14000) }).then((r) => r.json()).catch(() => null)
 /** A live look at each connection, for Setup's "Check". Each one only reads. */
 const SETUP = {
   check: {
@@ -662,7 +664,7 @@ const SETUP = {
   tools: async () => { const capOff = process.env.CORTEX_CAPS !== undefined ? new Set(process.env.CORTEX_CAPS.split(',').map((s) => s.trim())) : null; return Promise.all([['node', 'Node.js', ['--version'], 'Runs Cortex itself'], ['git', 'Git', ['--version'], 'Reads your branches and commits'], ['claude', 'Claude Code', ['--version'], 'Answers questions and does the work in terminals'], ['hive', 'Hivemind', ['--version'], 'Opens and follows Claude terminals']].map(async ([cmd, name, a, what]) => { const o = capOff && cmd !== 'node' && !capOff.has(cmd) ? { ok: false } : await sh(cmd, a, undefined, 6000); return { name, what, ok: !!o.ok, text: o.ok ? (/\d+\.\d+/.test(String(o.out)) ? String(o.out).trim().split('\n')[0].replace(/^git version /, '').replace(/ \(.*$/, '').slice(0, 40) : 'Installed') : 'Not found on this computer' } }).concat([
     (async () => { const d = path.join(os.homedir(), '.cortex', 'models'), ok = existsSync(path.join(d, 'onnx-community', 'moonshine-base-ONNX', 'onnx', 'encoder_model_quantized.onnx')) || existsSync(path.join(d, 'Xenova', 'whisper-base', 'onnx', 'encoder_model_quantized.onnx')); return { name: 'Voice models', what: 'Turn what you say into text on this computer', ok, optional: true, text: ok ? 'Installed' : 'Not downloaded', fix: ok ? '' : 'In the Cortex folder run: node scripts/get-voice-models.mjs' } })(),
     (async () => { const o = await sh('tailscale', ['version'], undefined, 6000); return { name: 'Tailscale', what: 'Lets your phone reach Cortex away from your desk', ok: !!o.ok, optional: true, text: o.ok ? String(o.out).trim().split('\n')[0].slice(0, 40) : 'Not installed', fix: o.ok ? '' : 'Only needed for the phone. Install it from tailscale.com/download' } })(),
-    (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'perm' ? 'Not allowed by macOS yet' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'perm' ? 'System Settings, Privacy & Security: switch Cortex on under Screen & System Audio Recording and under Accessibility, then reopen Cortex' : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
+    (async () => { const d = driveState().desk; return { name: 'Screen control', what: 'DeskDive, for clicking and typing on your screen', ok: d === 'ok', optional: true, text: d === 'ok' ? 'Ready' : d === 'perm' ? 'Not allowed by macOS yet' : d === 'xorg' ? 'Needs the Xorg login' : 'Not found', fix: d === 'ok' ? '' : d === 'perm' ? `System Settings, Privacy & Security: switch Cortex on under Screen & System Audio Recording, and ${allowHow()}. Then reopen Cortex` : d === 'xorg' ? 'Log out and choose “Ubuntu on Xorg” on the login screen' : 'The deskdive-app folder must sit beside the cortex folder' } })(),
     (async () => { const o = await sh('git', ['-C', path.join(HERE, '..'), 'log', '-1', '--format=%h %cs'], undefined, 6000), v = (() => { try { return JSON.parse(readFileSync(path.join(HERE, '..', 'cortex', 'package.json'), 'utf8')).version } catch { return '' } })(); return { name: 'Cortex', what: 'This copy. Update it with ./update.sh in the Cortex folder', ok: true, optional: true, text: ('v' + v + (o.ok ? ' · ' + String(o.out).trim() : '')).slice(0, 40) } })()])) },
 }
 for (const d of connDefs()) SETUP.check[d.id] ??= () => connCheck(d.id) // a connection file brings its own check
@@ -679,6 +681,7 @@ http.createServer(async (req, res) => {
   const host = req.headers.host || ''
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return send(res, 403, { error: 'bad host' })
   const pth = (req.url || '/').split('?')[0]
+  if (!keyOk(req, pth)) return send(res, 403, { ok: false, error: 'Only the Cortex app on this computer can do that. Open it there.' }) // key.mjs
   try {
     // a part that was switched off in Setup answers nothing and asks nobody
     const offId = Object.keys(OFFABLE).find((p) => pth === p || pth.startsWith(p + '/')); if (offId && !isOn(OFFABLE[offId][0])) return send(res, 200, { ok: false, off: true, configured: false, error: OFFABLE[offId][1] + ' is switched off in Setup.' })
@@ -786,7 +789,7 @@ http.createServer(async (req, res) => {
       if (req.method === 'GET') return send(res, 200, phoneState())
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 20000) break }
-      const j = JSON.parse(body || '{}'); return send(res, 200, 'on' in j ? await phoneOn(j.on === true) : 'work' in j ? phoneWork(j.work === true) : 'desk' in j ? phoneDesk(j.desk === true) : j.code ? phoneCode() : j.forget ? phoneForget() : j.water ? phoneWater(j.water) : j.heard ? phoneHeard(j.heard) : j.said ? phoneSaid(j.said, 'computer') : Array.isArray(j.reminders) ? phoneRem(j.reminders) : j.notify ? (await phoneNotify({ ...j.notify, tab: 'brain' }, { work: true }), phoneState()) : Array.isArray(j.took) ? phoneTook(j.took.map(String)) : phoneState())
+      const j = JSON.parse(body || '{}'); return send(res, 200, 'on' in j ? await phoneOn(j.on === true) : 'work' in j ? phoneWork(j.work === true) : 'desk' in j ? phoneDesk(j.desk === true) : j.code ? phoneCode() : j.forget ? phoneForget(j.forget) : j.water ? phoneWater(j.water) : j.heard ? phoneHeard(j.heard) : j.said ? phoneSaid(j.said, 'computer') : Array.isArray(j.reminders) ? phoneRem(j.reminders) : j.notify ? (await phoneNotify({ ...j.notify, tab: 'brain' }, { work: true }), phoneState()) : Array.isArray(j.took) ? phoneTook(j.took.map(String)) : phoneState())
     }
     if (req.method === 'GET' && pth === '/api/usage') return send(res, 200, await usage())
     if (req.method === 'GET' && pth === '/api/limits') { // written by the Claude Code status line (percent used and reset times only)

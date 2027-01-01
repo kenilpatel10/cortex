@@ -26,4 +26,6 @@ is('link', linkIn('see (https://x.dev/a/1).'), 'https://x.dev/a/1')
 import { readFileSync, readdirSync } from 'node:fs'
 for (const f of readdirSync('src').filter((x) => x.endsWith('.ts') && x !== 'main.ts')) is('styles of ' + f, /import '\.\/ui\/[\w/]+\.css'/.test(readFileSync('src/' + f, 'utf8')), false)
 { const m = readFileSync('src/main.ts', 'utf8'); is('base styles before the theme', m.indexOf("'./ui/style.css'") < m.indexOf("'./ui/theme.css'"), true) }
+{ const { allowHow } = (await import('../../bridge/mac-allow.cjs')).default // macOS moved this permission in 27.3
+  for (const [v, page] of [['26.5', 'Accessibility'], ['27.2.1', 'Accessibility'], ['27.3', 'Override'], ['27.3.1', 'Override'], ['28.0', 'Override'], ['', 'Accessibility']]) is('where macOS ' + (v || 'unknown') + ' asks', allowHow(v).includes(page), true) }
 console.log(`pick: ${n - bad} of ${n} passed`); process.exit(bad ? 1 : 0)

@@ -1,7 +1,7 @@
 // Selected text, from any app: select something, press the shortcut (Option+S), and the same menu as in Terminals comes up at the pointer.
 // It is a see-through sheet over the screen the pointer is on; the menu is drawn in it (pick.html). Only the menu takes clicks, the rest goes to the app behind.
 // The text comes from Cortex's own windows directly, and from other apps through the Mac helper (bridge/hands), which needs Accessibility. Without it, what you copied last is used.
-const { BrowserWindow, ipcMain, screen, clipboard, shell, systemPreferences } = require('electron'), path = require('path')
+const { BrowserWindow, ipcMain, screen, clipboard, shell, systemPreferences } = require('electron'), path = require('path'), { allowHow } = require('../../bridge/mac-allow.cjs')
 const MAC = process.platform === 'darwin'
 let D = null, win = null, rects = [], hold = false, poll = null, inside = null, busy = false, shown = 0, origin = { x: 0, y: 0 }
 const mine = (e) => !!win && !win.isDestroyed() && e.sender === win.webContents
@@ -11,7 +11,7 @@ async function read() {
   const own = BrowserWindow.getFocusedWindow()
   if (own && own !== win) { const t = await own.webContents.executeJavaScript(GET, true).catch(() => ''); return { text: String(t || ''), app: own === D.main() ? 'Cortex' : own.getTitle() || 'Cortex' } }
   if (!MAC) return { text: clipboard.readText('selection') || clipboard.readText(), app: 'another app' }
-  const r = await fetch(`http://127.0.0.1:${D.bport}/api/picked`, { method: 'POST', headers: { 'x-lead-hub': '1' }, signal: AbortSignal.timeout(7000) }).then((x) => x.json()).catch(() => null)
+  const r = await fetch(`http://127.0.0.1:${D.bport}/api/picked`, { method: 'POST', headers: { 'x-lead-hub': '1', ...D.keyh() }, signal: AbortSignal.timeout(7000) }).then((x) => x.json()).catch(() => null)
   if (r?.ok) return { text: r.text, app: r.app || 'another app', why: r.secure ? 'secure' : '' }
   return { text: r?.perm ? clipboard.readText() : '', app: 'what you copied', why: r?.perm ? 'perm' : 'off' }
 }
@@ -34,10 +34,10 @@ async function run() {
   try {
     const at = screen.getCursorScreenPoint(), got = await read(); if (!win || win.isDestroyed()) await make(); if (!win || win.isDestroyed()) return
     const w = screen.getDisplayNearestPoint(at).workArea; origin = { x: w.x, y: w.y }; win.setBounds(w); rects = []; hold = false; inside = null; win.setIgnoreMouseEvents(true)
-    shown = Date.now(); win.show(); win.focus(); win.webContents.focus(); watch(); win.webContents.send('pick:show', { ...got, x: at.x - w.x, y: at.y - w.y })
+    shown = Date.now(); win.show(); win.focus(); win.webContents.focus(); watch(); win.webContents.send('pick:show', { ...got, how: got.why === 'perm' ? allowHow() : '', x: at.x - w.x, y: at.y - w.y })
   } finally { busy = false }
 }
-/** `d`: port (the pages), bport (the service), icon, openOut(url), toMain(event, detail), main() the Cortex window. */
+/** `d`: port (the pages), bport (the service), keyh() its key as a header, icon, openOut(url), toMain(event, detail), main() the Cortex window. */
 function init(d) {
   D = d
   ipcMain.on('pick:rects', (e, l, h) => { if (!mine(e) || !Array.isArray(l)) return; rects = l.slice(0, 12).map((r) => ({ x: +r.x || 0, y: +r.y || 0, w: +r.w || 0, h: +r.h || 0 })); hold = h === true })

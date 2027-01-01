@@ -9,11 +9,11 @@ export function mountPair(app: HTMLElement): void {
   let ph: Phone | null = null, had = 0, madeAt = 0, t = 0, done = '', err = ''
   const left = () => { const s = Math.max(0, Math.round(((ph?.until ?? 0) - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
   const draw = () => {
-    const url = ph?.away || ph?.urls[0] || '', live = !!ph?.code
+    const url = ph?.away || '', live = !!ph?.code
     box.innerHTML = `<div class="pairc"><button class="pairx" data-x aria-label="Close">${li('x', 16)}</button><i class="pairi">${li(done ? 'check' : 'link', 22)}</i>
       <h3>${done ? 'Phone connected' : 'Pair your phone'}</h3>
       ${done ? `<p>${esc(done)} is now connected to Cortex.</p>` : err ? `<p class="paire">${esc(err)}</p>` : !ph ? '<p>Making a code…</p>' : `
-      <ol><li><b>1</b><span>Open this in Chrome on your phone<code>${esc(url || 'No network found')}</code>${ph.away && ph.urls[0] ? `<small>On the same Wi-Fi this also works: ${esc(ph.urls[0])}</small>` : ph.away ? '' : `<small>Same Wi-Fi only. For anywhere, and for alerts while the app is closed: put Tailscale on this computer and on the phone, then run once in a terminal: sudo tailscale serve --bg --https=8443 http://127.0.0.1:${(ph as { port?: number }).port ?? 4320}</small>`}</span>${url ? `<button class="act" data-copy="${esc(url)}">Copy</button>` : ''}</li>
+      <ol><li><b>1</b><span>Open this in Chrome on your phone<code>${esc(url || 'No secure address yet')}</code><small>${url ? 'Tailscale must be switched on on the phone.' : 'The phone needs Tailscale. Preferences, Phone, step 2 shows how to set it up.'}</small></span>${url ? `<button class="act" data-copy="${esc(url)}">Copy</button>` : ''}</li>
       <li><b>2</b><span>Type this code there</span></li></ol>
       <div class="paird${live ? '' : ' old'}" aria-label="Pairing code ${live ? ph.code!.split('').join(' ') : 'expired'}">${(live ? ph.code! : '------').split('').map((d) => `<span>${d}</span>`).join('')}</div>
       <p class="pairt">${live ? `Works once, for <b data-left>${left()}</b>` : 'This code has run out.'}</p>
@@ -26,7 +26,7 @@ export function mountPair(app: HTMLElement): void {
     // the bridge keeps the last three phones, so a count cannot show the fourth: a code used up before its time, with a phone newer than the code, is a pairing too
     const used = !!ph?.code && !p.code && Date.now() < (ph.until ?? 0), last = p.phones[p.phones.length - 1]
     if (p.phones.length > had || (used && !!last && (last.seen ?? 0) >= madeAt)) { done = p.phones[p.phones.length - 1]?.name ?? 'Your phone'; draw(); setTimeout(stop, 2600); return }
-    const was = !!ph?.code; ph = { ...p, code: p.code }; if (was !== !!p.code) draw()
+    const was = !!ph?.code; const addr = ph?.away; ph = { ...p, code: p.code }; if (was !== !!p.code || addr !== p.away) draw()
   }
   const make = async () => {
     err = ''; let p = await pullPhone(); if (!p) { err = 'The Cortex bridge did not answer.'; return draw() }

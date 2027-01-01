@@ -1,6 +1,7 @@
 // Your phone. Always: water, and notes, ideas and reminders you write ON the phone. With the second switch "Work from the phone" also the jobs (phone-work.mjs).
 // This server has no route to PRs, tickets, people, leave, chats or anything else in the bridge.
-// Off until you switch it on in Preferences. It answers only a paired phone; pairing needs the 6-digit code shown on the computer (10 minutes, 5 tries).
+// Off until you switch it on in Preferences. It listens on this computer alone: a phone comes in through Tailscale (`tailscale serve`), which is encrypted and only for your own devices.
+// Nothing on the office network, Wi-Fi or a VPN can reach it. It answers only a paired phone, and one not used for 30 days must be paired again; pairing needs the 6-digit code shown on the computer (10 minutes, 5 tries).
 import { alertOk } from './alert-rules.mjs'
 import http from 'node:http'
 import os from 'node:os'
@@ -13,19 +14,20 @@ import { pushOk, pushSend, vapidNew } from './push.mjs'
 
 const FILE = process.env.CORTEX_PHONE_FILE || path.join(process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), 'personal.json'), PORT = Number(process.env.CORTEX_PHONE_PORT) || 4320
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cortex', 'dist'), MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
-let st = { on: false, work: true, desk: false, talk: [], phones: [], water: null, seq: 0, inbox: [], rem: [], vapid: null }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* first use */ }
+let st = { on: false, work: false, desk: false, talk: [], phones: [], water: null, seq: 0, inbox: [], rem: [], vapid: null }; try { st = { ...st, ...JSON.parse(readFileSync(FILE, 'utf8')) } } catch { /* first use */ }
 const save = () => { mkdirSync(path.dirname(FILE), { recursive: true }); writeFileSync(FILE, JSON.stringify(st, null, 1), { mode: 0o600 }) }
 const sha = (t) => createHash('sha256').update(t).digest('hex')
 let srv = null, pair = null, err = ''
-const lan = () => Object.entries(os.networkInterfaces()).filter(([n]) => !/^(docker|br-|veth|virbr|lo|ppp|tun|tap|wg|tailscale)/.test(n)).flatMap(([, a]) => a).filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address)
-const paired = (req) => { const t = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '')?.[1]; if (!t) return null; const h = Buffer.from(sha(t)); return st.phones.find((p) => timingSafeEqual(Buffer.from(p.hash), h)) || null }
+const IDLE = 30 * 86400000, idOf = (p) => p.hash.slice(0, 12)
+/** A phone that was not used for 30 days is no longer let in: a lost or replaced one does not stay connected for ever. */
+const prune = () => { const l = st.phones.filter((p) => Date.now() - (p.seen || p.at || 0) < IDLE); if (l.length !== st.phones.length) { st.phones = l; save() } }
+const paired = (req) => { const t = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '')?.[1]; if (!t) return null; prune(); const h = Buffer.from(sha(t)), me = st.phones.find((p) => timingSafeEqual(Buffer.from(p.hash), h)) || null; if (me) { const was = me.seen || 0; me.seen = Date.now(); if (me.seen - was > 3600000) save() } return me }
 const body = async (req, max = 8000) => { let b = ''; for await (const c of req) { b += c; if (b.length > max) throw new Error('too long') } return JSON.parse(b || '{}') }
 const out = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)) }
 /** The page and only the files that page itself loads. */
 const allowed = () => { const seen = new Set(['phone.html', 'phone.webmanifest', 'brain-192.png', 'brain-512.png', 'phone-sw.js']), todo = ['phone.html']; while (todo.length) { const f = todo.pop(); let t = ''; try { t = readFileSync(path.join(DIST, f), 'utf8') } catch { continue } for (const m of t.matchAll(/(?:assets\/|["'`]\.\/)([\w-]+\.(?:js|css))/g)) { const n = 'assets/' + m[1]; if (!seen.has(n) && existsSync(path.join(DIST, n))) { seen.add(n); todo.push(n) } } } return seen }
 
 async function handle(req, res) {
-  const at = String(req.socket.localAddress || '').replace(/^::ffff:/, ''); if (at !== '127.0.0.1' && !lan().includes(at)) { res.writeHead(403); return res.end() } // asked through the VPN or another side door
   const p = new URL(req.url, 'http://x').pathname
   try {
     if (req.method === 'GET' && !p.startsWith('/p/')) {
@@ -40,7 +42,7 @@ async function handle(req, res) {
     }
     const me = paired(req); if (!me) return out(res, 401, { error: 'not paired' })
     if (p === '/p/sync') {
-      const b = await body(req); me.seen = Date.now(); let ch = false
+      const b = await body(req); let ch = false
       if (st.water && Number.isInteger(b.drink) && Math.abs(b.drink) === 1) { st.water.n = Math.max(0, Math.min(40, st.water.n + b.drink)); if (b.drink > 0) st.water.last = Date.now(); st.seq++; ch = true }
       for (const x of Array.isArray(b.items) ? b.items.slice(0, 20) : []) if (/^[\w-]{4,40}$/.test(x?.id) && ['note', 'idea', 'remind'].includes(x.kind) && typeof x.t === 'string' && x.t.trim() && !st.inbox.some((y) => y.id === x.id)) { st.inbox.push({ id: x.id, kind: x.kind, t: x.t.trim().slice(0, 1000), ...(x.kind === 'remind' && Number.isFinite(x.at) ? { at: x.at } : {}) }); st.inbox = st.inbox.slice(-200); if (x.kind === 'remind' && Number.isFinite(x.at)) remAdd({ id: x.id, at: x.at, t: x.t.trim().slice(0, 300) }); ch = true }
       if (ch) save(); return out(res, 200, { water: st.water, work: !!st.work })
@@ -55,19 +57,19 @@ async function handle(req, res) {
     if (p === '/p/health') { // how the app runs on this phone: speed of the animation, errors, screen. Kept in memory only, for the last hour of use
       const b = await body(req, 6000), num = (v, a, z) => (Number.isFinite(+v) ? Math.max(a, Math.min(z, Math.round(+v * 10) / 10)) : null), l = health.get(me) || []
       l.push({ at: Date.now(), fps: num(b.fps, 0, 240), low: num(b.low, 0, 240), slow: num(b.slow, 0, 100000), errs: (Array.isArray(b.errs) ? b.errs : []).slice(0, 5).map((x) => String(x).slice(0, 220)), w: num(b.w, 0, 9999), h: num(b.h, 0, 9999), dpr: num(b.dpr, 0, 9), ua: String(b.ua || '').slice(0, 160), app: b.app === true, lite: b.lite === true, view: String(b.view || '').slice(0, 16), voice: num(b.voice, 0, 600000) })
-      health.set(me, l.slice(-60)); me.seen = Date.now(); return out(res, 200, { ok: true })
+      health.set(me, l.slice(-60)); return out(res, 200, { ok: true })
     }
     if (p === '/p/talk') { // one conversation for the phone and the computer: what was asked and the answer in a line, never a chat with someone else
-      const b = await body(req, 4000); if (b.add) phoneSaid(b.add, 'phone'); me.seen = Date.now(); return out(res, 200, { ok: true, talk: (st.talk || []).slice(-60) })
+      const b = await body(req, 4000); if (b.add) phoneSaid(b.add, 'phone'); return out(res, 200, { ok: true, talk: (st.talk || []).slice(-60) })
     }
     if (p === '/p/voice') { // something said on the phone: this computer turns it into text, nothing else hears it
       if (!st.work) return out(res, 403, { error: 'Work from the phone is switched off on your computer.' })
       const mime = String(req.headers['content-type'] || ''); if (!/^audio\/(webm|ogg|mp4|wav)\b/.test(mime)) return out(res, 400, { error: 'That is not a recording.' })
-      const buf = await raw(req, 900000); me.seen = Date.now(); return out(res, 200, buf.length < 800 ? { error: 'I did not hear anything.' } : await voiceIn(buf, mime.slice(0, 60), req.headers['x-part'] === '1'))
+      const buf = await raw(req, 900000); return out(res, 200, buf.length < 800 ? { error: 'I did not hear anything.' } : await voiceIn(buf, mime.slice(0, 60), req.headers['x-part'] === '1'))
     }
     if (p.startsWith('/p/work/')) {
       if (!st.work) return out(res, 403, { error: 'Work from the phone is switched off on your computer.' })
-      me.seen = Date.now(); const r = await work(p.slice(8), await body(req, 30000), { inbox: (kind, t) => { st.inbox.push({ id: 'w' + randomBytes(6).toString('hex'), kind, t: String(t).trim().slice(0, 1000) }); st.inbox = st.inbox.slice(-200); save() } }); return r ? out(res, 200, r) : out(res, 404, {})
+      const r = await work(p.slice(8), await body(req, 30000), { inbox: (kind, t) => { st.inbox.push({ id: 'w' + randomBytes(6).toString('hex'), kind, t: String(t).trim().slice(0, 1000) }); st.inbox = st.inbox.slice(-200); save() } }); return r ? out(res, 200, r) : out(res, 404, {})
     }
     out(res, 404, {})
   } catch (e) {
@@ -104,10 +106,10 @@ async function findAway() {
   if (Date.now() - awayAt < 15000) return; awayAt = Date.now()
   try { const { execFile } = await import('node:child_process'); const o = await new Promise((r) => execFile('tailscale', ['serve', 'status', '--json'], { timeout: 4000 }, (e, out) => { ts = e?.code === 'ENOENT' ? 'none' : 'off'; r(e ? '' : out) })); const web = Object.entries(JSON.parse(o || '{}').Web || {}).find(([, v]) => JSON.stringify(v).includes(':' + PORT)); away = web ? 'https://' + web[0].replace(/:443$/, '') : ''; if (away) ts = 'on' } catch { away = '' }
 }
-export const phoneState = () => { void findAway(); return ({ push: st.phones.filter((p) => p.push).length, on: !!srv, error: err, port: PORT, away, ts, urls: lan().map((a) => `http://${a}:${PORT}`), work: !!st.work, desk: !!st.desk, talk: (st.talk || []).slice(-40), code: pair && Date.now() < pair.until && pair.tries < 5 ? pair.code : null, until: pair?.until, phones: st.phones.map((p) => ({ name: p.name, seen: p.seen || p.at })), water: st.water, seq: st.seq, inbox: st.inbox }) }
+export const phoneState = () => { void findAway(); prune(); return ({ push: st.phones.filter((p) => p.push).length, on: !!srv, error: err, port: PORT, away, ts, work: !!st.work, desk: !!st.desk, talk: (st.talk || []).slice(-40), code: pair && Date.now() < pair.until && pair.tries < 5 ? pair.code : null, until: pair?.until, phones: st.phones.map((p) => ({ id: idOf(p), name: p.name, at: p.at, seen: p.seen || p.at })), water: st.water, seq: st.seq, inbox: st.inbox }) }
 export async function phoneOn(on) {
   if (!on) { st.on = false; pair = null; save(); await new Promise((r) => { if (!srv) return r(); srv.close(r); srv.closeAllConnections?.(); srv = null }); return phoneState() }
-  err = ''; if (!srv) await new Promise((r) => { const s = http.createServer((q, a) => void handle(q, a)); s.on('error', (e) => { err = e.code === 'EADDRINUSE' ? 'The port is busy.' : e.message; srv = null; r() }); s.listen(PORT, process.env.CORTEX_PHONE_HOST || '0.0.0.0', () => { srv = s; r() }) })
+  err = ''; if (!srv) await new Promise((r) => { const s = http.createServer((q, a) => void handle(q, a)); s.on('error', (e) => { err = e.code === 'EADDRINUSE' ? 'The port is busy.' : e.message; srv = null; r() }); s.listen(PORT, '127.0.0.1', () => { srv = s; r() }) })
   st.on = !!srv; save(); return phoneState()
 }
 const remAdd = (r) => { if (!st.rem.some((x) => x.id === r.id)) st.rem = [...st.rem, r].slice(-200) }
@@ -122,7 +124,7 @@ export async function phoneNotify(note, { work: w = false } = {}) {
 export const phoneRem = (list) => { const wait = new Set(st.inbox.filter((x) => x.kind === 'remind').map((x) => x.id)), now = Date.now(); st.rem = [...list.filter((r) => /^[\w-]{3,40}$/.test(r?.id) && Number.isFinite(r.at) && r.at > now && typeof r.t === 'string').slice(0, 150).map((r) => ({ id: r.id, at: r.at, t: r.t.slice(0, 300) })), ...st.rem.filter((r) => wait.has(r.id) && !list.some((x) => x.id === r.id))]; save(); return phoneState() }
 let ticking = false
 const tick = async () => {
-  if (ticking || !st.on || !st.phones.some((p) => p.push)) return; ticking = true
+  prune(); if (ticking || !st.on || !st.phones.some((p) => p.push)) return; ticking = true
   try {
     const now = Date.now(), due = st.rem.filter((r) => r.at <= now)
     if (due.length) { st.rem = st.rem.filter((r) => r.at > now); save(); for (const r of due) if (now - r.at < 3600000) await phoneNotify({ title: 'Reminder', body: r.t, tag: r.id, tab: 'home' }) }
@@ -140,7 +142,8 @@ export const phoneWork = (on) => { st.work = !!on; save(); return phoneState() }
 export const phoneDesk = (on) => { st.desk = !!on; save(); return phoneState() }
 export const phoneDeskOn = () => !!st.work && !!st.desk
 export const phoneCode = () => { pair = { code: String(randomInt(0, 1e6)).padStart(6, '0'), until: Date.now() + 600000, tries: 0 }; return phoneState() }
-export const phoneForget = () => { st.phones = []; save(); return phoneState() }
+/** One phone by its id, or every phone (true). An id nobody has removes nothing. */
+export const phoneForget = (id) => { st.phones = id === true ? [] : st.phones.filter((p) => idOf(p) !== id); save(); return phoneState() }
 export const phoneWater = (w) => { if (w && Number.isInteger(w.n) && /^\d{4}-\d\d-\d\d$/.test(w.date)) { st.water = { n: w.n, date: w.date, goal: Number(w.goal) || 8, last: Number(w.last) || 0 }; st.seq++; save() } return phoneState() }
 export const phoneTook = (ids) => { st.inbox = st.inbox.filter((x) => !ids.includes(x.id)); save(); return phoneState() }
 if (st.on) void phoneOn(true)

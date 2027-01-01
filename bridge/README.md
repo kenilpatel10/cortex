@@ -184,7 +184,7 @@ To add a rule: give the kind a `quick` and a `quickDoes` line (shown by `/jobs`)
 
 With Work on, the phone is given: job cards, the names, state and conversations of your Claude terminals, your tickets and open pull requests as short lines (for the home numbers, ticket lists and questions), and today's plan. It never gets chats, leave, other people's days, files or a shell. Screens: Brain (home), Work, Sessions, Day, Me, with one ask bar. A time log or plan line from the phone is handed to the computer's page, which files it with its own My Day logic, so Cortex must be open on the computer. A sentence from the phone goes through the same rules and planning as on the computer. A message from the phone always waits for a press and is made only when the name is exactly one direct chat. Starting a server, focusing a window and the button-only jobs are not offered to the phone.
 
-It works on the same network (home Wi-Fi, or a VPN that puts the phone on the computer's network). The link is plain HTTP, so do not open port 4320 to the internet as it is.
+It listens on 127.0.0.1 only. The phone reaches it through Tailscale (`tailscale serve --bg --https=8443 http://127.0.0.1:4320`), encrypted and only for devices on your tailnet; nothing on the office network, Wi-Fi or another VPN can. A phone not used for 30 days must be paired again, and each can be disconnected by itself in Preferences.
 
 Page test at phone size: `node test/run.mjs --serve --keep` here, then in `cortex`: `node test/page/phone.mjs <bridge port> <phone port> <out dir>`.
 

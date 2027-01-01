@@ -10,7 +10,9 @@ const { app, BrowserWindow, ipcMain, screen, globalShortcut } = require('electro
 const PORT = +(process.env.LEAD_HUB_PORT || 4318), W = 560, MW = 180, MH = 124, CH = 40, BW = 380, BH = 48, bars = {}; let on = null, mind = null, ctl = null, box = null, ink = null, pal = null, palAt = null, palMove = 0, mindOn = false, mindOff = 0, D = null, ctlW = 200, last = null
 app.setPath('userData', path.join(app.getPath('temp'), 'cortex-askbar-' + process.getuid()))
 const MAC = process.platform === 'darwin'; if (MAC) app.dock?.hide() // it is a sign over your apps, not an app of its own
-const post = (b) => { const q = http.request({ host: '127.0.0.1', port: PORT, path: '/api/drive', method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1' } }, (r) => r.resume()); q.on('error', () => app.quit()); q.end(JSON.stringify(b)) }
+let keyh = {} // the key of this run (bridge/key.mjs), the first line the service writes here
+const keyed = new Promise((done) => { let b = ''; const t = setTimeout(done, 3000); process.stdin.setEncoding('utf8').on('data', (c) => { b += c; const i = b.indexOf('\n'); if (i < 0) return; const k = b.slice(0, i).trim(); if (k) keyh = { 'x-cortex-key': k }; clearTimeout(t); done() }).on('error', () => done()) })
+const post = (b) => { const q = http.request({ host: '127.0.0.1', port: PORT, path: '/api/drive', method: 'POST', headers: { 'content-type': 'application/json', 'x-lead-hub': '1', ...keyh } }, (r) => r.resume()); q.on('error', () => app.quit()); q.end(JSON.stringify(b)) }
 const place = (b) => { const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea; b.setBounds({ x: d.x + Math.round((d.width - b.wide) / 2), y: d.y + d.height - b.tall - 10, width: b.wide, height: b.tall }) }
 const top = (b, w, h, y) => { if (D) b.setBounds({ x: D.x + Math.round((D.width - w) / 2), y: D.y + y, width: w, height: h }) }
 const BUSY = /^(starting|running|waiting)$/, DOT = { wake: '#6ea8ff', ready: '#58c794', hear: '#58c794', think: '#8f9bff', work: '#6ea8ff', ask: '#e0a94f', off: '#6f7a8f', done: '#58c794', stop: '#e5737a' }
@@ -81,10 +83,10 @@ const away = (j) => {
   back = setTimeout(() => { blank = null; for (const b of all) if (!b.isDestroyed()) b.webContents.send('look', false) }, 5000) // a lost "after" never leaves it blank
   const waitFor = new Set(all.filter((b) => b.isVisible()).map((b) => b.webContents.id)); if (!waitFor.size) return post({ do: 'ack', n: j.n }); blank = { n: j.n, waitFor }
 }
-const listen = () => http.get({ host: '127.0.0.1', port: PORT, path: '/api/events' }, (r) => {
+const listen = async () => (await keyed, http.get)({ host: '127.0.0.1', port: PORT, path: '/api/events', headers: keyh }, (r) => {
   let b = ''; r.setEncoding('utf8'); r.on('data', (c) => { b += c; let i; while ((i = b.indexOf('\n\n')) >= 0) { const e = b.slice(0, i); b = b.slice(i + 2); const m = /^event: drive\ndata: (.*)$/ms.exec(e), k = /^event: drive-look\ndata: (.*)$/ms.exec(e); try { if (m) show(JSON.parse(m[1])); else if (k) away(JSON.parse(k[1])) } catch { /* next one */ } } }); r.on('end', () => app.quit()); r.on('close', () => app.quit()) // a bridge that is stopped, not ended, only closes the line
   // the state as it is now, then "I am here": from then on the bridge waits for this before each picture
-  http.get({ host: '127.0.0.1', port: PORT, path: '/api/drive' }, (x) => { let t = ''; x.on('data', (c) => { t += c }); x.on('end', () => { try { show(JSON.parse(t)) } catch { /* shown with the next event */ } post({ do: 'ack', n: 0 }) }) })
+  http.get({ host: '127.0.0.1', port: PORT, path: '/api/drive', headers: keyh }, (x) => { let t = ''; x.on('data', (c) => { t += c }); x.on('end', () => { try { show(JSON.parse(t)) } catch { /* shown with the next event */ } post({ do: 'ack', n: 0 }) }) })
 }).on('error', () => app.quit())
 const win = (o) => { const b = new BrowserWindow({ frame: false, transparent: true, resizable: false, skipTaskbar: true, hasShadow: false, show: false, ...o, webPreferences: { preload: path.join(__dirname, 'askbar-preload.cjs'), backgroundThrottling: false } }); b.setAlwaysOnTop(true, 'screen-saver'); if (MAC) b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true }); b.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); b.webContents.on('will-navigate', (e) => e.preventDefault()); return b }
 const make = (focusable) => { const b = win({ width: W, height: 120, focusable, title: 'Cortex asks' }); b.tall = 120; b.wide = W; return b }

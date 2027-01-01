@@ -1,4 +1,5 @@
 import { readFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 // One case = one sentence typed in Ask, the form the AI is expected to fill for it, and what must come out.
 // To add a case: copy one, write the sentence the way it is really typed (typos included), and say what must happen.
 //   expect.say    the answer must match this            expect.steps  the job's steps, in order
@@ -517,7 +518,7 @@ export default [
   { name: 'phone: nothing works without pairing, and work stays closed until its own switch is on',
     say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
     async check(t) {
-      await t.bridge('/api/phone', { on: true }); const st = await t.bridge('/api/phone', { code: true }); if (!st.on || !st.code || !st.work) return 'phone link did not start, or a connected phone cannot work by default: ' + JSON.stringify(st).slice(0, 160)
+      await t.bridge('/api/phone', { on: true }); const st = await t.bridge('/api/phone', { code: true }); if (!st.on || !st.code || st.work) return 'phone link did not start, or work from the phone is on before anyone switched it on: ' + JSON.stringify(st).slice(0, 160)
       if ((await t.phone('/p/work/state')).status !== 401) return 'work answered a phone that is not paired'
       // the installed app: its page, its description and its icons are served; nothing else of the built app is
       for (const [f, ty] of [['/', 'text/html'], ['/phone.webmanifest', 'application/manifest+json'], ['/brain-192.png', 'image/png'], ['/brain-512.png', 'image/png']]) { const g = await t.phoneGet(f); if (g.status !== 200 || !g.type.startsWith(ty) || g.size < 200) return 'the app file ' + f + ' is not served: ' + JSON.stringify(g) }
@@ -525,7 +526,13 @@ export default [
       if ((await t.phone('/p/pair', { code: '000000' === st.code ? '111111' : '000000' })).status !== 403) return 'a wrong code was accepted'
       const p = await t.phone('/p/pair', { code: st.code, name: 'Android phone' }); if (!p.token) return 'pairing failed: ' + JSON.stringify(p)
       t.token = p.token
-      await t.bridge('/api/phone', { work: false })
+      // it listens on this computer only: no address of the network reaches it
+      for (const a of Object.values(os.networkInterfaces()).flat().filter((x) => x.family === 'IPv4' && !x.internal)) if (await fetch(t.phoneUrl.replace('127.0.0.1', a.address) + '/', { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) return 'the phone page answers on the network, at ' + a.address
+      // one phone can be disconnected by itself, and an id nobody has removes none
+      const two = await t.phone('/p/pair', { code: (await t.bridge('/api/phone', { code: true })).code, name: 'Old phone' }), ids = (await t.get('/api/phone')).phones; if (ids.length !== 2) return 'the second phone was not added'
+      if ((await t.bridge('/api/phone', { forget: 'nobody' })).phones.length !== 2) return 'an unknown id removed a phone'
+      if ((await t.bridge('/api/phone', { forget: ids.find((x) => x.name === 'Old phone').id })).phones.length !== 1) return 'one phone could not be disconnected'
+      if ((await t.phone('/p/sync', {}, two.token)).status !== 401 || (await t.phone('/p/sync', {}, p.token)).status !== 200) return 'the wrong phone was disconnected'
       if ((await t.phone('/p/work/state', {}, p.token)).status !== 403) return 'work answered while its switch is off'
       if ((await t.phone('/p/work/ask', { text: 'add 37101 to agent os' }, p.token)).status !== 403) return 'a job could be started while work is off'
       if ((await t.phone('/p/work/state', {}, 'f'.repeat(64))).status !== 401) return 'a made-up token was accepted'
