@@ -3,7 +3,7 @@
  *  Drag to turn it. It stops while it is not on screen, and for good once its canvas is taken out of the page.
  *  `n`: how many dots (fewer for the small loading brain). `intro`: the dots fly in from all sides and form the brain. `spin`: turns faster, for loading. */
 const TEAM = [[167, 155, 255], [106, 169, 255], [255, 180, 84], [90, 209, 230], [255, 122, 184]] as const
-export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boolean; spin?: number; dust?: boolean; /** part of the room the brain takes (1 = all) */ scale?: number; /** dot size, for a very small brain */ dot?: number; /** the most pictures a second */ fps?: number } = {}): { busy: (n: number) => void; on: (v: boolean) => void; intro: () => void; /** the dots have all arrived */ formed: () => boolean; /** how far it has turned; give a value to set it, so one brain can take over from another without a jump */ rot: (r?: number) => number } {
+export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boolean; spin?: number; dust?: boolean; /** part of the room the brain takes (1 = all) */ scale?: number; /** dot size, for a very small brain */ dot?: number; /** the most pictures a second */ fps?: number; /** false: it cannot be turned by hand, and leaves nothing behind on the window when it goes */ drag?: boolean } = {}): { busy: (n: number) => void; on: (v: boolean) => void; intro: () => void; /** the dots have all arrived */ formed: () => boolean; /** how far it has turned; give a value to set it, so one brain can take over from another without a jump */ rot: (r?: number) => number } {
   const N = opt.n ?? 7200, LINKS = N > 3000 ? 16 : 0, spin = opt.spin ?? 1, scale = opt.scale ?? 1, dot = opt.dot ?? 1
   const g = cv.getContext('2d')!; let seed = 11; const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
   const X = new Float32Array(N), Y = new Float32Array(N), Z = new Float32Array(N), S = new Float32Array(N), REG = new Uint8Array(N)
@@ -63,7 +63,8 @@ export function startOrb(cv: HTMLCanvasElement, opt: { n?: number; intro?: boole
     raf = requestAnimationFrame(frame)
   }
   let lx = 0, drag = false
-  cv.addEventListener('pointerdown', (e) => { drag = true; lx = e.clientX }); addEventListener('pointerup', () => { drag = false }); addEventListener('pointercancel', () => { drag = false })
+  if (opt.drag !== false) cv.addEventListener('pointerdown', (e) => { drag = true; lx = e.clientX })
+  if (opt.drag !== false) { addEventListener('pointerup', () => { drag = false }); addEventListener('pointercancel', () => { drag = false }) }
   cv.addEventListener('pointermove', (e) => { if (!drag) return; vel = (e.clientX - lx) * 0.0009; rot += (e.clientX - lx) * 0.006; lx = e.clientX })
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   return { formed: () => it >= 1, rot: (r) => (r === undefined ? rot : (rot = r)), intro: () => { it = 0 }, busy: (n) => { want = Math.max(0, Math.min(1, n / 3)) }, on: (v) => { live = v && !document.hidden; if (live && !raf) { size(); last = 0; raf = requestAnimationFrame(still ? (t) => { frame(t); live = false } : frame) } } }

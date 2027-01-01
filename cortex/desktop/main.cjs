@@ -5,6 +5,9 @@
 //  - rebuilds the app in the background when the source is newer than the build, then reloads
 const { app, BrowserWindow, Menu, Tray, nativeImage, shell, session, ipcMain, globalShortcut, systemPreferences, desktopCapturer, dialog, Notification } = require('electron')
 /* The desktop matches a window to its launcher by this class; without it the dock shows the default Electron icon. */
+// Every Cortex window keeps a line for live news open, and the terminals one more. The usual limit is six connections to one address for all windows together:
+// once those are taken, each key press and each click waits for ever. This is our own address on this computer, so it has no limit.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1')
 if (process.platform === 'linux') { app.commandLine.appendSwitch('class', 'cortex'); try { app.setDesktopName('cortex.desktop') } catch { /* older Electron */ } }
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process')
 const aos = require('./aos.cjs'), teams = require('./teams.cjs')

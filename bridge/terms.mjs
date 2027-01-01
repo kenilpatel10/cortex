@@ -2,8 +2,10 @@
 // Every value from the page is checked against what is really there (known folders, installed agents, fixed lists) before `hive` is called, and nothing goes through a shell.
 import { projects } from './jobs/local.mjs'
 
-/** How much a session may do by itself. The modes that skip every question are left out on purpose: choose those in Hivemind itself. */
+/** How much a session may do by itself. The modes that skip every question are left out here on purpose: only the Terminals screen has those, below. */
 export const MODES = [{ id: '', name: 'Ask me first (default)' }, { id: 'plan', name: 'Plan only, change nothing' }, { id: 'acceptEdits', name: 'Edit files without asking' }]
+/** What the Terminals screen of the app itself can choose. There you asked for agents that go ahead without questions. */
+export const DECKMODES = [{ id: '', name: 'As set in Claude or Codex' }, { id: 'bypass', name: 'Bypass: never ask' }, { id: 'auto', name: 'Auto: ask only when it is risky' }, ...MODES.slice(1)]
 export const MODELS = [{ id: '', name: 'Default model' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }]
 /** Panels Hivemind can open beside a session. They open in the Hivemind window. */
 export const TOOLS = [{ id: '@hivemind/code/files', name: 'Files' }, { id: '@hivemind/code/changes', name: 'Changes' }, { id: '@hivemind/code/editor', name: 'Code editor' }, { id: '@hivemind/code/search', name: 'Search' }, { id: '@hivemind/issues/issues', name: 'Issues' }]
@@ -28,18 +30,19 @@ export async function termSessions(sh, agent, folder, known) {
   return r.ok ? { ok: true, resumable: j.resumable !== false, sessions: (j.sessions || []).filter((s) => SESSION.test(s.id || '')).map((s) => ({ id: s.id, title: String(s.title || s.prompt || s.id).replace(/\s+/g, ' ').slice(0, 120), at: Number(s.updated) || 0 })) } : { ok: false, error: why(r) }
 }
 /** Opens the project's folder in Hivemind (or uses the one that is open) and starts the agent in it. */
-export async function termNew(sh, j, more = []) {
+export async function termNew(sh, j, more = [], modes = MODES) {
   const folder = String(j.folder || ''), agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 12000)
   const known = [...await projects(), ...more], p = known.find((x) => x.path === folder)
   if (!p) return { ok: false, error: 'That folder is not one of your projects.' }
   if (!(await agents(sh)).includes(agent)) return { ok: false, error: 'That agent is not installed.' }
-  if (!MODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
+  if (!modes.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
   if (resume && !SESSION.test(resume)) return { ok: false, error: 'That past session is not known.' }
   const f = await sh('hive', ['ctl', 'frame', 'add', `--folder=${p.path}`, '--json'], undefined, 20000), frame = json(f).frame
   if (!f.ok || !frame) return { ok: false, error: why(f) }
   const a = ['ctl', 'spawn', `--frame=${frame}`, `--agent=${agent}`, '--no-report', '--json'], name = cleanName(j.name)
   if (name) a.push(`--name=${name}`)
-  if (agent === 'claude') { if (mode) a.push(`--mode=${mode}`); if (model) a.push(`--model=${model}`) }
+  if (mode === 'bypass') a.push('--mode=yolo') // Hivemind's word for it, for every agent
+  if (agent === 'claude') { if (mode && mode !== 'bypass') a.push(`--mode=${mode}`); if (model) a.push(`--model=${model}`) }
   if (resume) a.push(`--resume=${resume}`); else if (prompt) a.push(`--prompt=${prompt}`)
   const o = await sh('hive', a, undefined, 30000), tile = json(o).tile
   return o.ok && TILE.test(tile || '') ? { ok: true, tile } : { ok: false, error: why(o) }

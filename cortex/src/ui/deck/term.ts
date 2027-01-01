@@ -18,7 +18,7 @@ const colours = () => { const g = plain('var(--term)'), a = plain('var(--acc)');
 export const openLink = (url: string) => { if (/^(https?|mailto):/i.test(url)) window.open(url, '_blank') }
 export const linkHandler = { activate: (_e: MouseEvent, url: string) => openLink(url) }
 
-export async function openTerm(host: HTMLElement, id: string, line: Line, o: { font: number; typed(d: string): void; state(s: 'live' | 'ended' | 'none', why?: string): void; note(m: string): void }): Promise<Term> {
+export async function openTerm(host: HTMLElement, id: string, line: Line, o: { font: number; typed(d: string): void; state(s: 'live' | 'ended' | 'none', why?: string): void; note(m: string): void; /** something can be read on it for the first time */ drawn?(): void; /** how long to go on asking for a session the engine does not have yet: a new one is often announced before it really runs */ patience?: number }): Promise<Term> {
   const [{ Terminal: T }, { FitAddon }, { SearchAddon: S }, { WebLinksAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-search'), import('@xterm/addon-web-links')])
   await Promise.race([Promise.all(['13px', 'bold 13px'].map((f) => document.fonts.load(`${f} "JetBrains Mono"`))), new Promise((r) => setTimeout(r, 900))]).catch(() => []) // the letters are measured once, so their font has to be there first
   const wrap = document.createElement('div'); wrap.className = 'dkx'; host.replaceChildren(wrap)
@@ -33,11 +33,13 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   let tries: number[] = [], back = 0; const mineAgain = (ms = 220) => { clearTimeout(back); back = window.setTimeout(() => { if (over || !live || !document.hasFocus() || !host.clientWidth) return; const d = want(), t0 = Date.now(); if (!d || (t.cols === d.cols && t.rows === d.rows)) return; tries = tries.filter((x) => t0 - x < 15000); if (tries.length > 3) return; tries.push(t0); claim() }, ms) }
   const onFocus = () => { tries = []; mineAgain(120) }; addEventListener('focus', onFocus)
   const fit = () => { clearTimeout(timer); timer = window.setTimeout(claim, 70) }
+  const since = Date.now(); let again = 0
+  let seen = false; const look = () => { if (seen || over || !o.drawn) return; const b = t.buffer.active; for (let i = b.length - 1; i >= 0; i--) if (b.getLine(i)?.translateToString(true).trim()) { seen = true; o.drawn(); return } }
   const on = (m: Msg) => {
     if (over) return
-    if (m.t === 'attached' && m.error) { live = false; o.state('none', m.error); return }
-    if (m.t === 'attached' || m.t === 'resync') { live = true; o.state('live'); if (m.cols && m.rows) t.resize(m.cols, m.rows); t.write('\x1bc' + (m.replay ?? ''), () => { t.scrollToBottom(); scale(); mineAgain() }) }
-    else if (m.t === 'data' && m.data) t.write(m.data)
+    if (m.t === 'attached' && m.error) { live = false; if (Date.now() - since < (o.patience ?? 0)) { clearTimeout(again); again = window.setTimeout(() => { if (!over) line.on(id, on, mine.cols, mine.rows) }, 350) } else o.state('none', m.error); return }
+    if (m.t === 'attached' || m.t === 'resync') { live = true; o.state('live'); if (m.cols && m.rows) t.resize(m.cols, m.rows); t.write('\x1bc' + (m.replay ?? ''), () => { t.scrollToBottom(); scale(); mineAgain(); look() }) }
+    else if (m.t === 'data' && m.data) { if (seen || !o.drawn) t.write(m.data); else t.write(m.data, look) }
     else if (m.t === 'size' && m.cols && m.rows) { if (t.cols !== m.cols || t.rows !== m.rows) t.resize(m.cols, m.rows); scale(); mineAgain() }
     else if (m.t === 'exit') { live = false; o.state('ended') }
   }
@@ -57,5 +59,5 @@ export async function openTerm(host: HTMLElement, id: string, line: Line, o: { f
   const core = (t as unknown as { _core?: { _mouseService?: Record<string, At> } })._core?._mouseService
   if (core) for (const k of ['getCoords', 'getMouseReportCoords']) { const f = core[k]?.bind(core); if (f) core[k] = (e, el, ...r) => { const b = el.getBoundingClientRect(), z = el.offsetWidth ? b.width / el.offsetWidth : 1; return f(Math.abs(z - 1) < 0.002 || !z ? e : { clientX: b.left + (e.clientX - b.left) / z, clientY: b.top + (e.clientY - b.top) / z }, el, ...r) } }
   const ro = new ResizeObserver(fit); ro.observe(host); void document.fonts?.ready.then(fit)
-  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); free(); line.off(id); t.dispose(); wrap.remove() } }
+  return { fit, claim, focus: () => t.focus(), find: (q, back) => { if (!q) se.clearDecorations(); else if (back) se.findPrevious(q); else se.findNext(q) }, font(px) { t.options.fontSize = px; claim() }, text: () => t.getSelection(), stop() { over = true; clearTimeout(again); clearTimeout(timer); clearTimeout(back); removeEventListener('focus', onFocus); ro.disconnect(); free(); line.off(id); t.dispose(); wrap.remove() } }
 }

@@ -13,7 +13,7 @@ import { mkdir, open, readFile, readdir, realpath, stat, writeFile } from 'node:
 import { HIVE_DIR } from './hive-dir.mjs'
 import { canStart, cleanEnv, keepEngine, startEngine } from './engine.mjs'
 import { projects } from './jobs/local.mjs'
-import { MODELS, MODES, cleanName, termNew, termSessions } from './terms.mjs'
+import { MODELS, DECKMODES, cleanName, termNew, termSessions } from './terms.mjs'
 
 const CDIR = process.env.CORTEX_DIR || path.join(os.homedir(), '.cortex'), SOCK = process.env.CORTEX_PTY_SOCK || path.join(HIVE_DIR, 'pty-daemon.sock'), STORE = path.join(CDIR, 'deck.json')
 const ID = /^(?:hm:tile-[a-z0-9-]+|cx-[a-z0-9-]+)$/i, OWN = /^cx-/, UUID = /^[0-9a-f-]{36}$/i
@@ -149,15 +149,17 @@ async function startShell(cwd, name) {
   if (!r || r.error || !(r.pid > 0)) return { ok: false, error: r?.error || 'The terminal service did not answer.' }
   own[id] = { name: cleanName(name) || '', at: Date.now(), cwd }; keepOwn(); monitor().w({ t: 'detach', id }); return { ok: true, id }
 }
+/** What an agent may do without asking, in the words of its own program. Codex knows two of these. */
+const may = (agent, mode) => agent === 'claude' ? (mode ? ['--permission-mode', mode === 'bypass' ? 'bypassPermissions' : mode] : []) : mode === 'bypass' ? ['--dangerously-bypass-approvals-and-sandbox'] : mode === 'auto' ? ['--approve-for-me'] : []
 /** Starts an agent straight in the engine, for when the Hivemind app is closed. Its program is run directly, with its words as separate arguments: no shell reads them. */
 const onPath = (c) => String(process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, c)).find((f) => path.isAbsolute(f) && existsSync(f)) || ''
 async function startAgent(sh, j, folder) {
   const agent = String(j.agent || ''), mode = String(j.mode || ''), model = String(j.model || ''), resume = String(j.resume || ''), prompt = String(j.prompt || '').trim().slice(0, 12000), id = 'cx-' + Date.now().toString(36) + randomBytes(3).toString('hex')
   if (agent !== 'claude' && agent !== 'codex') return { ok: false, error: 'Cortex can start Claude and Codex by itself. Open Hivemind once for other agents.' }
-  if (!MODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
+  if (!DECKMODES.some((m) => m.id === mode) || !MODELS.some((m) => m.id === model)) return { ok: false, error: 'That mode or model is not known.' }
   if (resume && !UUID.test(resume)) return { ok: false, error: 'That past session is not known.' }
   const cmd = onPath(agent); if (!cmd) return { ok: false, error: `${agent === 'claude' ? 'Claude Code' : 'Codex'} was not found on this computer.` }
-  const session = resume || (agent === 'claude' ? randomUUID() : ''), args = agent === 'claude' ? [...(resume ? ['--resume', resume] : ['--session-id', session]), ...(mode ? ['--permission-mode', mode] : []), ...(model ? ['--model', model] : [])] : resume ? ['resume', resume] : []; if (prompt && !resume) args.push('--', prompt)
+  const session = resume || (agent === 'claude' ? randomUUID() : ''), args = agent === 'claude' ? [...(resume ? ['--resume', resume] : ['--session-id', session]), ...may(agent, mode), ...(model ? ['--model', model] : [])] : [...may(agent, mode), ...(resume ? ['resume', resume] : [])]; if (prompt && !resume) args.push('--', prompt)
   if (AUTO) { const e = await startEngine(SOCK, sh); if (!e.ok) return e }
   const r = await ask({ t: 'attach', id, spec: { cwd: folder, cmd, args, cols: 110, rows: 30, env: cleanEnv() } }, 8000); if (!r || r.error || !(r.pid > 0)) return { ok: false, error: r?.error || 'The engine did not answer.' }
   own[id] = { name: cleanName(j.name) || cleanName(prompt.split('\n')[0]).slice(0, 60) || '', at: Date.now(), cwd: folder, agent, session }; keepOwn(); monitor().w({ t: 'detach', id }); return { ok: true, id }
@@ -176,7 +178,7 @@ async function start(sh, j) {
   if (j.branch) { const w = await worktree(folder, String(j.branch).trim()); if (!w.ok) return w; folder = w.dir; extra.add(folder) }
   if (j.kind === 'shell') { if (AUTO) { const e = await startEngine(SOCK, sh); if (!e.ok) return e } return startShell(folder, j.name) }
   app.at = 0; if (!(await fromApp(sh)).up) return startAgent(sh, j, folder)
-  const r = await termNew(sh, { ...j, folder }, [{ path: folder }]); app.at = 0
+  const r = await termNew(sh, { ...j, folder }, [{ path: folder }], DECKMODES); app.at = 0
   return r.ok ? { ok: true, id: 'hm:' + r.tile } : r
 }
 /** The same task given to several agents at once, one for each line. Their finished replies can go to one session you pick. */
@@ -328,7 +330,7 @@ export async function deck(req, res, { sh, send }) {
       if (at === 'peek') return ok(await (async () => { const screens = await peek(q('ids').split(',')), asks = {}; for (const [k, v] of Object.entries(screens)) { const a = choicesOf(v); if (a) asks[k] = a } return { ok: true, screens, asks } })())
       if (at === 'ask') return ok({ ok: true, ask: ID.test(q('id')) ? choicesOf(await screenOf(q('id'))) : null })
       if (at === 'chat') return ok(ID.test(q('id')) ? await chat(sh, q('id'), Number(q('since')) || 0) : { items: [], note: 'That session is not known.' })
-      if (at === 'options') { const [a, ps] = await Promise.all([sh('hive', ['agents', 'list', '--found', '--json']), projects()]), f = await folders(), names = new Map(ps.map((x) => [x.path, x.name])); return ok({ ok: true, agents: (parse(a).agents || []).filter((x) => x.id && !x.error && !x.disabled).map((x) => x.id), folders: [...f].map((x) => ({ path: x, name: names.get(x) || path.basename(x) })).sort((x, y) => x.name.localeCompare(y.name)), modes: MODES, models: MODELS }) }
+      if (at === 'options') { const [a, ps] = await Promise.all([sh('hive', ['agents', 'list', '--found', '--json']), projects()]), f = await folders(), names = new Map(ps.map((x) => [x.path, x.name])); return ok({ ok: true, agents: (parse(a).agents || []).filter((x) => x.id && !x.error && !x.disabled).map((x) => x.id), folders: [...f].map((x) => ({ path: x, name: names.get(x) || path.basename(x) })).sort((x, y) => x.name.localeCompare(y.name)), modes: DECKMODES, models: MODELS }) }
       if (at === 'sessions') { const f = await folders(), r = await termSessions(sh, q('agent'), q('folder'), [...f].map((x) => ({ path: x }))); return ok(!r.ok && q('agent') === 'claude' && f.has(q('folder')) ? await pastOf(q('folder')) : r) }
       if (at === 'tree') return ok(await tree(q('root'), q('dir')))
       if (at === 'file') return ok(await readOne(q('root'), q('path')))
