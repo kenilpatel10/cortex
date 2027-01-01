@@ -57,7 +57,7 @@ export function headline(o: OrgSnapshot): string {
   const parts = [me ? `${me} pull request${me === 1 ? '' : 's'} ${me === 1 ? 'is' : 'are'} waiting on your review` : 'Nothing is waiting on your review',
     bl ? `${bl} ${bl === 1 ? 'is' : 'are'} blocked${fc ? `, ${fc} with failing CI` : ''}` : 'nothing is blocked', term ? `${term} terminal${term === 1 ? '' : 's'} ${term === 1 ? 'is' : 'are'} waiting for you` : '']
   const stale = staleReviews(o).length
-  return `${parts.filter(Boolean).join('; ')}.${stale ? ` ${stale} PR${stale === 1 ? ' has' : 's have'} been open five days or more with reviewers still pending.` : ''} ${m.mergedToday} approved and ready to merge. ${m.online} of ${o.members.length} people are active${o.source === 'bridge' ? ' (opened a PR this week)' : ''}.`
+  return `${parts.filter(Boolean).join('; ')}.${stale ? ` ${stale} PR${stale === 1 ? ' has' : 's have'} been open five days or more with reviewers still pending.` : ''} ${m.mergedToday} approved and ready to merge. ${m.online} of ${o.members.filter((x) => !x.noPr).length} people are active${o.source === 'bridge' ? ' (opened a PR this week)' : ''}.`
 }
 export function briefText(o: OrgSnapshot, secs: Section[]): string {
   return `${headline(o)}\n\n` + secs.filter((s) => s.rows.length).map((s) => `${s.title}\n${s.rows.map((r) => `- ${r.title} (${r.sub})`).join('\n')}`).join('\n\n')
@@ -128,7 +128,7 @@ export function answer(o: OrgSnapshot, input: string, events: ActivityEvent[] = 
   const num = low.match(/#?\b(\d{3,6})\b/)?.[1]
   // Mira-style: notes, reminders, help, owners and workload
   let mm: RegExpExecArray | null
-  if ((mm = /^(?:please )?(?:remember|make a note|note)(?: that)?\s+([\s\S]{3,})$/i.exec(raw))) return { kind: 'remember', text: 'Got it. I will keep that in your brief.', note: mm[1]!.trim() }
+  if ((mm = /^(?:please )?(?:remember|make a note|note)(?: that)?\s+([\s\S]{3,})$/i.exec(raw))) return { kind: 'remember', text: 'Got it. It is in Notes and reminders, in the notch.', note: mm[1]!.trim() }
   if (/^remind(?: me)?\b/i.test(raw)) { const r = parseRemind(raw); return r ? { kind: 'remind', text: `I will remind you ${new Date(r.at).toDateString() === new Date().toDateString() ? '' : 'on ' + new Date(r.at).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' }) + ' '}at ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${r.t}.`, reminder: r } : { kind: 'text', text: 'Try “remind me in 30 minutes to check PR 442” or “remind me at 4:30pm to call Dev”.' } }
   if (/\b(what do you remember|my notes|my reminders|show (my )?(notes|reminders)|what are you holding)\b/.test(low)) return { kind: 'notes', text: 'Here is what I am holding.' }
   if (/^forget (all|everything)\b/.test(low)) return { kind: 'forgetall', text: 'Done. I forgot your notes.' }
@@ -217,7 +217,7 @@ const owedCount = (o: OrgSnapshot, m: Member) => owedPRs(o, m).length
 /** Suggestions to even out the load. Nothing is changed: each one is a message you can copy and send. */
 export function alignPlan(o: OrgSnapshot): PlanItem[] {
   const plan: PlanItem[] = [], load = new Map(o.members.map((m) => [m.id, owedCount(o, m)]))
-  const pickFor = (p: PullRequest) => { const author = o.members.find((m) => m.id === p.authorId), have = new Set((p.votes ?? []).map((v) => v.name)); return o.members.filter((m) => m.id !== p.authorId && !have.has(m.name) && m.presence !== 'leave').sort((a, b) => ((a.teamId === author?.teamId ? 0 : 1) - (b.teamId === author?.teamId ? 0 : 1)) || (load.get(a.id)! - load.get(b.id)!))[0] }
+  const pickFor = (p: PullRequest) => { const author = o.members.find((m) => m.id === p.authorId), have = new Set((p.votes ?? []).map((v) => v.name)); return o.members.filter((m) => !m.noPr && m.id !== p.authorId && !have.has(m.name) && m.presence !== 'leave').sort((a, b) => ((a.teamId === author?.teamId ? 0 : 1) - (b.teamId === author?.teamId ? 0 : 1)) || (load.get(a.id)! - load.get(b.id)!))[0] }
   // 1) people with a pile of reviews: hand the oldest extras to someone lighter
   o.members.filter((m) => (load.get(m.id) ?? 0) >= 4).forEach((m) => {
     owedPRs(o, m).sort((a, b) => b.ageDays - a.ageDays).slice(0, 2).forEach((p) => {
@@ -228,7 +228,7 @@ export function alignPlan(o: OrgSnapshot): PlanItem[] {
   // 2) PRs with nobody on them
   o.prs.filter((p) => p.status !== 'healthy' && !(p.votes ?? []).some((v) => !v.name.includes('['))).forEach((p) => { const to = pickFor(p); if (to) plan.push({ id: `as${p.id}`, text: `Assign ${to.name} as reviewer of #${p.id}`, to: to.name, message: `Hi ${to.name.split(' ')[0]}, could you review PR #${p.id} (${short(p.title, 60)})? It has no reviewer yet.${p.url ? ' ' + p.url : ''} Thanks!`, target: { kind: 'pr', id: p.id } }) })
   // 3) work items with no owner
-  o.items.filter((i) => !i.assigneeId).forEach((i) => { const to = [...o.members].filter((m) => m.presence !== 'leave').sort((a, b) => a.loadH - b.loadH)[0]; if (to) plan.push({ id: `wi${i.id}`, text: `Give ${i.id} to ${to.name} (lightest load)`, to: to.name, message: `Hi ${to.name.split(' ')[0]}, can you pick up ${i.id} (${short(i.title, 60)})?`, target: { kind: 'item', id: i.id } }) })
+  o.items.filter((i) => !i.assigneeId).forEach((i) => { const to = o.members.filter((m) => !m.noPr && m.presence !== 'leave').sort((a, b) => a.loadH - b.loadH)[0]; if (to) plan.push({ id: `wi${i.id}`, text: `Give ${i.id} to ${to.name} (lightest load)`, to: to.name, message: `Hi ${to.name.split(' ')[0]}, can you pick up ${i.id} (${short(i.title, 60)})?`, target: { kind: 'item', id: i.id } }) })
   return plan.slice(0, 10)
 }
 

@@ -10,7 +10,7 @@ import { onEvent } from './events'
 
 export type Tone = 'good' | 'warn' | 'bad' | 'info'
 export type Kind = 'review' | 'mine' | 'teams' | 'lead' | 'remind'
-export interface Note { id: string; at: number; type: string; tone: Tone; title: string; body: string; pr?: { id: number | string; rid?: string }; url?: string; review?: number; local?: boolean; lines?: string[]; /** A Teams message Cortex judged worth your time: what you could tell Cortex to do about it, and its chat. */ ask?: string; chat?: string; /** What it belongs to, so several become one entry. */ key?: string }
+export interface Note { id: string; at: number; type: string; tone: Tone; title: string; body: string; pr?: { id: number | string; rid?: string }; url?: string; review?: number; local?: boolean; lines?: string[]; /** A Teams message Cortex judged worth your time: what you could tell Cortex to do about it, and its chat. */ ask?: string; act?: string; chat?: string; /** What it belongs to, so several become one entry. */ key?: string }
 
 export const KIND_OF = (t: string): Kind => (t.startsWith('teams.') ? 'teams' : t.startsWith('lead.') ? 'lead' : t === 'review.requested' || t === 'reviewer.added' ? 'review' : t === 'pr.vote' || t === 'ci.failed' || t.startsWith('tfs.') || t.startsWith('aos.') ? 'mine' : 'remind')
 export const KIND_LABEL: Record<Kind, string> = { review: 'Reviews for me and new reviewers', mine: 'Votes and builds on my PRs', teams: 'Important Teams messages', lead: 'Lead Review runs (anyone)', remind: 'Task reminders and day nudges' }

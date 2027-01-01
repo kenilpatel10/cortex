@@ -8,12 +8,14 @@ import { mountCadCard, mountTeamDay } from './cadcard'
 import { esc, h } from './dom'
 import { aosSlot, fillAos, openAosAdd } from './aosadd'
 import { fillReview, reviewSlot } from './review'
-import { myItems, openTicket } from '../core/triage'
-import { agents, copy, focusTerminal, nudgeText, openUrl, reviewPrompt, sendToTerminal, spawnAgent } from '../core/actions'
+import { detailOf, loadDetail, myItems, onTriage, openTicket } from '../core/triage'
+import { agents, focusTerminal, nudgeText, openUrl, reviewPrompt, sendToTerminal, spawnAgent } from '../core/actions'
 import { presenceText } from '../core/metrics'
 import { hi, teamsSend } from './quicksend'
 import { entityBrief, type Kind } from '../core/intel'
-import { applyItemPatch, canApply, itemChangeText, record, STATES } from '../core/proposals'
+import { record } from '../core/proposals'
+import { commentBox, ticketBar, wireTickets } from './ticketbar'
+import { safeHtml } from './safehtml'
 import type { Member, OrgSnapshot, PullRequest, Team, Terminal, WorkItem } from '../core/models'
 
 export type EntityKind = Kind
@@ -25,12 +27,13 @@ export function mountDrawer(parent: HTMLElement) {
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) closeDrawer() })
   addEventListener('cortex:review-open', () => closeDrawer()) // the same pull request opens on the Reviews screen, with room for the diff
   store.on('org', () => { if (cur && !composing) render() })
+  const again = () => { if (cur?.kind === 'item' && !composing) render() }; onTriage(again); wireTickets(() => { again(); dispatchEvent(new CustomEvent('cortex:ticket')) })
   // a link can open one pull request: /?pr=1649 (the first time it is in the list)
   { const u = new URLSearchParams(location.search), q = u.get('view') === 'reviews' ? null : u.get('pr'); if (q && /^\d{1,9}$/.test(q)) { const off = store.on('org', (o) => { if (o?.prs.some((x) => x.id === q)) { off?.(); openEntity('pr', q) } }) } }
 }
 export function openEntity(kind: EntityKind, id: string, then?: 'review') {
   if (kind === 'item' && !store.get('org')?.items.some((i) => i.id === id) && myItems().some((i) => i.id === id)) return openTicket(id) // assigned to you in TFS but with no PR yet: it lives in Triage
-  cur = { kind, id }; composing = false; render(); el!.hidden = false; requestAnimationFrame(() => { if (cur) el!.classList.add('open') })
+  cur = { kind, id }; composing = false; if (kind === 'item') void loadDetail(id); render(); el!.hidden = false; requestAnimationFrame(() => { if (cur) el!.classList.add('open') })
   if (then === 'review') el!.querySelector<HTMLElement>('[data-review]')?.click()
 }
 export function closeDrawer() { cur = null; composing = false; el?.classList.remove('open'); setTimeout(() => { if (!cur && el) el.hidden = true }, 350) }
@@ -66,7 +69,8 @@ function askTarget(o: OrgSnapshot): Member | undefined {
   if (!cur) return
   if (cur.kind === 'member') return o.members.find((m) => m.id === cur!.id)
   if (cur.kind === 'pr') { const p = o.prs.find((x) => x.id === cur!.id); return p && o.members.find((m) => m.id === p.authorId) }
-  if (cur.kind === 'item') { const it = o.items.find((x) => x.id === cur!.id); return it?.assigneeId ? o.members.find((m) => m.id === it.assigneeId) : undefined }
+  if (cur.kind === 'item') { const d = detailOf(cur.id), now = d && d !== 'err' ? d.item.assignee ?? '' : null; if (now !== null) return o.members.find((m) => m.name.toLowerCase() === now.toLowerCase()) // who TFS says has it
+    const it = o.items.find((x) => x.id === cur!.id); return it?.assigneeId ? o.members.find((m) => m.id === it.assigneeId) : undefined }
   if (cur.kind === 'team') return o.members.find((m) => m.id === o.teams.find((t) => t.id === cur!.id)?.leadId)
 }
 const askBtn = (o: OrgSnapshot) => { const t = askTarget(o); return t && t.name !== o.me ? `<button class="act" data-ask>Ask ${esc(t.name.split(' ')[0] ?? t.name)} for a status…</button>` : '' }
@@ -112,13 +116,17 @@ function termView(o: OrgSnapshot, t: Terminal): string {
   <div class="acts"><button class="act pri" data-focus>Focus this terminal</button><button class="act" data-send>Send a message…</button></div><div class="composer" hidden></div>`
 }
 
+/** A ticket: everything about it, and everything you can change, as on the Tickets page. */
 function itemView(o: OrgSnapshot, it: WorkItem): string {
-  const prs = o.prs.filter((p) => p.workItemId === it.id), ts = o.terminals.filter((t) => t.workItemId === it.id), asg = o.members.find((m) => m.id === it.assigneeId)?.name
-  return `<h2>${esc(it.id)} ${esc(it.title)}</h2><div class="chips">${chip(it.state === '—' ? 'State needs TFS token' : it.state)}</div>${links(o, undefined, it.id)}
-  ${glance(o, 'item', it.id)}<div class="acts"><button class="act pri" data-itemchg>Propose a change…</button>${askBtn(o)}${aosSlot(it.id)}</div><div class="composer" hidden></div>
-  ${asg ? `<h3>${esc(asg.split(' ')[0] ?? asg)}'s day · Cadence</h3><div class="cadhost" data-cad="${esc(asg)}"></div>` : ''}
+  const prs = o.prs.filter((p) => p.workItemId === it.id), ts = o.terminals.filter((t) => t.workItemId === it.id), d = detailOf(it.id), n = d && d !== 'err' ? d.item : undefined, asg = n ? n.assignee : o.members.find((m) => m.id === it.assigneeId)?.name
+  const sec = (t: string, x?: string) => (x?.trim() ? `<h3>${t}</h3><div class="rt tkrt">${safeHtml(x)}</div>` : '')
+  return `<div class="chips tkch">${chip('#' + it.id, 'acc')}${chip(n?.type ?? it.kind, /bug/i.test(n?.type ?? it.kind) ? 'bad' : '')}</div><h2>${esc(n?.title ?? it.title)}</h2>
+  ${d === 'err' ? '<p class="none">I could not read this ticket from TFS, so it cannot be changed here now.</p>' : ticketBar({ id: it.id, type: n?.type ?? it.kind, title: n?.title ?? it.title, state: n?.state ?? it.state, assignee: asg, priority: n?.priority ?? (n ? undefined : it.priority), iteration: n?.iteration, fixVersion: n?.fixVersion })}
+  ${links(o, undefined, it.id)}<div class="acts">${askBtn(o)}${aosSlot(it.id)}</div><div class="composer" hidden></div>
+  ${n ? sec('Description', n.description) + sec('Steps to reproduce', n.repro) + sec('Acceptance criteria', n.accept) + `<h3>Comment</h3>${commentBox(it.id)}` : ''}
   <h3>Pull requests (${prs.length})</h3><ul class="plist">${prs.map((p) => `<li><button data-open="pr:${p.id}"><code>#${esc(p.id)}</code> ${esc(p.title)}${p.review ? `<small>${reviewMark(p.review).replace(/^ · /, '')}</small>` : ''}</button></li>`).join('') || '<li class="none">None</li>'}</ul>
-  <h3>Terminals (${ts.length})</h3><ul class="plist">${ts.map((t) => `<li><button data-open="terminal:${esc(t.id)}">${esc(t.name ?? t.id)}<small>${t.state}</small></button></li>`).join('') || '<li class="none">None</li>'}</ul>`
+  ${ts.length ? `<h3>Terminals (${ts.length})</h3><ul class="plist">${ts.map((t) => `<li><button data-open="terminal:${esc(t.id)}">${esc(t.name ?? t.id)}<small>${t.state}</small></button></li>`).join('')}</ul>` : ''}
+  ${asg ? `<h3>${esc(asg.split(' ')[0] ?? asg)}'s day · Cadence</h3><div class="cadhost" data-cad="${esc(asg)}"></div>` : ''}`
 }
 
 let shown = ''
@@ -140,7 +148,7 @@ function render() {
 const toast = (m: string, bad = false) => { const t = el?.querySelector<HTMLElement>('.toast'); if (!t) return; t.textContent = m; t.className = 'toast show' + (bad ? ' bad' : ''); setTimeout(() => t.classList.remove('show'), 3500) }
 
 /** Propose first: show exactly what will be sent, then wait for a click on Run. */
-async function compose(kind: 'review' | 'send' | 'reqrev' | 'item' | 'ask') {
+async function compose(kind: 'review' | 'send' | 'reqrev' | 'ask') {
   const o = store.get('org'); if (!o || !cur) return
   // onchange, not a listener: the same box is used for every form, and a listener of an earlier form would still run on this one
   const box = el!.querySelector<HTMLElement>('.composer')!; composing = true; box.onchange = null
@@ -149,7 +157,7 @@ async function compose(kind: 'review' | 'send' | 'reqrev' | 'item' | 'ask') {
     box.innerHTML = `<label>Agent <select data-agent>${ag.map((a) => `<option ${a === pref ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label><label>Prompt (edit freely)<textarea data-text rows="6">${esc(reviewPrompt(p))}</textarea></label><p class="note">Opens a new Claude terminal in ${esc(p.repoPath ?? '')}. Nothing is posted to the PR.</p><div class="acts"><button class="act pri" data-run="review">Run</button><button class="act" data-cancel>Cancel</button></div>`
   } else if (kind === 'reqrev') {
     const p = o.prs.find((x) => x.id === cur!.id)!, have = new Set([p.authorId, ...(p.votes ?? []).map((v) => o.members.find((m) => m.name === v.name)?.id ?? '')])
-    const cand = o.members.filter((m) => !have.has(m.id)).sort((a, b) => a.loadH - b.loadH)
+    const cand = o.members.filter((m) => !have.has(m.id)).sort((a, b) => Number(!!a.noPr) - Number(!!b.noPr) || a.loadH - b.loadH)
     const msg = (n: string) => `Hi ${n.split(' ')[0]}, could you review PR #${p.id} (${p.title.slice(0, 70)})? It touches ${p.files || 'a few'} files.${p.url ? ' ' + p.url : ''} Thanks!`
     box.innerHTML = `<label>Ask<select data-who>${cand.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${m.presence !== 'online' ? ' (' + presenceText(o, m.presence) + ')' : ''}</option>`).join('')}</select></label><label>Message (edit freely)<textarea data-text rows="4">${esc(cand[0] ? msg(cand[0].name) : '')}</textarea></label><p class="note">Azure DevOps is not written to. The message goes to them on Teams, with a few seconds to cancel.</p><div class="acts"><button class="act pri" data-run="reqrev">Send on Teams</button><button class="act" data-cancel>Cancel</button></div>`
     box.querySelector('[data-who]')!.addEventListener('change', (e) => { box.querySelector<HTMLTextAreaElement>('[data-text]')!.value = msg((e.target as HTMLSelectElement).value) })
@@ -159,15 +167,6 @@ async function compose(kind: 'review' | 'send' | 'reqrev' | 'item' | 'ask') {
     const msgs: Record<string, string> = { status: `Hi ${to.name.split(' ')[0]}, could you share a quick status update${subj ? ' on ' + subj : ''}? Thanks!`, blocker: `Hi ${to.name.split(' ')[0]}, is anything blocking you${subj ? ' on ' + subj : ''}? Tell me what you need.`, eta: `Hi ${to.name.split(' ')[0]}, when do you expect${subj ? ' ' + subj : ' your current work'} to be ready?` }
     box.innerHTML = `<label>What to ask<select data-kind><option value="status">Status update</option><option value="blocker">Any blockers?</option><option value="eta">When will it be ready?</option></select></label><label>Message to ${esc(to.name)} (edit freely)<textarea data-text rows="3">${esc(msgs.status!)}</textarea></label><p class="note">It goes to them on Teams, with a few seconds to cancel.</p><div class="acts"><button class="act pri" data-run="ask">Send on Teams</button><button class="act" data-cancel>Cancel</button></div>`
     box.querySelector('[data-kind]')!.addEventListener('change', (e) => { box.querySelector<HTMLTextAreaElement>('[data-text]')!.value = msgs[(e.target as HTMLSelectElement).value]! })
-  } else if (kind === 'item') {
-    const it = o.items.find((x) => x.id === cur!.id)!, live = !canApply(o), owner = o.members.find((m) => m.id === it.assigneeId)?.name
-    box.innerHTML = `<label>Assignee<select data-assignee><option value="">${it.assigneeId ? '(unchanged)' : '(unassigned)'}</option>${o.members.map((m) => `<option value="${esc(m.id)}" ${m.id === it.assigneeId ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-    <label>State<select data-state><option value="">(unchanged)</option>${STATES.map((s) => `<option ${s === it.state ? 'selected' : ''}>${s}</option>`).join('')}</select></label><p class="note" data-diff></p>
-    <p class="note">${live ? `TFS is not written to until a token is connected. ${owner && owner !== o.me ? `This asks ${esc(owner)} on Teams to make the change.` : 'Nobody else owns it, so this copies the request for you.'}` : 'Sample data: this is applied locally so you can try the flow.'}</p><div class="acts"><button class="act pri" data-run="item">${!live ? 'Apply' : owner && owner !== o.me ? `Send request to ${esc(owner.split(' ')[0] ?? owner)}` : 'Copy request'}</button><button class="act" data-cancel>Cancel</button></div>`
-    const diff = () => { const a = box.querySelector<HTMLSelectElement>('[data-assignee]')!.value, st = box.querySelector<HTMLSelectElement>('[data-state]')!.value, bits: string[] = []
-      if (a && a !== it.assigneeId) bits.push(`Assignee: ${o.members.find((m) => m.id === it.assigneeId)?.name ?? 'none'} → ${o.members.find((m) => m.id === a)?.name}`); if (st && st !== it.state) bits.push(`State: ${it.state} → ${st}`)
-      box.querySelector('[data-diff]')!.textContent = bits.join(' · ') || 'No change selected yet.' }
-    box.onchange = diff; diff()
   } else {
     box.innerHTML = `<label>Message<textarea data-text rows="4" placeholder="What should this terminal do?"></textarea></label><p class="note">Typed into the running terminal as if you had entered it.</p><div class="acts"><button class="act pri" data-run="send">Send</button><button class="act" data-cancel>Cancel</button></div>`
   }
@@ -187,7 +186,6 @@ async function onClick(e: Event) {
   if (d.reqrev !== undefined) return void compose('reqrev')
   if (d.ask !== undefined) return void compose('ask')
   if (d.aosadd) { const it = store.get('org')?.items.find((x) => x.id === d.aosadd); return void openAosAdd(d.aosadd, it?.title ?? 'Ticket ' + d.aosadd, it?.kind ?? '', t) }
-  if (d.itemchg !== undefined) return void compose('item')
   const nudge = (n: string) => ({ name: n, text: nudgeText(p!, n), done: (status: 'sent' | 'copied' | 'failed', detail: string) => { record({ kind: 'message', title: `Nudged ${n} on #${p!.id}`, detail, targetKind: 'pr', targetId: p!.id, subjectId: o.members.find((m) => m.name === n)?.id, status }) } })
   if (d.nudge && p) return teamsSend([nudge(d.nudge)])
   if (d.nudgeall !== undefined && p) return teamsSend((p.votes ?? []).filter((v) => v.vote === 0 && !v.name.includes('[') && v.name !== o.me).map((v) => nudge(v.name)))
@@ -202,18 +200,6 @@ async function onClick(e: Event) {
     const text = el!.querySelector<HTMLTextAreaElement>('[data-text]')!.value.trim(), who = el!.querySelector<HTMLSelectElement>('[data-who]')!.value; if (!text || !who) return toast('Pick someone and write a message', true)
     composing = false; el!.querySelector<HTMLElement>('.composer')!.hidden = true
     return teamsSend([{ name: who, text, done: (status, detail) => { record({ kind: 'review-request', title: `Ask ${who} to review #${p.id}`, detail, targetKind: 'pr', targetId: p.id, subjectId: o.members.find((m) => m.name === who)?.id, status }) } }])
-  }
-  if (d.run === 'item') {
-    const it = o.items.find((x) => x.id === cur!.id)!, a = el!.querySelector<HTMLSelectElement>('[data-assignee]')!.value, st = el!.querySelector<HTMLSelectElement>('[data-state]')!.value
-    const aName = o.members.find((m) => m.id === a)?.name, patch: Partial<WorkItem> = {}; if (a && a !== it.assigneeId) patch.assigneeId = a; if (st && st !== it.state) patch.state = st
-    if (!Object.keys(patch).length) return toast('Nothing to change', true)
-    const what = [aName && patch.assigneeId ? `assign to ${aName}` : '', patch.state ? `state → ${patch.state}` : ''].filter(Boolean).join(', ')
-    const applied = applyItemPatch(it.id, patch), text = itemChangeText(it, undefined, patch.state, aName && patch.assigneeId ? aName : undefined)
-    const owner = o.members.find((m) => m.id === it.assigneeId)?.name
-    if (!applied && owner && owner !== o.me) { composing = false; render(); return teamsSend([{ name: owner, text: hi(owner) + text.replace(/^P/, 'p') + ' Thanks!', done: (status, detail) => { record({ kind: patch.state && !patch.assigneeId ? 'state' : 'assign', title: `${it.id}: ${what}`, detail, targetKind: 'item', targetId: it.id, subjectId: it.assigneeId, status }) } }]) }
-    const ok = applied || (await copy(text)); record({ kind: patch.state && !patch.assigneeId ? 'state' : 'assign', title: `${it.id}: ${what}`, detail: text, targetKind: 'item', targetId: it.id, subjectId: patch.assigneeId ?? it.assigneeId, status: applied ? 'applied' : ok ? 'copied' : 'failed' })
-    if (ok) { composing = false; render() }
-    return toast(applied ? 'Applied to sample data' : ok ? 'Request copied. Send it to the owner or apply it in TFS.' : 'Copy failed', !ok)
   }
   if (d.run) {
     const text = el!.querySelector<HTMLTextAreaElement>('[data-text]')?.value.trim() ?? ''; if (!text) return toast('Write something first', true)

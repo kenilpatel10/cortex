@@ -9,6 +9,7 @@ import { ping } from './sound'
 import { li } from './lucide'
 import { isleBusy } from './isle'
 import { hi, teamsSend } from './quicksend'
+import { alertAct } from '../core/alertact'
 import { nudgeText } from '../core/actions'
 import { record } from '../core/proposals'
 import { openChat } from '../core/teams'
@@ -36,7 +37,7 @@ export function mountNotifications(app: HTMLElement): void {
   }
   /** The one useful message for this event, sent on click: tell the author you are on it, or nudge whoever still owes your PR a review. */
   const quick = (n: Note): { label: string; send: () => void } | null => {
-    if (n.type === 'teams.msg' && n.ask) return { label: 'Let Cortex handle it', send: () => { dispatchEvent(new CustomEvent('cortex:ask', { detail: n.ask })) } }
+    const ta = n.type === 'teams.msg' ? alertAct(n) : null; if (ta) return { label: ta.label, send: () => { dispatchEvent(ta.do === 'reply' ? new CustomEvent('cortex:treply', { detail: { chat: n.chat, title: n.title, body: n.body, ask: ta.text } }) : new CustomEvent('cortex:ask', { detail: { text: ta.text, work: true, wait: ta.wait } })) } }
     const o = store.get('org'), p = n.pr && o?.prs.find((x) => x.id === String(n.pr!.id)); if (!o || !p) return null
     const au = o.members.find((m) => m.id === p.authorId)?.name, log = (title: string) => (status: 'sent' | 'copied' | 'failed', detail: string) => { record({ kind: 'message', title, detail, targetKind: 'pr', targetId: p.id, status }) }
     if (n.type === 'review.requested' && au && au !== o.me) return { label: `Tell ${au.split(' ')[0]} I will review it`, send: () => teamsSend([{ name: au, text: `${hi(au)}I have seen PR #${p.id} (${p.title.slice(0, 70)}) and will review it.`, done: log(`Told ${au} about the review of #${p.id}`) }]) }

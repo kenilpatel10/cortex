@@ -2,7 +2,7 @@ import { li } from '../ui/lucide'
 import { esc } from '../ui/dom'
 import { blockedPRs, headline, needsOwner, needsYou } from '../core/intel'
 import { metrics } from '../core/metrics'
-import { notes, reminders } from '../core/memory'
+import { dueReminders, notes, reminders } from '../core/memory'
 import type { OrgSnapshot } from '../core/models'
 
 /**
@@ -26,7 +26,7 @@ export function cosmosHtml(o: OrgSnapshot): string {
     sat(4, people.length, 'Team', `of ${o.members.length} have open PRs`, '', 'ask:team health', people.sort((a, b) => b.n - a.n).slice(0, 3).map((q) => `${q.x.name} · ${q.n} open`)),
     sat(5, term.length, 'Claude terminals', `${working} working · ${waiting} waiting`, waiting ? 'warn' : '', 'view:office', term.filter((t) => t.state === 'waiting').concat(term.filter((t) => t.state === 'working')).slice(0, 3).map((t) => `${(t.name ?? t.id).slice(0, 40)} · ${t.state}`)),
     sat(6, repos.size, 'Repos', 'with open PRs', '', 'ask:open 5+ days', [...repos].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r, n]) => `${r.replace('motadata-itsm-', '')} · ${n} PRs`)),
-    sat(7, mem.length + rem.length, 'Notes and reminders', 'Cortex remembers', '', 'ask:what do you remember', mem.slice(-2).map((x) => x.t.slice(0, 44)).concat(rem.slice(0, 1).map((r) => r.t.slice(0, 40)))),
+    sat(7, mem.length + rem.length, 'Notes and reminders', dueReminders().length ? `${dueReminders().length} waiting for you` : 'Cortex remembers', dueReminders().length ? 'warn' : '', 'hub:kept', mem.slice(-2).map((x) => x.t.slice(0, 44)).concat(rem.slice(0, 1).map((r) => r.t.slice(0, 40)))),
   ]
   const left = grp('Needs you') + sats.slice(0, 2).join('') + grp('Pipeline') + sats.slice(2, 4).join(''), right = grp('People') + sats.slice(4, 6).join('') + grp('Context') + sats.slice(6).join('')
   return `<div class="home3d"><section class="hero"><div class="date">Cortex · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} · ${live ? 'live from Azure DevOps' : 'sample data'}</div><h2 class="hello">Good ${hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : 'evening'}, ${esc(first)}</h2><p class="verdict">${esc(headline(o))}</p></section>

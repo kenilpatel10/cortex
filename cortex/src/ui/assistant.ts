@@ -14,7 +14,7 @@ import { record } from '../core/proposals'
 import { pushLocal } from '../core/notify'
 import { phone, pullPhone } from '../core/phone'
 import { teamsSend } from './quicksend'
-import { addNote, addReminder, forgetAll, forgetNote, initReminders, notes, onMemory, reminders, dropReminder } from '../core/memory'
+import { addNote, addReminder, doneReminder, dropReminder, dueReminders, forgetAll, forgetNote, initReminders, isTimer, laterAt, notes, onMemory, reminders, setReminder, whenTxt } from '../core/memory'
 import { ping } from './sound'
 import { esc, h } from './dom'
 import { li } from './lucide'
@@ -88,7 +88,8 @@ const leaveChat = () => { stopAsk(); for (const x of log) if (x.a?.kind === 'tms
 const untilTxt = (at: number) => { const m = Math.round((at - Date.now()) / 60000); return m < 1 ? 'any moment' : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)}h ${m % 60}m` }
 /** Reminders get their own highlighted block at the top of the brief: what it is about, and when. */
 const remHero = () => { const r = [...reminders()].sort((a, b) => a.at - b.at); return r.length ? `<section class="remhero"><h3>${li('bell', 15)} Reminders <em>${r.length}</em></h3><ul>${r.map((x) => `<li><span class="rt">${esc(x.t)}</span><span class="rw"><b>${untilTxt(x.at)}</b><small>${fmt(x.at)}</small></span><button class="act" data-unremind="${esc(x.id)}">Cancel</button></li>`).join('')}</ul></section>` : '' }
-const notesHtml = () => { const n = notes(); return n.length ? `<section class="bsec"><h3>Your notes <em>${n.length}</em></h3><ul class="rows">${n.map((x, i) => `<li class="memrow"><span class="t">${x.idea ? '<em class="idt">Idea</em>' : ''}${esc(x.t)}</span><button class="act" data-forget="${i}">Forget</button></li>`).join('')}</ul></section>` : '' }
+/** The brief shows your pinned notes, or the newest ones; all of them are in the Notes and reminders panel. */
+const notesHtml = () => { const all = notes().map((x, i) => ({ x, i })).reverse(), pin = all.filter((y) => y.x.pin), n = (pin.length ? pin : all).slice(0, 4); return n.length ? `<section class="bsec"><h3>${pin.length ? 'Pinned notes' : 'Your notes'} <em>${all.length}</em></h3><ul class="rows">${n.map(({ x, i }) => `<li class="memrow"><span class="t">${x.idea ? '<em class="idt">Idea</em>' : ''}${esc(x.t)}</span><button class="act" data-forget="${i}">Forget</button></li>`).join('')}</ul><button class="act" data-hubtab="kept">Open all notes and reminders</button></section>` : '' }
 const briefTitle = () => { const h2 = new Date().getHours(); return `<h2 class="btitle">${h2 < 12 ? 'Morning' : h2 < 17 ? 'Afternoon' : 'Evening'} brief<small>${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</small></h2>` }
 
 const rowHtml = (r: Row) => `<li><button ${r.url ? `data-u="${esc(r.url)}"` : `data-e="${r.kind}:${esc(r.id)}"`} class="${r.tone ?? ''}"><i></i><span class="t">${esc(r.title)}</span><small>${esc(r.sub)}</small></button></li>`
@@ -248,7 +249,7 @@ function baseContext(o: OrgSnapshot): string {
 type Tmsg = Extract<Answer, { kind: 'tmsg' }>
 const WAIT = 6000
 /** Judge and rewrite: the fast AI turns what was typed into the message itself, or says it is not a message at all (then false: it is answered as a question). It sees that one line only. */
-async function prepare(m: Tmsg, said: string, mayAuto: boolean): Promise<boolean> {
+async function prepare(m: Tmsg, said: string, mayAuto: boolean, extra = ''): Promise<boolean> {
   const draft = m.message, who = m.to[0]!.name; m.state = 'fixing'; m.note = undefined; paint()
   const first = who.split(' ')[0]!.toLowerCase(), first3 = (x: string) => x.toLowerCase().split(/\s+/).slice(0, 3)
   /** The AI sometimes hands the instruction back ("ask krinal how many...") or explains itself. That must never go out by itself. */
@@ -256,8 +257,8 @@ async function prepare(m: Tmsg, said: string, mayAuto: boolean): Promise<boolean
   const tryIt = (more: string) => askAI(`A lead typed this quick instruction (it may have many typos): "${said.slice(0, 1200)}"\nThe colleague is ${who}${m.to[0]!.direct ? '' : ' (a group chat)'}.\nWrite the exact message to send to them, as the lead, in clear, short, friendly English. Fix typos by guessing the plain meaning. Keep every name, number and link. Add no new facts, promises, times or extra sentences: say what was meant and stop.${/^\W*(?:please |can you |could you )?as?ks?k?\b|^\W*aks\b/i.test(said) ? ' If the lead is asking YOU a question about this person, and not asking you to contact them, reply exactly NOT_A_MESSAGE.' : ''}${more}`, '', undefined, true)
   // text in quotes is the message itself: it goes out as written, and no AI is asked
   const exact = /["“]([^"”]{3,})["”]\s*[.!]?\s*$/.exec(said)?.[1]?.trim()
-  let r = exact ? { ok: true, text: exact } as Awaited<ReturnType<typeof askAI>> : await tryIt(''); const tidy = (x?: string) => (x ?? '').trim().replace(/^["“]|["”]$/g, '')
-  if (!exact && r.ok && odd(tidy(r.text)) && (m.state as string) === 'fixing') r = await tryIt(`\nSpeak TO ${who.split(' ')[0]} directly, as "you". Do not repeat the instruction.`)
+  let r = exact ? { ok: true, text: exact } as Awaited<ReturnType<typeof askAI>> : await tryIt(extra); const tidy = (x?: string) => (x ?? '').trim().replace(/^["“]|["”]$/g, '')
+  if (!exact && r.ok && odd(tidy(r.text)) && (m.state as string) === 'fixing') r = await tryIt(`\nSpeak TO ${who.split(' ')[0]} directly, as "you". Do not repeat the instruction.${extra}`)
   if ((m.state as string) !== 'fixing') return true // cancelled meanwhile
   const t = tidy(r.text); m.state = undefined
   if (r.ok && /NOT_A_MESSAGE/.test(t)) return false
@@ -282,10 +283,11 @@ async function deliver(m: Tmsg) {
   if (panel.hidden) pushLocal({ type: 'teams.msg', tone: r.ok ? 'good' : 'bad', title: r.ok ? `Sent to ${to.name}` : `Not sent to ${to.name}`, body: r.ok ? m.message : r.why, key: to.id })
 }
 const holdMsgs = (): boolean => { let any = false; for (const x of log) if (x.a?.kind === 'tmsg' && (x.a.state === 'wait' || x.a.state === 'fixing')) { x.a.state = undefined; x.a.note = 'Not sent. Change it if you like, then press Send.'; any = true } if (any) paint(); return any }
-async function ask(text: string) {
+async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
+  if (o2.work && busy) { stopAsk(); await new Promise((r) => setTimeout(r, 60)) } // a button asked for work: it comes before an answer still being written
   const o = store.get('org'); if (!o || !text.trim()) return
   hist = false
-  const rx = { busy: !!busy, hasChat: (r: string) => !!messageCard(r) }; let rt = route(text, o, rx); if (rt.to === 'screen') { text = '/do ' + rt.text; rt = route(text, o, rx) } // what this sentence is: core/route.ts
+  const rx = { busy: !!busy, hasChat: (r: string) => !!messageCard(r) }; let rt = o2.work ? { to: 'work' as const, text, forced: true } as ReturnType<typeof route> : route(text, o, rx); if (rt.to === 'screen') { text = '/do ' + rt.text; rt = route(text, o, rx) } // what this sentence is: core/route.ts
   const card = rt.to === 'message' ? messageCard(rt.rest) : null
   const spoken = document.documentElement.dataset.spoken === '1'; delete document.documentElement.dataset.spoken
   if (card) { const mine = { me: text }, en = { a: card }; log.push(mine, en); log = log.slice(-24); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text) } return }
@@ -299,7 +301,7 @@ async function ask(text: string) {
     const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, said) }; paint()
     const pr = [...said.matchAll(/\b(\d{3,7})\b/g)].map((x) => o.prs.find((p) => p.id === x[1])).find(Boolean), shown = document.querySelector<HTMLElement>('.drawer.open [data-aosadd], .tgp [data-aosadd]')?.dataset.aosadd
     const offStep = onEvent('agent', (m) => { let e: { from?: string; step?: string } = {}; try { e = JSON.parse(m.data) } catch { return } if (e.from === 'desk' && e.step && busy === mine && (entry.a as { pending?: boolean } | undefined)?.pending) { entry.a = { kind: 'text', text: e.step, pending: true }; paint() } })
-    const r = await planJob(said, { spoken, auto: autoSend(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
+    const r = await planJob(said, { spoken, auto: !o2.wait && autoSend(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
     offStep(); clearInterval(mine.timer); busy = null; const k = log.indexOf(entry); seen = k < 0 ? log.length : k
     if (r.show) dispatchEvent(new CustomEvent('cortex:terminal', { detail: r.show }))
     if (r.why === 'stopped') { entry.a = { kind: 'text', text: 'Stopped. Nothing was started.' }; return paint() }
@@ -448,13 +450,17 @@ export function mountAssistant(parent: HTMLElement) {
     if (e.key === 'b' || e.key === 'B') { e.preventDefault(); panel.hidden || mode !== 'brief' ? open('brief') : close() }
     else if (e.key === '/' || e.key === 'j' || e.key === 'J') { e.preventDefault(); open('ask') }
   }, true)
-  initReminders((r) => {
-    if (document.querySelector(`.remtoast[data-rid="${CSS.escape(r.id)}"]`)) return
-    void ping(0.8, 0); const t = h('div', 'remtoast glass', `<i class="rbell">${li('bell', 20)}</i><div><b>Reminder${Date.now() - r.at > 90000 ? ` · was due ${fmt(r.at)}` : ''}</b><span>${esc(r.t)}</span></div><div class="acts"><button class="act pri" data-done>Done</button><button class="act" data-snooze>Snooze 10 min</button></div>`); t.setAttribute('role', 'alert'); t.dataset.rid = r.id; (document.querySelector('.rems') ?? document.body.appendChild(h('div', 'rems'))).append(t) // lives in the island and stays until you press Done or Snooze; a second one stacks below
-    t.onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (!b) return; dropReminder(r.id); if (b.hasAttribute('data-snooze')) addReminder({ id: 'r' + Date.now(), at: Date.now() + 600000, t: r.t }); t.remove(); if (!panel.hidden) paint() }
-    try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('Cortex reminder', { body: r.t }) } catch { /* ignore */ }
+  // a reminder rings: it comes out of the notch here, and out of the computer's own notch while you are in another app (quick.ts). Answered in one place, it leaves the other
+  const deskNotch = async () => { try { return ((await (window as unknown as { cortexDesktop?: { desk?: () => Promise<{ stay?: boolean } | null> } }).cortexDesktop?.desk?.()) ?? null)?.stay === true } catch { return false } }
+  initReminders((r, time) => {
+    void ping(0.8, 0); void deskNotch().then((there) => { if (there || typeof Notification === 'undefined' || Notification.permission !== 'granted') return; try { new Notification('Cortex reminder', { body: r.t, tag: r.id }) } catch { /* ignore */ } })
+    const old = document.querySelector<HTMLElement>(`.remtoast[data-rid="${CSS.escape(r.id)}"]`); if (old) { old.classList.remove('again'); void old.offsetWidth; old.classList.add('again'); return }
+    const t = h('div', 'remtoast glass', `<i class="rbell">${li('bell', 20)}</i><div><b>Reminder${Date.now() - r.at > 90000 ? ` · was due ${whenTxt(r.at).toLowerCase()}` : ''}</b><span>${esc(r.t)}</span></div><div class="acts"><button class="act pri" data-done>Done</button><button class="act" data-lt="10">10 min</button><button class="act" data-lt="60">1 hour</button><button class="act" data-lt="tomorrow">Tomorrow</button></div>`); t.setAttribute('role', 'alert'); t.dataset.rid = r.id; t.dataset.at = String(r.at); if (time > 1) t.classList.add('again')
+    ;(document.querySelector('.rems') ?? document.body.appendChild(h('div', 'rems'))).append(t) // lives in the island and stays until you answer it; a second one stacks below
+    t.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return; if (b.dataset.lt) setReminder(r.id, { at: laterAt(b.dataset.lt) }); else if (isTimer(r)) dropReminder(r.id); else doneReminder(r.id) }
     if (!panel.hidden) paint()
   })
+  onMemory(() => { const due = dueReminders(); document.querySelectorAll<HTMLElement>('.remtoast').forEach((t) => { if (!due.some((r) => r.id === t.dataset.rid && String(r.at) === t.dataset.at)) t.remove() }) })
   onMemory(() => { if (!panel.hidden && mode === 'brief') paint() })
   store.on('org', (_o, prev) => { if (!panel.hidden && (mode === 'brief' || !prev)) paint() })
   store.on('activity', () => { if (!panel.hidden && mode === 'brief') paint() })
@@ -477,7 +483,10 @@ export function mountAssistant(parent: HTMLElement) {
     started = true
   })
   addEventListener('cortex:job', ((e: CustomEvent<string>) => { const ids = e.detail ? [e.detail] : following().map((j) => j.id); log = log.filter((m) => !(m.a?.kind === 'job' && m.a.text === 'Following:')); log.push({ a: { kind: 'job', text: 'Following:', ids } }); open('ask') }) as EventListener)
-  addEventListener('cortex:ask', ((e: CustomEvent<string>) => { open('ask'); ask(e.detail) }) as EventListener)
+  addEventListener('cortex:ask', ((e: CustomEvent<string | { text: string; work?: boolean; wait?: boolean }>) => { open('ask'); const d = e.detail; void (typeof d === 'string' ? ask(d) : ask(d.text, d)) }) as EventListener)
+  // an answer to an important Teams message: Cortex writes it, you read it, and only your press on Send sends it
+  addEventListener('cortex:treply', ((e: CustomEvent<{ chat?: string; title: string; body: string; ask: string }>) => { const d = e.detail, who = d.title.replace(/^Urgent: |^You were tagged in | needs you$/g, ''), c = teamsChats().find((x) => x.id === d.chat) ?? teamsChats().find((x) => x.name.toLowerCase() === who.toLowerCase()); if (!c) return void openChat(d.chat ?? '')
+    const m: Tmsg = { kind: 'tmsg', text: '', to: [c], message: '' }; log.push({ me: `Reply to ${c.name}: “${d.body.slice(0, 220)}”` }, { a: m }); log = log.slice(-24); open('ask'); void prepare(m, `They wrote: "${d.body.slice(0, 700)}". Write the lead's answer. Hint: ${d.ask.slice(0, 200)}.`, false, '\nThis is an ANSWER to what they wrote, in the language they used (Roman letters stay Roman). Never decide, approve or promise for the lead: where the lead must decide or fill something in, put it in [square brackets].') }) as EventListener)
   // full screen: the whole window for the conversation, with the text in a readable column. Kept between visits
   const setFull = (on: boolean) => { panel.classList.toggle('full', on); const b = panel.querySelector<HTMLElement>('[data-full]')!; b.setAttribute('aria-pressed', String(on)); b.querySelector('span')!.textContent = on ? 'Exit full screen' : 'Full screen'; try { localStorage.setItem('cx.askfull', on ? '1' : '') } catch { /* not kept */ } }
   panel.querySelector('[data-full]')!.addEventListener('click', () => setFull(!panel.classList.contains('full'))); if (localStorage.getItem('cx.askfull') === '1') setFull(true)

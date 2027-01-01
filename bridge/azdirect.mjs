@@ -2,6 +2,7 @@
 // Everything here only reads. The list comes first and at once; the comment threads, build result and linked tickets of each pull request are read after it,
 // a few at a time, and kept for some minutes, so a project with hundreds of open pull requests is not asked about each of them on every look.
 import { tfsApi } from './tfs.mjs'
+import { rosterPeople } from './roster.mjs'
 
 const X = new Map(), RAW = new Map() // by "repository/number": what was read about it ({ at, key, ci, threads, wi }), and where it lives on the server
 let ME = { at: 0, base: '', v: null }, filling = false, changed = () => {}
@@ -10,7 +11,7 @@ const PEOPLE = new Map()
 // the open drafts: listed apart, as they are not ready for review
 let DRAFTS = []
 export const azDrafts = () => DRAFTS
-export const azPeople = () => [...PEOPLE].map(([id, name]) => ({ id, name }))
+export const azPeople = () => [...new Map([...rosterPeople().map((p) => [p.id, p.name]), ...PEOPLE])].map(([id, name]) => ({ id, name })) // everyone in the Azure teams, and whoever else is on a pull request
 /** The bridge is told when more is known about the pull requests it already showed. */
 export const azInit = (d) => { changed = d.changed }
 export const azFresh = () => { X.clear(); ME.at = 0 }

@@ -1,7 +1,7 @@
 import { dictate, type Dictation } from '../voice/voice'
 import { store } from '../core/store'
-import { applyParsed, cadenceStatus, fmt, knownWork, parseSay, readDay, saveDay, syncDay, ymd } from '../core/dayapi'
-import type { Day, Item } from '../core/dayapi'
+import { fmt, knownWork } from '../core/dayapi'
+import { logDay, type Row } from '../core/logday'
 import { esc, h } from './dom'
 import { li } from './lucide'
 
@@ -12,7 +12,6 @@ import { li } from './lucide'
  *   - Otherwise it is added as done, unplanned work.
  * It is saved in My Day and sent to Cadence straight away.
  */
-interface Result { kind: 'closed' | 'added' | 'updated'; item: Item; est?: number }
 
 const EXAMPLES = ['Finished TFS-50595, took 3 hours', 'Discussion with Dev about the AI chat UI, half an hour', 'Reviewed two PRs, 1 hour', 'Quick call with a client, 20 minutes']
 const PLAN_EX = ['Clear my reviews first, stand-up at 11, then two hours on TFS-50595', 'Also a 30 minute sync with design after lunch', 'Spend the afternoon on the SLA timer bug', 'Add a one hour 1:1 with Dev at 4']
@@ -22,9 +21,9 @@ export function mountQuickLog(app: HTMLElement): void {
   const back = h('div', 'qback'); back.hidden = true
   const panel = h('section', 'qlog'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'Log work')
   back.appendChild(panel); app.appendChild(back)
-  let kind: 'log' | 'plan' = 'log', busy = false, listening = false, rec: Dictation | null = null, last: { day: Day; before: string; added: string[] } | null = null, results: Result[] = [], note = '', text = '', step = 0, stepT = 0, cadOk: boolean | null = null, err = ''
+  let kind: 'log' | 'plan' = 'log', busy = false, listening = false, rec: Dictation | null = null, last: (() => Promise<boolean>) | null = null, results: Row[] = [], note = '', text = '', step = 0, stepT = 0, cadOk: boolean | null = null, err = ''
 
-  const row = (r: Result, n: number) => {
+  const row = (r: Row, n: number) => {
     const i = r.item, delta = r.est != null && i.act != null ? Math.round((i.act - r.est) * 100) / 100 : 0
     const tag = r.kind === 'closed' ? `<b class="qt ok">Closed</b>` : r.kind === 'added' ? `<b class="qt new">${kind === 'plan' ? 'Planned' : 'Logged'}${i.unplanned && kind === 'log' ? ' · unplanned' : ''}</b>` : `<b class="qt up">Updated</b>`
     const hrs = r.kind === 'closed' && r.est != null ? `<span class="qh">${fmt(r.est)} planned <i>→</i> <strong>${fmt(i.act ?? r.est)}</strong> actual${delta ? ` <em class="${delta > 0 ? 'over' : 'under'}">${delta > 0 ? '+' : ''}${fmt(delta).replace('h', '')}h</em>` : ''}</span>` : `<span class="qh"><strong>${fmt(i.act ?? i.h)}</strong></span>`
@@ -58,31 +57,13 @@ export function mountQuickLog(app: HTMLElement): void {
   const run = async (): Promise<boolean> => {
     const say = text.trim(); if (!say || busy) return false
     busy = true; err = ''; results = []; step = 0; draw(); clearInterval(stepT); stepT = window.setInterval(() => { if (step < 1) { step++; draw() } }, 1500)
-    const date = ymd(new Date()), day = await readDay(date)
-    if (!day) { clearInterval(stepT); busy = false; err = 'Your day could not be read, so nothing was logged. Check that Cortex is running, then try again.'; draw(); return false }
-    const org = store.get('org'), cad = await cadenceStatus(); cadOk = !!cad.ok
-    const parsed = await parseSay(kind === 'plan' && day.items.some((i) => i.status !== 'dropped') ? `ADD to my existing plan. Keep every current line exactly as it is (return them with their ids) and only add what I describe now, or change the lines I name. ${say}` : say, { mode: kind === 'plan' ? 'day' : 'log', date, categories: cad.categories?.map((c) => c.name) ?? [], items: day.items, known: knownWork(org) })
-    clearInterval(stepT)
-    if (!parsed.ok || !parsed.items?.length) { busy = false; err = parsed.error ?? 'I could not find anything to log in that. Say what you did and for how long.'; draw(); return false }
-    const before = JSON.stringify(day.items), res = applyParsed(day, parsed.items, { replace: false, log: kind === 'log', text: say })
-    const closedIds = new Set(res.closed.map((c) => c.item.id))
-    results = [...res.closed.map((c) => ({ kind: 'closed' as const, item: c.item, est: c.est })), ...res.added.map((i) => ({ kind: 'added' as const, item: i })), ...res.changed.filter((i) => !closedIds.has(i.id)).map((i) => ({ kind: 'updated' as const, item: i }))]
-    if (kind === 'plan') { note = 'Added to your plan in My Day. It goes to Cadence when you submit or save the day there.'; cadOk = true } else if (cad.ok) { step = 2; draw(); const r = await syncDay(day); cadOk = r.ok && !r.bad; note = !r.ok ? `Saved in My Day, but Cadence said: ${esc(r.error ?? '')}` : r.bad ? `${r.bad} line(s) were refused by Cadence. Open My Day to see why.` : 'Saved in My Day and sent to Cadence.' } else note = 'Saved in My Day. Cadence is not connected, so it will go when you submit.'
-    if (!(await saveDay(day))) { busy = false; results = []; err = 'It could not be saved in My Day. Check that Cortex is running, then try again.'; draw(); return false }
-    window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date } }))
-    last = { day, before, added: res.added.map((a) => a.id) }; text = ''; busy = false; step = 3; draw(); return true
+    const r = await logDay(say, kind, knownWork(store.get('org')), () => { step = 2; draw() }); clearInterval(stepT); busy = false
+    if (!r.ok) { err = r.error ?? 'That did not work.'; draw(); return false }
+    results = r.rows; note = esc(r.note); cadOk = r.sent; last = r.undo ?? null; text = ''; step = 3; draw(); return true
   }
   const undo = async () => {
-    if (!last || busy) return; const { day, before, added } = last; busy = true; results = []; note = ''; draw()
-    try {
-    const was = JSON.parse(before) as Item[]
-    day.items.forEach((i) => { if (added.includes(i.id)) { i.status = 'dropped'; i.dirty = !!i.cid } })
-    const cad = await cadenceStatus(); if (cad.ok) await syncDay(day)
-    const back2 = new Map(was.map((i) => [i.id, i])); day.items = day.items.filter((i) => !added.includes(i.id)).map((i) => back2.get(i.id) ?? i)
-    if (cad.ok) await syncDay(day)
-    if (!(await saveDay(day))) { fail(); void pump(); return }
-    window.dispatchEvent(new CustomEvent('cortex:day', { detail: { date: day.date } })); last = null; busy = false; note = 'Undone. Your day is back as it was.'; results = []; err = ''; draw(); panel.insertAdjacentHTML('beforeend', `<p class="qnote">${note}</p>`); void pump()
-    } catch { fail(); void pump() }
+    if (!last || busy) return; const back = last; busy = true; results = []; note = ''; draw()
+    try { if (!(await back())) { fail(); void pump(); return } last = null; busy = false; err = ''; draw(); panel.insertAdjacentHTML('beforeend', '<p class="qnote">Undone. Your day is back as it was.</p>'); void pump() } catch { fail(); void pump() }
   }
   const listen = () => {
     if (listening) { rec?.stop(); return }

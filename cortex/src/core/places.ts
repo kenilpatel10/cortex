@@ -11,10 +11,11 @@ export const TOOLS: Tool[] = [
   { id: 'ask', name: 'Ask Cortex', sub: 'Questions and requests', icon: 'message', can: ['notch', 'off'], at: 'notch' },
   { id: 'brief', name: 'Morning brief', sub: 'A tab inside Ask, or an icon of its own', icon: 'sparkles', can: ['notch', 'more'], at: 'more' },
   { id: 'talk', name: 'Talk', sub: 'Say it instead of typing', icon: 'mic', can: ['notch', 'off'], at: 'notch' },
+  { id: 'kept', name: 'Notes and reminders', sub: 'What you asked Cortex to keep', icon: 'notes', can: ['notch', 'more', 'off'], at: 'notch' },
   { id: 'bell', name: 'Notifications', sub: 'What rang, and what you missed', icon: 'bell', can: ['notch', 'off'], at: 'notch' },
   { id: 'now', name: 'Now', sub: 'What is playing, timer, next reminder, water', icon: 'music', can: ['notch', 'more', 'off'], at: 'more' },
   { id: 'claude', name: 'Claude usage', sub: 'Plan limits and use', icon: 'gauge', can: ['notch', 'more', 'off'], at: 'more' },
-  { id: 'ideas', name: 'Ideas', sub: 'What could be done for you', icon: 'idea', can: ['notch', 'more', 'off'], at: 'more' },
+  { id: 'ideas', name: 'Suggestions', sub: 'What Cortex could do for you', icon: 'idea', can: ['notch', 'more', 'off'], at: 'more' },
   { id: 'screen', name: 'DeskDive', sub: 'Work on your screen', icon: 'eye', can: ['notch', 'more', 'off'], at: 'more' },
 ]
 export interface Spot { id: string; side: boolean; round: boolean }

@@ -1,6 +1,9 @@
 import { patch } from './ui/patch'
 import './ui/style.css'
 import { store } from './core/store'
+import { hearDay, keepKnown } from './core/logday'
+import { startKeep } from './core/keep'
+import { knownWork } from './core/dayapi'
 import type { OrgSnapshot } from './core/models'
 import { ParticleEngine } from './particles/engine'
 import { fresh, onFresh, startLiveSync, syncNow } from './core/livesync'
@@ -68,6 +71,7 @@ const motionFlag = () => { document.documentElement.dataset.motion = store.get('
 if (engine) engine.setAnimLevel(lowPower ? 'reduced' : store.get('settings').anim)
 initWorkspace(app, engine)
 mountAssistant(app); mountHub(app); mountVoice(); startPhone(); mountQuickLog(app); mountNotifications(app); mountPalette(app); startNotify(); startReminders(); startTriageWatch(); mountExclusive(); mountIsle(app); mountEdges(app); mountJobs(app); startWorks(); startTeams(); void pullLimits(); setInterval(() => void pullLimits(), 30000)
+hearDay(); void startKeep()
 addEventListener('cortex:view', ((e: CustomEvent<string>) => void show(e.detail)) as EventListener)
 if (engine) engine.setCount(store.get('settings').particles || 'auto')
 
@@ -173,7 +177,7 @@ function setOrg(o: OrgSnapshot) {
   if (hasTeam()) o = { ...o, members: mineFirst(o.members.map((m) => ({ ...m, mine: isMine(m.name) })), (m) => m.name) }
   const sig = sigOf(o), cur = store.get('org')
   if (cur && cur === lastOrg && sig === lastSig) { Object.assign(cur, { syncedAt: o.syncedAt, azureAt: o.azureAt, sources: o.sources }); return }
-  lastOrg = o; lastSig = sig; store.set('org', o)
+  lastOrg = o; lastSig = sig; store.set('org', o); keepKnown(knownWork(o))
 }
 async function sync_(force = false) {
   store.set('sync', { state: 'syncing', at: Date.now() })

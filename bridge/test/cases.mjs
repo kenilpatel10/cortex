@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 // One case = one sentence typed in Ask, the form the AI is expected to fill for it, and what must come out.
 // To add a case: copy one, write the sentence the way it is really typed (typos included), and say what must happen.
 //   expect.say    the answer must match this            expect.steps  the job's steps, in order
@@ -725,6 +725,32 @@ export default [
     say: 'how many tickets are open in 8.7.10', form: F({ act: 'none' }), expect: { none: true }, check: (t, r, since) => noWrite(since) },
   { name: 'not work: the AI asks when something essential is missing',
     say: 'fix the thing', fixed: true, form: F({ ask: 'Which thing do you mean?' }), expect: { say: /Which thing/ } },
+  { name: 'team: everyone in the Azure teams is known, no mail address is kept, and a team that cannot be read never shortens the list',
+    run: async (t) => {
+      const file = t.dir + '/ros-tok.json', was = [process.env.CORTEX_TFS_FILE, process.env.CORTEX_DIR], dir = t.dir + '/ros'; writeFileSync(file, '{"token":"pretend-token"}'); process.env.CORTEX_TFS_FILE = file; process.env.CORTEX_DIR = dir
+      try {
+        const tf = await import('../tfs.mjs'), ro = await import('../roster.mjs'); tf.tfsInit({ conn: async () => ({ tfs: { base: t.mock + '/Org/Proj/_workitems/edit/' } }) })
+        let r = await ro.roster(true); if (!r.ok || r.teams.length !== 2 || ro.rosterPeople().length !== 3) return 'the teams are wrong: ' + JSON.stringify(r); const kept = readFileSync(dir + '/roster.json', 'utf8'); if (/@/.test(kept)) return 'a mail address was kept'
+        tf.tfsInit({ conn: async () => ({ tfs: { base: t.mock.replace(/:\d+$/, ':1') + '/Org/Proj/_workitems/edit/' } }) }); r = await ro.roster(true); if (!r.error || r.teams.length !== 2 || readFileSync(dir + '/roster.json', 'utf8') !== kept) return 'the list was lost when Azure did not answer: ' + JSON.stringify(r)
+      } finally { for (const [k, v] of [['CORTEX_TFS_FILE', was[0]], ['CORTEX_DIR', was[1]]]) if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    } },
+  { name: 'ticket page: one field is changed at once, undone again, and sprints that differ only in their number are told apart',
+    run: async (t, _r, since) => {
+      const file = t.dir + '/tk-page.json', was = process.env.CORTEX_TFS_FILE; writeFileSync(file, '{"token":"pretend-token"}'); process.env.CORTEX_TFS_FILE = file
+      try {
+        const tf = await import('../tfs.mjs'); tf.tfsInit({ conn: async () => ({ tfs: { base: t.mock + '/Org/Proj/_workitems/edit/' } }) })
+        const call = async (method, url, body, head = { 'x-lead-hub': '1' }) => { let out; await tf.tfsRoute({ method, url, headers: head, async *[Symbol.asyncIterator]() { if (body) yield JSON.stringify(body) } }, { setHeader() {} }, url.split('?')[0], (_r, code, v) => { out = { code, ...v } }); return out }, edit = (b, h) => call('POST', '/api/tfs/edit', b, h)
+        if ((await edit({ id: '37101', ch: { state: 'Closed' } }, {})).code !== 403) return 'a page of another site could change a ticket'
+        const c = await call('GET', '/api/tfs/choices?type=Bug'); if (c.states.join() !== 'New,Active,Resolved,Closed' || c.sprints.map((x) => x.path).join() !== 'Proj\\Sprint 42,Proj\\Sprint 43') return 'the choices are wrong: ' + JSON.stringify(c)
+        const p = await call('GET', '/api/tfs/people?q=pankaj'); if (p.people?.[0]?.mail !== 'pankaj@example.test') return 'the person was not found: ' + JSON.stringify(p)
+        const last = () => edited(since).at(-1)?.ops
+        let r = await edit({ id: '37101', ch: { assign: 'Pankaj Bhanderi <pankaj@example.test>' } }); if (!r.ok || !r.undo || last()[0].value !== 'Pankaj Bhanderi <pankaj@example.test>' || last().length !== 1) return 'assigning did not change just that: ' + JSON.stringify([r, last()])
+        r = await edit({ id: '37101', undo: true }); if (!r.ok || last()[0].path !== '/fields/System.AssignedTo' || last()[0].value !== '') return 'undo did not put nobody back: ' + JSON.stringify([r, last()]); if ((await edit({ id: '37101', undo: true })).ok) return 'undo worked twice'
+        for (const sp of ['Sprint 43', 'Proj\\Sprint 43']) { r = await edit({ id: '37101', ch: { sprint: sp } }); if (!r.ok || last()[0].value !== 'Proj\\Sprint 43') return 'the sprint was mixed up: ' + JSON.stringify(r) }
+        const n = edited(since).length; r = await edit({ id: '37101', ch: { state: 'Nonsense' } }); if (r.ok || !/has no state called/.test(r.error)) return 'a state that does not exist was taken'; r = await edit({ id: '37101', ch: { somethingElse: 'x' } }); if (r.ok) return 'an unknown field was taken'; if (edited(since).length !== n) return 'something was written although it was refused'
+        r = await edit({ id: '37101', ch: { comment: 'Looks good' } }); if (!r.ok || r.undo) return 'a comment cannot be undone, and must not offer it'
+      } finally { if (was === undefined) delete process.env.CORTEX_TFS_FILE; else process.env.CORTEX_TFS_FILE = was }
+    } },
   { name: 'azure: with no review hub, pull requests are read straight from Azure DevOps with your token, and only read',
     run: async (t) => {
       const file = t.dir + '/az-direct.json', was = process.env.CORTEX_TFS_FILE; writeFileSync(file, '{"token":"pretend-token"}'); process.env.CORTEX_TFS_FILE = file

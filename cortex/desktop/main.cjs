@@ -139,13 +139,6 @@ function createWindow() {
   win.on('focus', () => quick?.away(true)); win.on('blur', () => setTimeout(() => { if (win && !win.isDestroyed() && !win.isFocused()) quick?.away(false) }, 250)); win.on('hide', () => quick?.away(false))
   win.loadURL(`http://127.0.0.1:${PORT}/`)
 }
-/** The small capture window: save a thought, idea or reminder without opening Cortex itself. */
-let cap = null
-function captureWindow() {
-  if (cap && !cap.isDestroyed()) { cap.show(); return cap.focus() }
-  cap = new BrowserWindow({ width: 560, height: 210, resizable: false, minimizable: false, maximizable: false, alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#0b101d', title: 'Cortex capture', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true, webPreferences: { contextIsolation: true } })
-  cap.on('closed', () => { cap = null }); cap.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); cap.loadURL(`http://127.0.0.1:${PORT}/capture.html`)
-}
 // Setup, "Connect in Chrome": the bridge is waiting for the session cookie of one service. Sign in to it in a window of Cortex and hand the cookie over here,
 // so it works without the helper in Chrome. Any other link opens in your browser as before. The cookie goes to the bridge on this computer only, and only for the host it asked for.
 // The sign-in pages keep nothing on disk: the session lives in memory, is emptied before each sign-in, and is gone when Cortex quits.
@@ -180,6 +173,12 @@ function askScreenAccess() {
 }
 // Ask from anywhere (desktop/quick.cjs): the bar and its two system-wide shortcuts
 let quick = null, wall = null, buildTrayMenu = null; const quickKeys = () => quick?.keys() ?? { ask: '', voice: '' }
+const capKey = (id) => { const k = quick?.caps().find((x) => x.id === id)?.key; return k ? '   ' + k : '' }
+/** Bring Cortex forward and hand it an event, once its page is there to hear it. */
+function toMain(ev, detail) {
+  const had = !!win && !win.isDestroyed(); showWindow(); const tell = () => win?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(ev)},{detail:${JSON.stringify(detail)}}))`, true).catch(() => {})
+  if (had && !win.webContents.isLoading()) setTimeout(tell, 250); else win?.webContents.once('did-finish-load', () => setTimeout(tell, 1500))
+}
 function buildTray() {
   try {
     // macOS: a one-colour shape the menu bar tints itself (the "Template" in the file name says so), and the rounded icon in the Dock
@@ -191,8 +190,9 @@ function buildTray() {
       { label: 'Keep Cortex at the notch', type: 'checkbox', checked: quick?.stay() ?? true, click: (i) => quick?.setStay(i.checked) },
       { label: 'Live wallpaper', type: 'checkbox', checked: wall?.on() ?? false, click: (i) => wall?.set(i.checked) },
       ...(BROWSERS.length > 1 ? [{ label: 'Open links in', submenu: BROWSERS.map(([a, n]) => ({ label: n, type: 'radio', checked: linkApp() === a, click: () => { try { fs.writeFileSync(linkFile(), JSON.stringify({ app: a })) } catch { /* the default browser stays */ } } })) }] : []),
-      { label: 'Capture a thought…', click: captureWindow },
+      ...[['log', 'Log work…'], ['remind', 'Set a reminder…'], ['note', 'Write a note…'], ['idea', 'Keep an idea…']].map(([k, n]) => ({ label: n + capKey(k), click: () => quick?.open(false, false, k) })),
       { label: 'Open Cortex', click: showWindow },
+      { label: 'Open Terminals' + capKey('term'), click: () => toMain('cortex:view', 'terminals') },
       { label: 'Open Teams', click: () => teams.open(path.join(__dirname, 'icon.png'), BPORT) },
       canAutostart ? { label: 'Start at login', type: 'checkbox', checked: autostartOn(), click: (i) => setAutostart(i.checked) } : { label: 'Start at login (open Cortex from Applications for this)', enabled: false },
       ...(keysLost.length ? [{ label: 'Shortcut taken by another app: ' + keysLost.join(', '), enabled: false }] : []),
@@ -206,10 +206,10 @@ function buildTray() {
 const lock = app.requestSingleInstanceLock(); if (!lock) app.quit()
 /** A system-wide shortcut. One that another program holds is refused without an error, so it is noted and named in the tray menu. */
 const keysLost = [], key = (combo, f) => { let ok = false; try { ok = globalShortcut.register(combo, f) } catch { /* not a combination this system knows */ } if (!ok) keysLost.push(combo.replace('Alt', MAC ? 'Option' : 'Alt')) }
-// a system shortcut can run: electron desktop/main.cjs --capture (or --log); the running app answers
-app.on('second-instance', (_e, argv) => { if (argv.includes('--capture')) captureWindow(); else if (argv.includes('--log')) openLog(); else if (argv.includes('--ask')) quick?.open(false); else if (argv.includes('--voice')) quick?.open(true); else if (argv.includes('--talk')) say('cortex:talk-screen'); else if (argv.includes('--say')) say('cortex:say-screen'); else if (argv.includes('--stop')) say('cortex:screen-stop'); else showWindow() })
+// a system shortcut can run: electron desktop/main.cjs --note (or --log, --remind, --idea, --terminals); the running app answers. --capture is the older name of --note
+const asked = (argv) => argv.includes('--capture') ? 'note' : ['log', 'remind', 'note', 'idea'].find((k) => argv.includes('--' + k))
+app.on('second-instance', (_e, argv) => { if (asked(argv)) quick?.open(false, false, asked(argv)); else if (argv.includes('--terminals')) toMain('cortex:view', 'terminals'); else if (argv.includes('--ask')) quick?.open(false); else if (argv.includes('--voice')) quick?.open(true); else if (argv.includes('--talk')) say('cortex:talk-screen'); else if (argv.includes('--say')) say('cortex:say-screen'); else if (argv.includes('--stop')) say('cortex:screen-stop'); else showWindow() })
 const say = (ev) => win?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('${ev}'))`, true).catch(() => {}) // without bringing Cortex forward: it is about the app you are in
-const openLog = () => { showWindow(); setTimeout(() => win?.webContents.executeJavaScript("window.dispatchEvent(new CustomEvent('cortex:log'))").catch(() => {}), 250) }
 app.whenReady().then(async () => {
   if (!lock) return // another Cortex is running and was told to come forward: this one is on its way out
   // allow what Cortex itself needs: desktop notices and clipboard; the microphone only for this app's own page
@@ -219,23 +219,24 @@ app.whenReady().then(async () => {
   ipcMain.handle('cortex:desk', (e, k, v) => {
     if (!win || win.isDestroyed() || e.sender !== win.webContents) return null
     if (k === 'stay') quick?.setStay(v === true); else if (k === 'place') quick?.setPlace(String(v)); else if (k === 'wall') wall?.set(v === true); else if (k === 'login') setAutostart(v === true)
+    else if (String(k).startsWith('cap:')) quick?.setKey(String(k).slice(4), String(v))
     else if (k === 'links' && BROWSERS.some(([a]) => a === v)) { try { fs.writeFileSync(linkFile(), JSON.stringify({ app: v })) } catch { /* the default browser stays */ } }
     if (k) buildTrayMenu?.()
-    return { stay: quick?.stay() ?? true, place: quick?.place() ?? 'top', wall: wall?.on() ?? false, login: autostartOn(), canLogin: canAutostart, links: linkApp(), browsers: BROWSERS, ask: quickKeys().ask, voice: quickKeys().voice, lost: keysLost, mac: MAC }
+    return { stay: quick?.stay() ?? true, place: quick?.place() ?? 'top', wall: wall?.on() ?? false, login: autostartOn(), canLogin: canAutostart, links: linkApp(), browsers: BROWSERS, ask: quickKeys().ask, voice: quickKeys().voice, caps: quick?.caps() ?? [], lost: keysLost, mac: MAC }
   })
-  ipcMain.on('cortex:show', showWindow); ipcMain.on('cortex:aside', () => { if (win && !win.isDestroyed()) win.minimize() }) // out of the way, so the app behind is in front
-  // Ctrl+Alt+L opens the log, Ctrl+Alt+Space the capture box. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --capture / --log instead.
-  // macOS: Ctrl+Option+L and Ctrl+Option+C (Cmd+Option+L and Cmd+Option+Space are Finder's own, and Ctrl+Option+Space changes the keyboard language). A held shortcut repeats like any held key there, so only the first press counts.
-  quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain: (ev, detail) => { showWindow(); setTimeout(() => win?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(ev)},{detail:${JSON.stringify(detail)}}))`, true).catch(() => {}), 250) } })
+  ipcMain.on('cortex:show', showWindow); ipcMain.on('cortex:water', () => quick?.water()); ipcMain.on('cortex:aside', () => { if (win && !win.isDestroyed()) win.minimize() }) // out of the way, so the app behind is in front
+  // The keys of the bar are in quick.cjs. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --log, --note and so on instead.
+  // A held shortcut repeats like any held key on macOS, so only the first press counts.
+  quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain })
   { const k = quickKeys(); if (!k.ask) keysLost.push('the Ask shortcut'); if (!k.voice) keysLost.push('the Ask by voice shortcut'); if (tray) buildTrayMenu?.() }
   if (MAC) {
     const once = (ev) => { let last = 0; return () => { const now = Date.now(), held = now - last < 450; last = now; if (!held) say(ev) } }
-    key('Control+Alt+L', openLog); key('Control+Alt+C', captureWindow); key('Control+Alt+S', once('cortex:talk-screen')); key('Control+Alt+D', once('cortex:say-screen'))
-  } else { key('CommandOrControl+Alt+L', openLog); key('CommandOrControl+Alt+Space', captureWindow) }
+    key('Control+Alt+S', once('cortex:talk-screen')); key('Control+Alt+D', once('cortex:say-screen'))
+  }
   tidyAutostart(); session.fromPartition('persist:signin').clearStorageData().catch(() => {}) // sign-in pages of an older Cortex kept their cookies on disk
   await ensureBridge(); void ensureHub()
   try { await serve() } catch (e) { dialog.showErrorBox('Cortex cannot start', e.code === 'EADDRINUSE' ? `Port ${PORT} on this computer is already used by another program (maybe another Cortex). Close it and start Cortex again.` : String(e.message || e)); quitting = true; return app.quit() }
-  wall = require('./wall.cjs').init({ port: PORT }); buildTray(); if (MAC) macMenu(); createWindow(); started = true; setTimeout(() => { if (!win || !win.isFocused()) quick?.sign(); else quick?.away(true) }, 4000); setTimeout(askScreenAccess, 3000); void teams.resume(path.join(__dirname, 'icon.png'), BPORT); rebuildIfStale(); if (process.argv.includes('--capture')) captureWindow(); if (process.argv.includes('--log')) setTimeout(openLog, 4000)
+  wall = require('./wall.cjs').init({ port: PORT }); buildTray(); if (MAC) macMenu(); createWindow(); started = true; setTimeout(() => { if (!win || !win.isFocused()) quick?.sign(); else quick?.away(true) }, 4000); setTimeout(askScreenAccess, 3000); void teams.resume(path.join(__dirname, 'icon.png'), BPORT); rebuildIfStale(); if (asked(process.argv)) quick?.open(false, false, asked(process.argv))
   watchdog = setInterval(() => { void ensureBridge(); void ensureHub() }, 15000)
   // first run: turn on start-at-login (it can be switched off from the tray menu, and that choice is kept)
   try { const flag = path.join(os.homedir(), '.cortex', 'desktop-setup'); if (!fs.existsSync(flag) && canAutostart) { fs.mkdirSync(path.dirname(flag), { recursive: true }); fs.writeFileSync(flag, '1'); setAutostart(true) } } catch { /* ignore */ }

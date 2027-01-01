@@ -26,7 +26,7 @@ export const COMMANDS: Command[] = [
   { name: 'plan', args: '<what you will do>', desc: 'Add to your plan for today', icon: 'calendar' },
   { name: 'log', args: '<what you did, 2h>', desc: 'Record work you did (also sent to Cadence)', icon: 'mic' },
   { name: 'remind', args: 'in 30 minutes … · tomorrow at 10 …', desc: 'Set a reminder', icon: 'bell', needsArg: true },
-  { name: 'note', args: '<text>', desc: 'Keep a note in your brief', icon: 'items', needsArg: true },
+  { name: 'note', args: '<text>', desc: 'Keep a note', icon: 'items', needsArg: true },
   { name: 'mode', args: 'reviews · triage · standup · focus', desc: 'Set up the screen for what you are doing', icon: 'sparkles', needsArg: true },
   { name: 'idea', args: '<text>', desc: 'Keep an idea', icon: 'idea', needsArg: true },
   { name: 'water', args: 'show', desc: 'Count a glass of water, or show the reminder', icon: 'drop' },
@@ -89,7 +89,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'brief': return { run: () => dispatchEvent(new CustomEvent('cortex:brief')), text: 'Opening your brief.' }
     case 'ask': return a ? { ai: a } : { kind: 'text', text: 'Add your question, for example `/ask why is #528 stuck`.' }
     case 'msg': return a ? messageCard(a) ?? { kind: 'text', text: `I don't have a Teams chat that matches “${a.split(/\s+/)[0]}”. I know ${chats().length} chats; open that chat in Teams once so I can see it.` } : { kind: 'text', text: 'Say who and what, for example `/msg krinal please check #730`.' }
-    case 'idea': return a ? { kind: 'remember', text: 'Idea kept. It is in your brief.', note: a, idea: true } : { kind: 'text', text: 'Add the idea, for example `/idea group the bell by PR`.' }
+    case 'idea': return a ? { kind: 'remember', text: 'Idea kept. It is in Notes and reminders, in the notch.', note: a, idea: true } : { kind: 'text', text: 'Add the idea, for example `/idea group the bell by PR`.' }
     case 'water': if (/^(show|remind|glass)/.test(low)) return { run: () => dispatchEvent(new CustomEvent('cortex:water')), text: 'The water card is in the notch. Press “I drank one” when you have finished.' }; return { run: () => drink(), text: `That makes ${water().n + 1} of ${water().goal} glasses today.` }
     case 'timer': {
       if (/^(stop|off|cancel)/.test(low)) { const t = timer(); stopTimer(); return { kind: 'text', text: t ? `Stopped “${t.label}”.` : 'No timer is running.' } }
@@ -111,7 +111,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'mode': {
       const go = (v: string) => dispatchEvent(new CustomEvent('cortex:view', { detail: v }))
       if (/^review/.test(low)) { const r = o.prs.filter((p) => !!p.needsMe && p.status !== 'healthy').sort((x, y) => y.ageDays - x.ageDays).map((p) => prRow(o, p)); go('reviews'); return sec('Reviews waiting on you', r, 'Nothing waits on you.', `Reviews mode: ${r.length} waiting on you, oldest first. Board opened.`) }
-      if (/^triage/.test(low)) return { run: () => go('triage'), text: 'Triage mode: opening the ticket inbox.' }
+      if (/^triage/.test(low)) return { run: () => go('triage'), text: 'Opening your tickets.' }
       if (/^(stand|brief|morning)/.test(low)) return { run: () => dispatchEvent(new CustomEvent('cortex:brief')), text: 'Standup mode: opening your brief.' }
       if (/^focus/.test(low)) return { run: () => { dispatchEvent(new CustomEvent('cortex:setpref', { detail: { key: 'anim', value: 'reduced' } })); go('day') }, text: 'Focus mode: calmer motion and your day plan.' }
       return { kind: 'text', text: 'Pick one: `/mode reviews`, `/mode triage`, `/mode standup`, `/mode focus`.' }
@@ -146,7 +146,7 @@ export function runCommand(o: OrgSnapshot, name: string, arg: string): Result {
     case 'who': {
       if (!a) return { kind: 'text', text: 'Say who: `/who Krinal`, `/who free` or `/who online`.' }
       if (/^(free|room|capacity)/.test(low)) {
-        const r = o.members.filter((m) => m.presence !== 'leave').map((m) => ({ m, f: m.loadH / Math.max(1, m.capacityH) })).sort((x, y) => x.f - y.f), room = r.filter((x) => x.f < 0.5)
+        const r = o.members.filter((m) => !m.noPr && m.presence !== 'leave').map((m) => ({ m, f: m.loadH / Math.max(1, m.capacityH) })).sort((x, y) => x.f - y.f), room = r.filter((x) => x.f < 0.5)
         return sec('Most room first', r.map(({ m, f }): Row => ({ kind: 'member', id: m.id, title: m.name, sub: `about ${Math.round(f * 100)}% loaded · ${o.prs.filter((p) => p.authorId === m.id && p.status !== 'healthy').length} open PRs`, tone: f < 0.5 ? 'ok' : f > 0.9 ? 'bad' : 'warn' })), 'Nobody.', `${room.length} of ${r.length} people look less than half loaded. This is estimated from PRs and reviews, not from their calendar.`)
       }
       if (/^(online|active|here)/.test(low)) return answer(o, 'who is online')

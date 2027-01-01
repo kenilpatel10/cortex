@@ -1,26 +1,57 @@
-/** Notes and reminders you give Ask. Stored in this browser only (localStorage), shown in the Brief, reminders fire as a toast, a chime and (if allowed) a desktop notice. */
-export interface Note { t: string; at: number; idea?: boolean }
-export interface Reminder { id: string; at: number; t: string }
-const load = <T,>(k: string): T[] => { try { return JSON.parse(localStorage.getItem(k) || '[]') as T[] } catch { return [] } }
-const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private mode */ } ls.forEach((f) => f()) }
+/**
+ * What you ask Cortex to keep: reminders, notes and ideas. One list for every window (the app, the bar at the notch), kept in this browser and copied to ~/.cortex/kept.json (core/keep.ts).
+ * A finished one is not thrown away: it is marked done and stays in the history for a month.
+ */
+export interface Note { t: string; at: number; idea?: boolean; pin?: boolean; done?: number }
+export interface Reminder { id: string; at: number; t: string; done?: number }
+const NOTES = 'cortex.notes', REM = 'cortex.rem', MONTH = 30 * 864e5
+const load = <T,>(k: string): T[] => { try { const l = JSON.parse(localStorage.getItem(k) || '[]') as T[]; return Array.isArray(l) ? l : [] } catch { return [] } }
 const ls = new Set<() => void>()
+const tell = () => { ls.forEach((f) => f()); look() }
+const save = <T extends { done?: number }>(k: string, v: T[]) => { try { localStorage.setItem(k, JSON.stringify(v.filter((x) => !x.done || Date.now() - x.done < MONTH).slice(-2000))) } catch { /* private mode */ } tell() }
 export const onMemory = (f: () => void) => { ls.add(f); return () => { ls.delete(f) } }
-export const notes = (): Note[] => load<Note>('cortex.notes')
-export const reminders = (): Reminder[] => load<Reminder>('cortex.rem').filter((r) => r.at > Date.now())
-export const addNote = (t: string, idea = false) => save('cortex.notes', [...notes(), { t, at: Date.now(), ...(idea ? { idea } : {}) }].slice(-200))
-export const forgetNote = (i: number) => save('cortex.notes', notes().filter((_, k) => k !== i))
-export const forgetAll = () => save('cortex.notes', [])
+/** Everything, finished ones too: for the copy on disk, and to put back what you undo. */
+export const everything = (): { notes: Note[]; rem: Reminder[] } => ({ notes: load<Note>(NOTES), rem: load<Reminder>(REM) })
+export const putBack = (x: { notes: Note[]; rem: Reminder[] }) => { save(NOTES, x.notes); save(REM, x.rem) }
 
-/** Reminders whose time has come but that you have not answered yet (Done or Snooze). They stay stored, so they come back after a restart. */
-export const dueReminders = (): Reminder[] => load<Reminder>('cortex.rem').filter((r) => r.at <= Date.now())
-let fire: (r: Reminder) => void = () => {}
-const stored = (id: string) => load<Reminder>('cortex.rem').some((x) => x.id === id)
-const armed = new Set<string>()
-const arm = (r: Reminder) => { if (armed.has(r.id)) return; armed.add(r.id); const d = r.at - Date.now(); if (d > 0) setTimeout(() => { if (stored(r.id)) fire(r) }, Math.min(d, 2147483000)) } // a cancelled reminder never fires; a fired one stays stored until answered
-export function initReminders(onFire: (r: Reminder) => void) {
-  fire = onFire; dueReminders().forEach((r) => fire(r)); reminders().forEach(arm)
-  // the capture window saves straight into the same storage: pick up what it added
-  addEventListener('storage', (e) => { if (e.key === 'cortex.rem') reminders().forEach(arm); if (e.key === 'cortex.rem' || e.key === 'cortex.notes') ls.forEach((f) => f()) })
+export const notes = (): Note[] => load<Note>(NOTES).filter((n) => !n.done)
+export const addNote = (t: string, idea = false) => { const l = load<Note>(NOTES); save(NOTES, [...l, { t, at: Math.max(Date.now(), (l.at(-1)?.at ?? 0) + 1), ...(idea ? { idea } : {}) }]) } // the time is also its name, so no two share one
+export const setNote = (at: number, p: Partial<Note>) => save(NOTES, load<Note>(NOTES).map((n) => (n.at === at ? { ...n, ...p } : n)))
+export const dropNote = (at: number) => save(NOTES, load<Note>(NOTES).filter((n) => n.at !== at))
+export const forgetNote = (i: number) => { const n = notes()[i]; if (n) dropNote(n.at) }
+export const forgetAll = () => save(NOTES, [])
+
+export const reminders = (): Reminder[] => load<Reminder>(REM).filter((r) => !r.done && r.at > Date.now())
+/** Reminders whose time has come but that you have not answered yet (Done or Later). They stay, so they come back after a restart. */
+export const dueReminders = (): Reminder[] => load<Reminder>(REM).filter((r) => !r.done && r.at <= Date.now())
+export const addReminder = (r: Reminder) => save(REM, [...load<Reminder>(REM), r])
+export const setReminder = (id: string, p: Partial<Reminder>) => save(REM, load<Reminder>(REM).map((r) => (r.id === id ? { ...r, ...p } : r)))
+export const doneReminder = (id: string) => setReminder(id, { done: Date.now() })
+export const dropReminder = (id: string) => save(REM, load<Reminder>(REM).filter((x) => x.id !== id))
+/** The timer in the notch rings through a reminder; it is not one you wrote. */
+export const isTimer = (r: Reminder) => /^r\d+t$/.test(r.id)
+/** Later: in so many minutes, or 'tomorrow' (9 in the morning). */
+export const laterAt = (v: string, now = new Date()): number => { if (v !== 'tomorrow') return now.getTime() + Number(v) * 60000; const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime() }
+/** The next one within a quarter of an hour: the notch counts down to it. */
+export const soonest = (within = 15 * 60000): Reminder | undefined => reminders().filter((r) => !isTimer(r) && r.at - Date.now() <= within).sort((a, b) => a.at - b.at)[0]
+/** "Today at 16:00", "Tomorrow at 10:00", "Friday 8 January at 9:00". */
+export const whenTxt = (at: number, now = new Date()): string => { const d = new Date(at), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), day = (n: number) => { const x = new Date(now); x.setDate(x.getDate() + n); return x.toDateString() === d.toDateString() }; return (day(0) ? 'Today' : day(1) ? 'Tomorrow' : day(-1) ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })) + ' at ' + t }
+
+// ---- ringing. It rings when its time comes; not answered, again after 10 minutes and once more 20 minutes later; then it only waits, as a number on its icon
+export const AGAIN = [10 * 60000, 20 * 60000]
+let fire: ((r: Reminder, time: number) => void) | null = null, timer = 0
+const rung = new Map<string, { n: number; next: number }>()
+function look() {
+  if (!fire) return; clearTimeout(timer); const now = Date.now(), due = dueReminders(), name = (r: Reminder) => r.id + '@' + r.at
+  for (const k of [...rung.keys()]) if (!due.some((r) => name(r) === k)) rung.delete(k)
+  for (const r of due) { const g = rung.get(name(r)); if (!g) { rung.set(name(r), { n: 1, next: now + AGAIN[0]! }); fire(r, 1) } else if (now >= g.next) { g.n++; g.next = AGAIN[g.n - 1] ? now + AGAIN[g.n - 1]! : Infinity; fire(r, g.n) } }
+  // looked at often, not once at the exact minute: a computer that slept through the time still rings when it wakes
+  const next = Math.min(...reminders().map((r) => r.at - Date.now()), 20000); timer = window.setTimeout(look, Math.max(50, next))
+}
+/** `onFire(reminder, time)`: time is 1 for the first ring, 2 and 3 when it was not answered. */
+export function initReminders(onFire: (r: Reminder, time: number) => void) {
+  fire = onFire; look()
+  addEventListener('storage', (e) => { if (e.key === REM || e.key === NOTES) tell() }) // another window of Cortex changed them
 }
 
 /**
@@ -44,5 +75,3 @@ export function parseRemind(text: string): Reminder | null {
   if (off === 0 && d.getTime() < now + 30000) { if (clock && !ap && hr < 12) d.setHours(hr + 12); if (d.getTime() < now + 30000) { if (day) return null; d.setDate(d.getDate() + 1) } }
   return done(d.getTime())
 }
-export function addReminder(r: Reminder) { save('cortex.rem', [...load<Reminder>('cortex.rem'), r]); arm(r) }
-export const dropReminder = (id: string) => save('cortex.rem', load<Reminder>('cortex.rem').filter((x) => x.id !== id))

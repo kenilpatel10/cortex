@@ -3,7 +3,7 @@
 import { postJson } from './http'
 
 export interface AlertKind { id: string; group: string; name: string; pr?: boolean }
-export interface Alerts { ok: boolean; team: string[]; teamOnly: boolean; repos: string[]; off: string[]; kinds: AlertKind[]; me: string; known: { repos: { name: string; n: number }[]; people: { name: string; n: number }[] }; error?: string }
+export interface Alerts { ok: boolean; team: string[]; teamOnly: boolean; repos: string[]; off: string[]; kinds: AlertKind[]; me: string; known: { repos: { name: string; n: number }[]; people: { name: string; n: number }[]; /** the teams in Azure, with everyone in them */ teams?: { name: string; people: string[] }[] }; error?: string }
 let team: string[] = []
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean)
 /** Is this person on my team? Word order and a missing surname do not matter. */

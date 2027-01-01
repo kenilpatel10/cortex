@@ -73,12 +73,12 @@ export const prManage = {
     const x = await at(id); if (x.why) return { ok: false, why: x.why }; const v = +o?.vote; if (![10, 5, 0, -5, -10].includes(v)) return { ok: false, why: 'Which vote?' }
     try { const me = await azWho(x.a); if (!me) return { ok: false, why: 'Azure DevOps did not say who you are.' }; const r = await x.a.call('PUT', `/reviewers/${encodeURIComponent(me.id)}?api-version=5.0`, { vote: v }, undefined, x.w.root); D.changed(); return [200, 201].includes(r.status) ? { ok: true } : no(r) } catch (e) { return net(e) }
   },
-  /** Read only: people who can be asked to review, by a part of their name. Only people seen on the open pull requests are known. */
+  /** Read only: people who can be asked to review, by a part of their name. Known are the people in the Azure teams and on the open pull requests. */
   people(q) { const s = cut(q, 60).toLowerCase(); return { ok: true, people: azPeople().filter((u) => !s || u.name.toLowerCase().includes(s)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 12) } },
   /** Writes: someone is asked to review (required or not), or taken off. */
   async reviewer(id, o) {
     const x = await at(id); if (x.why) return { ok: false, why: x.why }; const who = cut(o?.who, 60); if (!/^[\w-]{3,60}$/.test(who)) return { ok: false, why: 'Who?' }
-    if (o?.remove !== true && !azPeople().some((u) => u.id === who)) return { ok: false, why: 'I do not know that person. Only people seen on the open pull requests can be added here.' }
+    if (o?.remove !== true && !azPeople().some((u) => u.id === who)) return { ok: false, why: 'I do not know that person. Only people in the Azure teams, or on an open pull request, can be added here.' }
     try { const r = o?.remove === true ? await x.a.call('DELETE', `/reviewers/${encodeURIComponent(who)}?api-version=5.0`, null, undefined, x.w.root) : await x.a.call('PUT', `/reviewers/${encodeURIComponent(who)}?api-version=5.0`, { vote: 0, isRequired: o?.required === true }, undefined, x.w.root); D.changed(); return [200, 201, 204].includes(r.status) ? { ok: true } : no(r) }
     catch (e) { return net(e) }
   },

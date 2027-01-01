@@ -1,3 +1,4 @@
+import { onMemory } from '../core/memory'
 import { patch } from '../ui/patch'
 import gsap from 'gsap'
 import { store } from '../core/store'
@@ -141,7 +142,7 @@ hud.addEventListener('submit', (e) => { e.preventDefault(); const i = hud.queryS
         if (t.dataset.brief !== undefined) return void dispatchEvent(new CustomEvent('cortex:brief'))
         if (t.dataset.play !== undefined) return void play()
         if (t.dataset.hot) { const o = org(), mm = o?.members.find((q) => q.id === t.dataset.hot); if (mm && o) { enter(regionOf(o, mm.teamId)); openMember(mm.id); return } }
-        if (t.dataset.card) { const [k, ...r] = t.dataset.card.split(':'); return void dispatchEvent(new CustomEvent(k === 'view' ? 'cortex:view' : 'cortex:ask', { detail: r.join(':') })) }
+        if (t.dataset.card) { const [k, ...r] = t.dataset.card.split(':'); return void dispatchEvent(new CustomEvent(k === 'view' ? 'cortex:view' : k === 'hub' ? 'cortex:hub' : 'cortex:ask', { detail: r.join(':') })) }
         if (t.dataset.team) return openEntity('team', t.dataset.team)
         if (t.dataset.ev) { const [k, ...r] = t.dataset.ev.split(':'); return openEntity(k as EntityKind, r.join(':')) }
         if (t.dataset.r !== undefined) enter(+t.dataset.r)
@@ -180,12 +181,12 @@ hud.addEventListener('submit', (e) => { e.preventDefault(); const i = hud.queryS
         const p = hud.querySelector<HTMLElement>('.verdict'); if (p) { const full = p.textContent ?? ''; let i = 0; p.textContent = ''; const t = setInterval(() => { i += 2; p.textContent = full.slice(0, i); if (i >= full.length) clearInterval(t) }, 16) }
       }
       addEventListener('cortex:flourish', flourish)
-      draw(); const offOrg = store.on('org', draw)
+      draw(); const offMem = onMemory(draw), offOrg = store.on('org', draw)
       if (interactive) { engine.canvas.addEventListener('pointermove', onMove); engine.canvas.addEventListener('pointerdown', onDown); engine.canvas.addEventListener('pointerup', onUp); engine.canvas.addEventListener('pointerleave', onLeave); addEventListener('keydown', onKey) }
       root.addEventListener('click', onClick)
       return {
         unmount() {
-          offOrg(); offAct(); removeEventListener('cortex:flourish', flourish); root.removeEventListener('click', onClick); removeEventListener('keydown', onKey)
+          offMem(); offOrg(); offAct(); removeEventListener('cortex:flourish', flourish); root.removeEventListener('click', onClick); removeEventListener('keydown', onKey)
           engine.canvas.removeEventListener('pointermove', onMove); engine.canvas.removeEventListener('pointerdown', onDown); engine.canvas.removeEventListener('pointerup', onUp); engine.canvas.removeEventListener('pointerleave', onLeave)
           engine.onFrame = undefined; engine.hoverRegion(-1); if (focused >= 0) engine.focusRegion(-1); engine.canvas.style.cursor = ''
           stopTour(); hud.remove(); tip.remove(); labels.remove(); focusUi.remove(); hotUi.remove(); cap.remove()

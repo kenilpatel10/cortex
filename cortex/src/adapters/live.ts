@@ -38,7 +38,7 @@ export class LiveAdapter extends MockAdapter {
 
   async load(force = false): Promise<OrgSnapshot> {
     if (this.snap && !force && Date.now() - this.at < 4000) return this.snap
-    const [az, aos, conn, local, keka, cad] = await Promise.all([get<Az>('/api/azure'), get<Aos>('/api/aos'), get<Conn>('/api/conn'), get<Local>('/api/local'), get<Keka>('/api/keka').catch(() => null), get<{ configured: boolean; ok: boolean; user?: string; error?: string }>('/api/cadence/status').catch(() => null)])
+    const [az, aos, conn, local, keka, cad, ros] = await Promise.all([get<Az>('/api/azure'), get<Aos>('/api/aos'), get<Conn>('/api/conn'), get<Local>('/api/local'), get<Keka>('/api/keka').catch(() => null), get<{ configured: boolean; ok: boolean; user?: string; error?: string }>('/api/cadence/status').catch(() => null), get<{ teams: { name: string; people: { name: string }[] }[] }>('/api/roster').catch(() => null)])
     if (!az && !local) throw new Error('bridge offline')
     const me = az?.me ?? ((conn as { name?: string } | null)?.name || 'You')
     const prsRaw = az?.ok ? az.prs : []
@@ -54,16 +54,21 @@ export class LiveAdapter extends MockAdapter {
       ...repos.slice(0, 3).map((r, i) => ({ key: r, name: r.replace(/^motadata-itsm-/, '').replace(/-vue3$/, '').replace(/^./, (c) => c.toUpperCase()), accent: ['#6aa9ff', '#9d7bff', '#3ddc97'][i]! })),
       { key: '*', name: 'Cross-team', accent: '#ffb454' },
     ]
+    // everyone else in the Azure teams: grouped by their smallest team, which says most about them
+    const have = new Set([...seen].map((n) => n.toLowerCase())), azTeam = new Map<string, string>()
+    for (const t of [...(ros?.teams ?? [])].sort((a, b) => a.people.length - b.people.length)) for (const p of t.people) if (!have.has(p.name.toLowerCase())) { have.add(p.name.toLowerCase()); seen.add(p.name); azTeam.set(p.name, 'az:' + t.name) }
+    ;[...new Set(azTeam.values())].forEach((k, i) => groups.push({ key: k, name: k.slice(3), accent: ['#4fd1c5', '#f687b3', '#b794f4', '#f6ad55', '#90cdf4', '#a0aec0'][i % 6]! }))
     const groupOf = (n: string) => {
+      const at = azTeam.get(n); if (at) return at
       const m = score.get(n); if (!m || !m.size) return '*'
       const top = [...m.entries()].sort((a, b) => b[1] - a[1]); const total = top.reduce((a, b) => a + b[1], 0)
       return top[0]![1] / total >= 0.6 && groups.some((g) => g.key === top[0]![0]) ? top[0]![0] : '*'
     }
     const teams: Team[] = groups.map((g, i) => ({ id: 't' + i, name: g.name, accent: g.accent, leadId: '', memberIds: [] }))
     const members: Member[] = [...seen].sort().map((n) => {
-      const g = groups.findIndex((x) => x.key === groupOf(n)), t = teams[g < 0 ? teams.length - 1 : g]!
+      const g = groups.findIndex((x) => x.key === groupOf(n)), t = teams[g < 0 ? groups.findIndex((x) => x.key === '*') : g]!
       const mine = prsRaw.filter((p) => p.author === n), rev = prsRaw.filter((p) => p.reviewers.some((r) => r.name === n && r.vote === 0))
-      const m: Member = { id: slug(n), name: n, teamId: t.id, role: n === me ? 'lead' : 'member', presence: rev.length >= 4 ? 'busy' : mine.some((p) => ago(p.createdAt) <= 7) || n === me ? 'online' : 'away', activity: Math.min(1, 0.25 + mine.length * 0.15 + rev.length * 0.08), capacityH: 6, loadH: Math.min(9, mine.length * 1.2 + rev.length * 0.5), skills: [] }
+      const m: Member = { id: slug(n), name: n, teamId: t.id, role: n === me ? 'lead' : 'member', presence: rev.length >= 4 ? 'busy' : mine.some((p) => ago(p.createdAt) <= 7) || n === me ? 'online' : 'away', activity: Math.min(1, 0.25 + mine.length * 0.15 + rev.length * 0.08), capacityH: 6, loadH: Math.min(9, mine.length * 1.2 + rev.length * 0.5), skills: [], ...(azTeam.has(n) ? { noPr: true } : {}) }
       t.memberIds.push(m.id); if (n === me) t.leadId = m.id; return m
     })
     const byName = new Map(members.map((m) => [m.name, m.id]))

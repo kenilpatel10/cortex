@@ -3,7 +3,7 @@ export type Role = 'admin' | 'lead' | 'member' | 'viewer'
 export type Presence = 'online' | 'busy' | 'away' | 'leave'
 
 export interface Team { id: string; name: string; accent: string; leadId: string; memberIds: string[] }
-export interface Member { /** on the team you defined as yours */ mine?: boolean; id: string; name: string; teamId: string; role: Role; presence: Presence; activity: number; capacityH: number; loadH: number; skills: string[] }
+export interface Member { /** on the team you defined as yours */ mine?: boolean; /** in an Azure team, but on no open pull request: never suggested as a reviewer, and not counted as quiet */ noPr?: boolean; id: string; name: string; teamId: string; role: Role; presence: Presence; activity: number; capacityH: number; loadH: number; skills: string[] }
 export interface Vote { name: string; vote: number; required: boolean }
 /** A Lead Review Hub AI review of a PR. `active` = one running now; `last` = the most recent finished one. */
 export interface ReviewState { id: number; status: string; verdict?: string; counts?: { BLOCKER: number; MAJOR: number; MINOR: number }; trigger?: string }

@@ -29,5 +29,5 @@ export function themeCss(css) {
 export const themePlugin = () => ({
   name: 'cortex-themes', enforce: 'pre',
   transform(code, id) { const p = id.split('?')[0]; return p.endsWith('.css') && p.includes('/src/') ? { code: themeCss(code), map: null } : null },
-  transformIndexHtml: { order: 'pre', handler: (html, c) => /(quick|capture)\.html$/.test(c.filename) ? html.replace(/(<style>)([\s\S]*?)(<\/style>)/g, (_, a, b, d) => a + themeCss(b) + d) : html },
+  transformIndexHtml: { order: 'pre', handler: (html, c) => /quick\.html$/.test(c.filename) ? html.replace(/(<style>)([\s\S]*?)(<\/style>)/g, (_, a, b, d) => a + themeCss(b) + d) : html },
 })

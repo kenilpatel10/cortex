@@ -31,11 +31,19 @@ const subs = new Set<() => void>(), sug = new Map<string, Suggestion>()
 export const onTriage = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
 const tell = () => subs.forEach((f) => f())
 export interface TDetail { item: TItem & { reason?: string; severity?: string; createdBy?: string; description: string; repro: string; accept: string; sysinfo: string }; history: { by: string; at: string; html?: string; state?: [string | null, string]; assign?: [string, string] }[]; relations: { rel: string; name: string; url: string }[] }
-const det = new Map<string, TDetail | 'err'>()
+const det = new Map<string, TDetail | 'err'>(), detAt = new Map<string, number>()
 export const detailOf = (id: string) => det.get(id)
 export async function loadDetail(id: string): Promise<void> {
-  if (det.has(id) && det.get(id) !== 'err') return
-  const r = await j<{ ok: boolean } & Partial<TDetail>>('/api/tfs/item?id=' + id); det.set(id, r?.ok && r.item ? { item: r.item, history: r.history ?? [], relations: r.relations ?? [] } : 'err'); tell()
+  // shown at once from before, and read again when that is a minute old: others change tickets too
+  if (det.has(id) && det.get(id) !== 'err' && Date.now() - (detAt.get(id) ?? 0) < 60000) return
+  const had = det.get(id); detAt.set(id, Date.now()); const r = await j<{ ok: boolean } & Partial<TDetail>>('/api/tfs/item?id=' + id); det.set(id, r?.ok && r.item ? { item: r.item, history: r.history ?? [], relations: r.relations ?? [] } : had ?? 'err'); tell()
+}
+/** You changed a ticket here: read it again, and put what it is now everywhere it is shown. */
+export async function afterEdit(id: string): Promise<void> {
+  detAt.delete(id); await loadDetail(id); const d = det.get(id); if (!d || d === 'err') return; const n = d.item
+  const m = mine.find((x) => x.id === id); if (m) Object.assign(m, { title: n.title, state: n.state, priority: n.priority, iteration: n.iteration, fixVersion: n.fixVersion, assignee: n.assignee })
+  const o = store.get('org'); if (o?.items.some((x) => x.id === id)) { const who = o.members.find((x) => x.name.toLowerCase() === (n.assignee ?? '').toLowerCase()); store.set('org', { ...o, items: o.items.map((x) => (x.id === id ? { ...x, title: n.title, state: n.state, assigneeId: who?.id } : x)) }) }
+  tell(); void loadMine(true)
 }
 /** Open = nobody has started: Open, To Do, New, Reopened. Everything else active counts as in progress. */
 export const isOpen = (x: TItem) => /^(open|to ?do|new|reopened|proposed|approved)$/i.test(x.state.trim())
@@ -117,7 +125,7 @@ export function startTriageWatch(): void {
     const ids = mine.map((x) => x.id)
     if (seen) {
       const fresh = mine.filter((x) => !seen!.includes(x.id))
-      if (fresh.length) pushLocal({ type: 'tfs.assigned', tone: fresh.some((x) => (x.priority ?? 9) <= 1 || /bug/i.test(x.type)) ? 'warn' : 'info', title: fresh.length === 1 ? 'New work item for you' : `${fresh.length} new work items for you`, body: fresh.length === 1 ? `#${fresh[0]!.id} ${fresh[0]!.title}` : 'Open Triage to see who should take them.', lines: fresh.slice(0, 4).map((x) => `#${x.id} · ${x.type}${x.priority ? ' · P' + x.priority : ''} · ${x.title.slice(0, 70)}${x.created ? ' · opened ' + ago(x.created) : ''}`) })
+      if (fresh.length) pushLocal({ type: 'tfs.assigned', tone: fresh.some((x) => (x.priority ?? 9) <= 1 || /bug/i.test(x.type)) ? 'warn' : 'info', title: fresh.length === 1 ? 'New work item for you' : `${fresh.length} new work items for you`, body: fresh.length === 1 ? `#${fresh[0]!.id} ${fresh[0]!.title}` : 'Open Tickets to see who should take them.', lines: fresh.slice(0, 4).map((x) => `#${x.id} · ${x.type}${x.priority ? ' · P' + x.priority : ''} · ${x.title.slice(0, 70)}${x.created ? ' · opened ' + ago(x.created) : ''}`) })
     }
     try { localStorage.setItem(SEEN, JSON.stringify(ids)) } catch { /* ignore */ }
   }

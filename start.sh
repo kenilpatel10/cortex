@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts Cortex. It starts its own helper program (the bridge) and stops it when you quit.
-# What you add after it is passed on to Cortex, for example: start.sh --hidden (stay in the tray), --capture, --log.
+# What you add after it is passed on to Cortex, for example: start.sh --hidden (stay in the tray), --note, --remind, --log.
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 cd "$HERE/cortex"

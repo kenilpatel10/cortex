@@ -2,12 +2,13 @@ import { h } from './dom'
 import { li } from './lucide'
 
 /** Keyboard: go to any screen with "g" then a letter, the places with 1–4, and "?" for the cheat sheet. Keys never fire while you are typing. */
-export const GO: [string, string, string][] = [['h', 'brain', 'Home'], ['t', 'triage', 'Triage'], ['d', 'day', 'My Day'], ['p', 'people', 'People'], ['y', 'teamday', 'Team Day'], ['o', 'office', 'Office'], ['a', 'terminals', 'Agents (Claude sessions)']]
+export const GO: [string, string, string][] = [['h', 'brain', 'Home'], ['t', 'triage', 'Tickets'], ['d', 'day', 'My Day'], ['p', 'people', 'People'], ['y', 'teamday', 'Team Day'], ['o', 'office', 'Office'], ['a', 'terminals', 'Agents (Claude sessions)']]
 const SHEET: [string, [string, string][]][] = [
-  ['Go to', [['G then H', 'Home'], ['G then T', 'Triage'], ['G then B', 'Board'], ['G then D', 'My Day'], ['G then P', 'People'], ['G then Y', 'Team Day'], ['G then O', 'Office'], ['G then A', 'Agents'], ['1 – 8', 'Screens, left to right'], ['[  ]', 'Previous / next screen']]],
+  ['Go to', [['G then H', 'Home'], ['G then T', 'Tickets'], ['G then B', 'Board'], ['G then D', 'My Day'], ['G then P', 'People'], ['G then Y', 'Team Day'], ['G then O', 'Office'], ['G then A', 'Agents'], ['1 – 8', 'Screens, left to right'], ['[  ]', 'Previous / next screen']]],
   ['Anywhere', [[/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K', 'Search everything'], ['J or /', 'Ask the assistant'], ['B', 'Morning brief'], ['L', 'Log what I just did'], ['N', 'Notifications'], ['R', 'Refresh the data'], ['Esc', 'Close whatever is open'], [',', 'Settings'], ['Space or right-click', 'The round menu, at the pointer'], ['?', 'This sheet']]],
+  ...(/Mac/.test(navigator.platform) ? [['From any app', [['⌥ Space', 'Ask Cortex'], ['⌥ ⇧ Space', 'Talk to Cortex'], ['⌥ L', 'Log work'], ['⌥ R', 'Set a reminder'], ['⌥ N', 'Write a note'], ['⌥ I', 'Keep an idea'], ['⌥ ⇧ T', 'Terminals']]] as [string, [string, string][]]] : []),
   ['Terminals', [['⌘ T', 'New agent'], ['⌘ ⇧ T', 'New shell in this project'], ['⌘ D', 'Open another beside this one'], ['⌘ ⇧ D', 'Open another below'], ['⌘ J', 'Go to a session'], ['⌘ ⏎', 'Enlarge this pane, and back'], ['⌘ ⇧ ⏎', 'Only this pane'], ['⌘ G', 'The map of projects and terminals'], ['⌘ L', 'Every layout at a glance'], ['⌘ 1 – 9', 'Go to a pane'], ['⌘ I', 'Terminal or conversation'], ['⌘ B', 'Changes, files and search'], ['⌘ F', 'Find in the terminal'], ['⇧ ⏎', 'New line in a message']]],
-  ['Triage', [['↑ ↓', 'Previous / next ticket'], ['O', 'Open the ticket in TFS']]],
+  ['Tickets', [['↑ ↓', 'Previous / next ticket'], ['O', 'Open the ticket in TFS']]],
 ]
 /** Keys the screen you are on uses for itself (J and K in Terminals). While it holds them, the app-wide meaning of the same key stays quiet. */
 const taken = new Map<string, number>()

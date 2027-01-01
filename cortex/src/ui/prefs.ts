@@ -15,7 +15,7 @@ import { clapOn, setClap } from '../voice/voice'
  * The parts of the Settings page that are about how Cortex looks and behaves here: Appearance, Notch, Navigation, Desktop and voice, and how alerts show.
  * (The page itself, and everything about your work and connections, is setup.ts.) Each choice works at once and is kept in this browser; the desktop ones are kept by the app.
  */
-interface Desk { stay: boolean; place: string; wall: boolean; login: boolean; canLogin: boolean; links: string; browsers: [string, string][]; ask: string; voice: string; lost: string[]; mac: boolean }
+interface Desk { stay: boolean; place: string; wall: boolean; login: boolean; canLogin: boolean; links: string; browsers: [string, string][]; ask: string; voice: string; caps?: { id: string; v: string; key: string; alt: string; ctrl: string }[]; lost: string[]; mac: boolean }
 type Shell = { desk?: (k?: string, v?: unknown) => Promise<Desk | null> }
 const shell = () => (window as unknown as { cortexDesktop?: Shell }).cortexDesktop
 let desk: Desk | null = null, clapErr = ''
@@ -108,6 +108,7 @@ function waterHtml(): string {
   return `<div class="cfl">${row('drop', 'Remind me to drink', w.on ? 'A small card in the notch asks when it is time' : 'Off', sw('water', w.on, 'Water reminders'))}
     ${w.on ? row('gauge', 'Goal and hours', '', `<div class="cfsel">${pick('goal', [4, 6, 8, 10, 12], (n) => n + ' glasses')}${pick('every', [30, 45, 60, 75, 90, 120], (n) => `every ${n} min`)}${hrs('from', 0)}${hrs('to', 1)}</div>`) : ''}</div>`
 }
+const CAP: Record<string, [string, string, string]> = { log: ['check-circle', 'Log work', 'Into My Day and Cadence'], remind: ['timer', 'Set a reminder', 'It rings at the notch, in any app'], note: ['items', 'Write a note', 'Kept in Notes and reminders'], idea: ['idea', 'Keep an idea', 'Kept in Notes and reminders'], water: ['drop', 'Drink water', 'The water card, in any app'], term: ['term', 'Open Terminals', 'Brings Cortex forward on that screen'] }
 function deskHtml(): string {
   const d = desk, no = 'Only in the Cortex app, not in a browser'
   return `<h3>Desktop and voice</h3><p class="slead">Cortex outside its own window: at the screen’s notch, in the menu bar, and by voice.</p>
@@ -115,6 +116,7 @@ function deskHtml(): string {
     ${row('sparkles', d.mac ? 'Stay at the notch' : 'Stay at the top', 'A small sign over every app. It opens under the pointer', sw('d:stay', d.stay, 'Stay at the notch'))}
     ${row('full', 'Where it comes out', d.place === 'free' ? 'You dragged it to its own place. Pick one to put it back' : '', seg('d:place', d.place, 'Where it comes out', [['top', 'Top'], ['center', 'Centre'], ['bottom', 'Bottom']]))}
     ${row('message', 'Type', 'Shortcut, from any app', `<kbd>${d.ask || 'Taken by another app'}</kbd>`)}${row('mic', 'Talk', 'Shortcut, from any app', `<kbd>${d.voice || 'Taken by another app'}</kbd>`)}</div>
+    ${d.caps?.length ? `<h4 class="sh4">Shortcuts from any app</h4><div class="cfl">${d.caps.map((c) => { const [ic, n, sub] = CAP[c.id] ?? ['zap', c.id, '']; return row(ic, n, c.v !== 'off' && !c.key ? 'Taken by another app. Pick the other keys' : sub, seg('d:cap:' + c.id, c.v, n, [...(d.mac ? [['alt', c.alt] as [string, string]] : []), ['ctrl', c.ctrl], ['off', 'Off']])) }).join('')}</div>` : ''}
     <h4 class="sh4">On this computer</h4><div class="cfl">
     ${row('zap', 'Start at login', d.canLogin ? 'Out of sight, so reminders and alerts work' : 'Open Cortex from Applications for this', sw('d:login', d.login, 'Start at login', !d.canLogin))}
     ${row('brain', 'Live wallpaper', 'The particle brain behind your windows. Uses some battery', sw('d:wall', d.wall, 'Live wallpaper'))}
@@ -201,7 +203,7 @@ export const FIND: [string, string, string][] = [
   ['Theme', 'colour color dark black graphite nebula ocean ember midnight', 'look'], ['Accent', 'colour color blue violet pink cyan silver', 'look'], ['Home screen', '3d lean interface', 'look'], ['Motion', 'animation reduced', 'look'],
   ['Open under the pointer', 'hover notch cursor', 'notch'], ['What goes where', 'notch icons tabs more teams brief ask talk bell claude ideas deskdive order hide', 'notch'], ['What is running', 'song timer music chip', 'notch'],
   ['Hide the notch', 'slide away always', 'notch'], ['Side bar', 'navigation dock hide slide left right off', 'nav'], ['Round menu', 'right click space radial pie anywhere', 'nav'], ['Screens', 'order hide show office people 3d navigation', 'nav'], ['Also on screen', 'handles session list activity messages sync status hide', 'nav'], ['How an alert shows', 'sound chime glow desktop test try water drink reminder', 'alerts'],
-  ['Ask from anywhere', 'shortcut notch sign island place', 'desk'], ['Start at login', 'autostart', 'desk'], ['Live wallpaper', 'background brain battery', 'desk'], ['Open links in', 'browser safari chrome', 'desk'], ['Clap twice to talk', 'microphone voice', 'desk'],
+  ['Ask from anywhere', 'shortcut notch sign island place', 'desk'], ['Shortcuts from any app', 'option key log reminder note idea terminals', 'desk'], ['Start at login', 'autostart', 'desk'], ['Live wallpaper', 'background brain battery', 'desk'], ['Open links in', 'browser safari chrome', 'desk'], ['Clap twice to talk', 'microphone voice', 'desk'],
   ['You', 'name company profile', 'you'], ['Connections', 'azure tfs token pat cadence agent os hub teams sign in connect', 'conn'], ['Projects', 'folder repository repos code', 'repos'], ['Team areas', 'module owner', 'areas'],
   ['Reviews', 'model automatic pull request rules review', 'ai'], ['Assistant', 'brief morning notes memory nudges', 'brain'], ['My team', 'alerts members people', 'alerts'], ['How much reaches you', 'notification alerts quiet all nothing', 'alerts'], ['Phone', 'mobile tailscale pair', 'phone'], ['Is everything running', 'health programs computer', 'pc'],
 ]

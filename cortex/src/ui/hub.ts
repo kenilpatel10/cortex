@@ -3,9 +3,11 @@ import { store } from '../core/store'
 import { TOOLS, tools } from '../core/places'
 import { copy, openUrl } from '../core/actions'
 import { dropsHtml } from './drops'
-import { drink, laterWater, onWater, setWater, thirsty, water } from '../core/water'
+import { dueCount, keptHtml, wireKept } from './kept'
+import { waitDrop, waterCard } from './sip'
+import { drink, onWater, setWater, thirsty, water } from '../core/water'
 import { hideIdea, ideas, loadUsage, type Idea, type Usage } from '../core/suggest'
-import { addReminder, onMemory, parseRemind, reminders, dropReminder } from '../core/memory'
+import { addReminder, isTimer, onMemory, parseRemind, reminders, dropReminder, soonest } from '../core/memory'
 import { desktop } from '../core/notify'
 import { weekMax, limitsHtml, onLimits } from '../core/claude'
 import { HOT, chats, isImportant, muteChat, onTeams, openChat, pullTeams, seenAll, starChat, teams, teamsCount, type Chat } from '../core/teams'
@@ -24,13 +26,13 @@ import { HDR } from '../core/http'
  * Now (playing, water, timer, next reminder), Claude (usage), Ideas (what to automate), Teams and DeskDive.
  */
 interface Player { id: string; app: string; state: string; title: string; artist: string; next: boolean; prev: boolean; pos?: number; len?: number; art?: string }
-type Tab = 'now' | 'claude' | 'ideas' | 'teams' | 'screen'
+type Tab = 'now' | 'claude' | 'ideas' | 'teams' | 'screen' | 'kept'
 const TKEY = 'cortex.timer'
 interface T { id: string; end: number; total: number; label: string }
 export const timer = (): T | null => { try { const t = JSON.parse(localStorage.getItem(TKEY) || 'null') as T | null; return t && t.end > Date.now() ? t : null } catch { return null } }
 export function startTimer(min: number, label: string) { stopTimer(); const t: T = { id: 'r' + Date.now() + 't', end: Date.now() + min * 60000, total: min * 60000, label: label || 'Timer' }; localStorage.setItem(TKEY, JSON.stringify(t)); addReminder({ id: t.id, at: t.end, t: `${t.label}: ${min} min are up` }) }
 export function stopTimer() { const t = timer(); if (t) dropReminder(t.id); localStorage.removeItem(TKEY) }
-const TABS: Tab[] = ['now', 'claude', 'ideas', 'teams', 'screen']
+const TABS: Tab[] = ['now', 'claude', 'ideas', 'teams', 'screen', 'kept']
 let players: Player[] = [], gotAt = 0
 const tints = new Map<string, string>()
 const artUrl = (p: Player) => (p.art ? `/api/media/art?id=${encodeURIComponent(p.id)}&v=${encodeURIComponent(p.art)}` : '')
@@ -62,8 +64,8 @@ const left = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)), m = 
 export function mountHub(app: HTMLElement): void {
   const bar = document.querySelector('.topact.isl')!, chip = h('span', 'hubchip'); chip.hidden = true
   bar.prepend(chip)
-  for (const t of [...TOOLS.filter((x) => TABS.includes(x.id as Tab)), { id: 'more', name: 'More', icon: 'grid' }]) { const b = h('button', 'tb-' + t.id, li(t.icon, 17) + (t.id === 'teams' || t.id === 'more' ? '<i class="nbadge" hidden></i>' : '')); b.dataset.hubtab = t.id; b.title = t.name; b.setAttribute('aria-label', t.name); bar.append(b) }
-  const tb = bar.querySelector<HTMLElement>('.tb-teams')!, mb = bar.querySelector<HTMLElement>('.tb-more')!
+  for (const t of [...TOOLS.filter((x) => TABS.includes(x.id as Tab)), { id: 'more', name: 'More', icon: 'grid' }]) { const b = h('button', 'tb-' + t.id, li(t.icon, 17) + (t.id === 'teams' || t.id === 'more' || t.id === 'kept' ? '<i class="nbadge" hidden></i>' : '')); b.dataset.hubtab = t.id; b.title = t.name; b.setAttribute('aria-label', t.name); bar.append(b) }
+  const tb = bar.querySelector<HTMLElement>('.tb-teams')!, mb = bar.querySelector<HTMLElement>('.tb-more')!, kb = bar.querySelector<HTMLElement>('.tb-kept')!
   let lastMore: Tab | '' = ''
   const behind = () => tools().filter((t) => t.at === 'more' && TABS.includes(t.id as Tab)), moreTab = (): Tab => { const l = behind(); return (l.find((t) => t.id === lastMore) ?? l[0])?.id as Tab ?? 'now' }
   const panel = h('section', 'hubp glass'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Now'); app.append(panel)
@@ -71,7 +73,7 @@ export function mountHub(app: HTMLElement): void {
 
   const bars = (o: Record<string, { out: number; replies: number }>, name: (k: string) => string) => { const e = Object.entries(o).sort((a, b) => b[1].out - a[1].out).slice(0, 6), mx = Math.max(1, ...e.map((x) => x[1].out)); return `<ul class="hbars">${e.map(([k, v]) => `<li><span>${esc(name(k))}</span><i><u style="width:${(v.out / mx) * 100}%"></u></i><b>${big(v.out)}</b></li>`).join('')}</ul>` }
   const now = (): string => {
-    const w = water(), t = timer(), r = reminders().filter((x) => x.id !== t?.id).sort((a, b) => a.at - b.at)[0]
+    const w = water(), t = timer(), r = reminders().filter((x) => !isTimer(x)).sort((a, b) => a.at - b.at)[0]
     return `${players.map(musicHtml).join('')}<form class="hyt">${li('music', 15)}<input name="q" placeholder="${players.length ? 'Find something else on YouTube' : 'Nothing is playing. Search YouTube'}" aria-label="Search YouTube" autocomplete="off"><button aria-label="Search">${li('search', 15)}</button></form>
       <section class="hc hwat"><h4>${li('drop', 14)}Water<small>${w.n} of ${w.goal} glasses${w.n >= w.goal ? ' · goal reached' : ''}</small><button class="hset" data-hset aria-label="Water goal and reminders" title="Goal and reminders">${li('settings', 14)}</button></h4><div class="hwr">${dropsHtml()}${w.n ? '<button class="act" data-w="-1">Undo</button>' : ''}<button class="act pri" data-w="1">I drank one</button></div></section>
       <section class="hc"><h4>${li('timer', 14)}Timer</h4>${t ? `<div class="htm"><b data-left>${left(t.end - Date.now())}</b><span>${esc(t.label)}</span><button class="act" data-tstop>Stop</button></div>` : `<div class="hrow2">${[5, 15, 25, 50].map((m) => `<button class="act" data-t="${m}">${m} min</button>`).join('')}</div>`}</section>
@@ -101,7 +103,7 @@ export function mountHub(app: HTMLElement): void {
   const draw = () => {
     const keep = panel.querySelector<HTMLInputElement>('.hyt input')?.value ?? '', open = panel.querySelector('details')?.open, foc = document.activeElement as HTMLElement | null
     if (foc && panel.contains(foc) && foc.matches('input:not([type=range]):not([type=checkbox]),textarea,select')) return // never redraw under your typing
-    const html = `<header>${head()}<button data-x aria-label="Close">${li('x', 15)}</button></header><div class="hubb">${{ now, claude, ideas: ideasHtml, teams: teamsHtml, screen: screenHtml }[tab]()}</div>`
+    const html = `<header>${head()}<button data-x aria-label="Close">${li('x', 15)}</button></header><div class="hubb">${{ now, claude, ideas: ideasHtml, teams: teamsHtml, screen: screenHtml, kept: keptHtml }[tab]()}</div>`
     const key = html.replace(/value="\d+" data-seek|--p:[\d.]+%"><div>|data-(?:pos|rem|left)>[^<]*/g, ''); if (key === shown && panel.childElementCount) return; shown = key
     // a full redraw of the tab you are on puts every list back at its top: where each one was scrolled to is kept and put back
     const same = panel.dataset.tab === tab, scrolled = same ? [panel, ...panel.querySelectorAll<HTMLElement>('*')].filter((e) => e.scrollTop > 0 && e.className).map((e) => [e.className, e.scrollTop] as const) : []
@@ -110,8 +112,9 @@ export function mountHub(app: HTMLElement): void {
     const i = panel.querySelector<HTMLInputElement>('.hyt input'); if (i) i.value = keep; const d = panel.querySelector('details'); if (d && open) d.open = true
   }
   paint = () => {
-    const t = timer(), p = players.find((x) => x.state === 'Playing')
-    const html = t ? `<button data-hub class="hct" title="${esc(t.label)}">${li('timer', 14)}<b data-left>${left(t.end - Date.now())}</b></button>` : p ? `<button data-hub class="hcm" title="${esc(p.title)}">${artUrl(p) ? `<img src="${esc(artUrl(p))}" alt="">` : ''}<i class="eq"><u></u><u></u><u></u></i><b>${esc(p.title)}</b></button><button data-m="PlayPause" data-p="${esc(p.id)}" aria-label="Pause">${li('pause', 14)}</button>` : weekMax() >= 80 ? `<button data-hubtab="claude" class="hct" title="Claude weekly limit">${li('gauge', 14)}<b>${Math.round(weekMax())}% of week</b></button>` : ''
+    const t = timer(), nx = soonest(), p = players.find((x) => x.state === 'Playing'), dn = dueCount()
+    for (const [e, on] of [[kb, true], ...(teamsCount() && behind().some((x) => x.id === 'teams') ? [] : [[mb, behind().some((x) => x.id === 'kept')]])] as [HTMLElement, boolean][]) { const g = e.querySelector<HTMLElement>('.nbadge')!; g.hidden = !dn || !on; g.textContent = dn > 9 ? '9+' : String(dn) }
+    const html = t ? `<button data-hub class="hct" title="${esc(t.label)}">${li('timer', 14)}<b data-left>${left(t.end - Date.now())}</b></button>` : nx ? `<button data-hubtab="kept" class="hct soon" title="${esc(nx.t)}">${li('clock', 14)}<b>${Math.max(1, Math.ceil((nx.at - Date.now()) / 60000))} min</b><span>${esc(nx.t)}</span></button>` : waitDrop() ? waitDrop() : p ? `<button data-hub class="hcm" title="${esc(p.title)}">${artUrl(p) ? `<img src="${esc(artUrl(p))}" alt="">` : ''}<i class="eq"><u></u><u></u><u></u></i><b>${esc(p.title)}</b></button><button data-m="PlayPause" data-p="${esc(p.id)}" aria-label="Pause">${li('pause', 14)}</button>` : weekMax() >= 80 ? `<button data-hubtab="claude" class="hct" title="Claude weekly limit">${li('gauge', 14)}<b>${Math.round(weekMax())}% of week</b></button>` : ''
     if (chip.dataset.k !== html.replace(/<b data-left>[^<]*/, '')) { chip.innerHTML = html; chip.dataset.k = html.replace(/<b data-left>[^<]*/, '') } chip.hidden = !html
     if (!panel.hidden && tab === 'now') draw()
   }
@@ -149,26 +152,25 @@ export function mountHub(app: HTMLElement): void {
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); panel.hidden = true } })
   document.addEventListener('click', (e) => { if (!panel.hidden && !e.composedPath().includes(panel) && !e.composedPath().includes(bar)) panel.hidden = true })
   addEventListener('cortex:hub', (e) => { const t = (e as CustomEvent<Tab | 'more'>).detail; setTimeout(() => show(t), 0) })
-  /** The water reminder: one short card in the notch with the day's drops and two buttons. "Later" asks again in 15 minutes. */
+  /** The water reminder (ui/sip). While you are in Cortex it comes out of the notch here; in any other app the desktop shell brings it out of the screen's own notch. */
   let isle: HTMLElement | null = null
-  const closeIsle = (ms = 0) => { const el = isle; if (!el) return; isle = null; setTimeout(() => { el.classList.remove('open'); setTimeout(() => el.remove(), 420) }, ms) }
-  const done2 = () => { const el = isle; if (!el || el.classList.contains('sip')) return; el.classList.add('sip'); drink(); const w = water(); el.querySelector('b')!.textContent = w.n >= w.goal ? 'Goal reached, well done' : 'Nice, counted'; el.querySelector('.wtx span')!.textContent = `${w.n} of ${w.goal} glasses today`; el.querySelector('.wdr')!.outerHTML = dropsHtml(20); closeIsle(1900) }
+  const shell = (window as unknown as { cortexDesktop?: { water?: () => void } }).cortexDesktop
   const showWater = (quiet = false) => {
-    if (isle) return; const w = water(), el = isle = h('section', 'wisle', `<div class="wtx"><b>Time for some water</b><span>${w.n} of ${w.goal} glasses today</span></div>${dropsHtml(20)}<div class="wbt"><button class="act pri wdone">I drank one</button><button class="act wlater">Later</button></div>`)
+    if (isle) return; const w = water(), el = isle = h('section', 'wisle'), card = waterCard(el, () => { if (isle !== el) return; isle = null; el.classList.remove('open'); setTimeout(() => el.remove(), 420) })
     el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-label', 'Water reminder'); app.append(el); void el.offsetWidth; el.classList.add('open')
-    el.querySelector<HTMLElement>('.wdone')!.onclick = done2; el.querySelector<HTMLElement>('.wlater')!.onclick = () => { laterWater(); closeIsle() }
     // on a working screen the reminder does not stay over your work: it goes back in by itself, and asks again later
-    const leave = () => { if (isle !== el || el.classList.contains('sip') || !document.documentElement.hasAttribute('data-full')) return; if (el.matches(':hover,:focus-within')) { setTimeout(leave, 3000); return } laterWater(); closeIsle() }; if (!quiet) setTimeout(leave, 12000)
-    if (!quiet) { void ping(0.6, 0); desktop({ id: 'water' + Date.now(), at: Date.now(), type: 'reminder.water', tone: 'info', title: 'Time for some water', body: `${w.n} of ${w.goal} glasses today` }) }
+    const leave = () => { if (isle !== el || card.busy() || !document.documentElement.hasAttribute('data-full')) return; if (el.matches(':hover,:focus-within')) { setTimeout(leave, 3000); return } card.later() }; if (!quiet) setTimeout(leave, 12000)
+    if (!quiet) { void ping(0.6, 0); if (!shell?.water) desktop({ id: 'water' + Date.now(), at: Date.now(), type: 'reminder.water', tone: 'info', title: 'Time for some water', body: `${w.n} of ${w.goal} glasses today` }) }
   }
-  const nudge = () => { if (!isle && !isleBusy() && thirsty() && !document.querySelector('.notch.show')) showWater() }
+  const nudge = () => { if (isle || !thirsty()) return; if (shell?.water && !document.hasFocus()) return shell.water(); if (!isleBusy() && !document.querySelector('.notch.show')) showWater() }
+  bar.addEventListener('click', (e) => { if ((e.target as Element).closest('[data-water]')) showWater(true) })
   addEventListener('cortex:water', () => showWater(true))
   addEventListener('cortex:setting', () => { if (!panel.hidden) draw() })
-  onWater(() => paint()); onMemory(() => paint())
-  onTeams(() => { const n = teamsCount(); for (const [e, on] of [[tb, true], [mb, behind().some((t) => t.id === 'teams')]] as const) { const b = e.querySelector<HTMLElement>('.nbadge')!; b.hidden = !n || !on; b.textContent = n > 9 ? '9+' : String(n) } if (!panel.hidden) draw() })
+  onWater(() => paint()); onMemory(() => { paint(); if (!panel.hidden && tab === 'kept') draw() }); wireKept(panel, () => { shown = ''; draw() }, () => !panel.hidden && tab === 'kept')
+  onTeams(() => { const n = teamsCount(); for (const [e, on] of [[tb, true], [mb, behind().some((t) => t.id === 'teams')]] as const) { const b = e.querySelector<HTMLElement>('.nbadge')!; b.hidden = !n || !on; b.textContent = n > 9 ? '9+' : String(n) } paint(); if (!panel.hidden) draw() })
   startScreenState(); wireScreen(panel, () => draw(), () => !panel.hidden && tab === 'screen')
   onLimits(() => { paint(); if (!panel.hidden && tab === 'claude') draw() })
   let was = !!timer(), n = 0
-  setInterval(() => { const t = timer(); if (!t && was) paint(); was = !!t; if (t) document.querySelectorAll('[data-left]').forEach((x) => { x.textContent = left(t.end - Date.now()) }); if (t && chip.hidden) paint(); if (!panel.hidden) moveBar(); if (++n % 30 === 0) nudge(); if (document.visibilityState === 'visible' && n % (players.length || !panel.hidden ? 5 : 15) === 0) void pullMedia() }, 1000)
+  setInterval(() => { const t = timer(); if (!t && was) paint(); was = !!t; if (t) document.querySelectorAll('[data-left]').forEach((x) => { x.textContent = left(t.end - Date.now()) }); if (t && chip.hidden) paint(); if (!panel.hidden) moveBar(); if (n % 15 === 0) { paint(); if (!panel.hidden && tab === 'kept') draw() } if (++n % 30 === 0) nudge(); if (document.visibilityState === 'visible' && n % (players.length || !panel.hidden ? 5 : 15) === 0) void pullMedia() }, 1000)
   paint(); void pullMedia(); setTimeout(nudge, 8000)
 }

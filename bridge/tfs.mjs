@@ -1,6 +1,6 @@
 // TFS (Azure DevOps work items), as you, with the token in ~/.cortex/tfs.json ({"token": "..."}).
 // Reading: one ticket with its history, your open tickets, tickets of a fix version, tickets that look alike, states of a list of tickets.
-// Writing: one thing only, creating a work item (tfsNew), and only when a job from Ask asks for it. Nothing else here changes TFS.
+// Writing: creating a work item (tfsNew) and changing one (tfsEdit), when a job from Ask or a press on the ticket page asks for it.
 import http from 'node:http'
 import https from 'node:https'
 import { readFile } from 'node:fs/promises'
@@ -71,16 +71,22 @@ async function tfsMake(f, check) {
   } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
 }
 const words = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean)
-/** The person a name means, as TFS knows them. Azure is asked for people with that name; one clear match is used, several are asked about, and with no answer the name goes to TFS as it was said. */
-async function tfsWho(a, name) {
-  const said = String(name || '').trim().slice(0, 80), w = words(said); if (!w.length) return { error: 'Who should it be assigned to?' }
-  try {
+/** People in TFS whose name is like this. `sure` is false when the token may not look people up: then only people who have tickets are found. */
+async function tfsPeople(a, said, w) {
     const org = a.base.replace(/\/[^/]+$/, ''), r = await a.call('POST', '/_apis/IdentityPicker/Identities?api-version=5.1-preview.1', { query: said, identityTypes: ['user'], operationScopes: ['ims', 'source'], properties: ['DisplayName', 'Mail', 'SignInAddress'], options: { MinResults: 5, MaxResults: 20 } }, 'application/json', org)
     let found = r.status === 200 ? (JSON.parse(r.body).results?.[0]?.identities || []).map((i) => ({ name: String(i.displayName || '').trim(), mail: String(i.mail || i.signInAddress || '').trim() })).filter((i) => i.name) : []
     // a token that may not look people up (it answers 401): the people who have tickets are read from the tickets instead, which the token may always do
     if (r.status !== 200) { const long = [...w].sort((x, y) => y.length - x.length)[0].replace(/'/g, "''"), q = await a.call('POST', '/_apis/wit/wiql?$top=60&api-version=5.0', { query: `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] CONTAINS '${long}' ORDER BY [System.ChangedDate] DESC` }), ids = q.status === 200 ? (JSON.parse(q.body).workItems || []).slice(0, 60).map((x) => x.id) : []
       if (ids.length) { const g = await a.call('GET', `/_apis/wit/workitems?ids=${ids.join(',')}&fields=System.AssignedTo&api-version=5.0`), seen = new Map(); for (const x of g.status === 200 ? JSON.parse(g.body).value || [] : []) { const u = x.fields?.['System.AssignedTo']; if (u?.displayName) seen.set(String(u.uniqueName || u.displayName).toLowerCase(), { name: String(u.displayName).trim(), mail: String(u.uniqueName || '').trim() }) } found = [...seen.values()] }
-      if (!found.length) return { name: said, value: said } }
+    }
+    return { found, sure: r.status === 200 }
+}
+/** The person a name means, as TFS knows them. Azure is asked for people with that name; one clear match is used, several are asked about, and with no answer the name goes to TFS as it was said. */
+async function tfsWho(a, name) {
+  const said = String(name || '').trim().slice(0, 160), w = words(said.slice(0, 80)); if (!w.length) return { error: 'Who should it be assigned to?' }
+  if (/^[^<>]{2,80} <[^<>\s]+@[^<>\s]+>$/.test(said)) return { name: said.replace(/ <.*/, ''), value: said } // picked from the list TFS gave
+  try {
+    const { found, sure } = await tfsPeople(a, said, w); if (!sure && !found.length) return { name: said, value: said }
     const fits = (i) => { const n = words(i.name); return w.every((x) => n.some((y) => y === x || (x.length > 3 && y.length > 3 && (y.startsWith(x) || x.startsWith(y))))) }, hit = found.filter(fits), exact = hit.filter((i) => words(i.name).join(' ') === w.join(' ')), pick = exact.length === 1 ? exact : hit
     if (pick.length === 1) return { name: pick[0].name, value: pick[0].mail ? `${pick[0].name} <${pick[0].mail}>` : pick[0].name }
     if (pick.length > 1) return { error: `More than one person fits "${said}": ${pick.slice(0, 5).map((i) => i.name).join(', ')}. Say the full name.` }
@@ -95,8 +101,9 @@ const sameWord = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '')
  *  `ch`: { assign, state, title, description, append, comment, priority, fixVersion, tags, parent }. Only what is filled is touched. */
 /** The full path of a sprint or an area said by its name, as TFS needs it. */
 async function tfsNode(a, kind, name) {
-  const want = sameWord(name), r = await a.call('GET', `/_apis/wit/classificationnodes/${kind}?$depth=8&api-version=5.0`).catch(() => null); if (r?.status !== 200) return { value: String(name) }
+  const sameWord = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9.]/g, ''), want = sameWord(name), r = await a.call('GET', `/_apis/wit/classificationnodes/${kind}?$depth=8&api-version=5.0`).catch(() => null); if (r?.status !== 200) return { value: String(name) }
   const all = [], walk = (n, p) => { const here = p ? p + '\\' + n.name : n.name; all.push({ name: n.name, path: here }); for (const c of n.children || []) walk(c, here) }; walk(JSON.parse(r.body), '')
+  const whole = all.find((n) => n.path === String(name)); if (whole) return { value: whole.path }
   const hit = all.filter((n) => sameWord(n.path) === want || sameWord(n.name) === want), near = hit.length ? hit : all.filter((n) => want.length > 2 && sameWord(n.name).includes(want))
   return near.length === 1 ? { value: near[0].path } : near.length > 1 ? { error: `More than one ${kind === 'iterations' ? 'sprint' : 'area'} fits "${String(name).slice(0, 40)}": ${near.slice(0, 6).map((n) => n.path).join(', ')}.` } : { error: `There is no ${kind === 'iterations' ? 'sprint' : 'area'} called "${String(name).slice(0, 40)}". There are: ${all.slice(-12).map((n) => n.name).join(', ')}.` }
 }
@@ -187,7 +194,28 @@ export async function tfsFind(q) {
   } catch (e) { return { ok: false, error: 'TFS not reachable: ' + (e.code || e.message) } }
 }
 /** Every /api/tfs/... request. All of them only read. */
+/** What was on a ticket before the last change made from its page, so that change can be put back. Kept while the service runs. */
+const BACK = new Map(), CAN = { assign: 160, state: 60, title: 250, priority: 1, fixVersion: 20, sprint: 300, comment: 4000 }
+const STATES = new Map()
 export async function tfsRoute(req, res, pth, send) {
+  if (req.method === 'POST' && pth === '/api/tfs/edit') { // the ticket page: one change, made at once, as you
+    if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+    let b = ''; for await (const c of req) { b += c; if (b.length > 20000) return send(res, 413, { error: 'too much' }) } let j; try { j = JSON.parse(b) } catch { return send(res, 400, { error: 'not readable' }) }
+    const id = String(j?.id || ''); if (!/^\d{1,7}$/.test(id)) return send(res, 400, { error: 'bad id' })
+    if (j.undo) { const back = BACK.get(id); if (!back) return send(res, 200, { ok: false, error: 'There is nothing to put back on this ticket.' }); const r = await tfsEdit(id, back, false, true); if (r.ok) BACK.delete(id); return send(res, 200, { ok: r.ok, error: r.error, did: r.did }) }
+    const ch = {}; for (const [k, n] of Object.entries(CAN)) if (typeof j.ch?.[k] === 'string' && j.ch[k].trim()) ch[k] = j.ch[k].trim().slice(0, n); if (!Object.keys(ch).length) return send(res, 200, { ok: false, error: 'Nothing to change.' })
+    const r = await tfsEdit(id, ch, false), undo = r.ok && Object.keys(r.before || {}).length > 0; if (undo) BACK.set(id, r.before); return send(res, 200, { ok: r.ok, error: r.error, did: r.did, state: r.state, undo })
+  }
+  if (req.method === 'GET' && pth === '/api/tfs/choices') { // what a ticket of this kind can be set to
+    const a = await tfsApi(); if (a.error) return send(res, 200, { ok: false, states: [], sprints: [], error: a.error }); const type = String(new URL(req.url, 'http://x').searchParams.get('type') || '').slice(0, 60), hit = STATES.get(type); if (hit && Date.now() - hit.at < 600000) return send(res, 200, hit.v)
+    const [st, it] = await Promise.all([a.call('GET', `/_apis/wit/workitemtypes/${encodeURIComponent(type)}/states?api-version=5.0-preview.1`).catch(() => null), a.call('GET', '/_apis/wit/classificationnodes/iterations?$depth=8&api-version=5.0').catch(() => null)])
+    let states = [], sprints = []; try { states = JSON.parse(st.body).value.map((x) => String(x.name)) } catch {} try { const walk = (n, p) => { const here = p ? p + '\\' + n.name : n.name; if (p) sprints.push({ name: n.name, path: here, from: n.attributes?.startDate || '', to: n.attributes?.finishDate || '' }); for (const c of n.children || []) walk(c, here) }; walk(JSON.parse(it.body), '') } catch {}
+    const v = { ok: states.length > 0, states, sprints: sprints.slice(-200), ...(states.length ? {} : { error: 'TFS did not say which states this ticket can have.' }) }; if (v.ok) STATES.set(type, { at: Date.now(), v }); return send(res, 200, v)
+  }
+  if (req.method === 'GET' && pth === '/api/tfs/people') {
+    const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().slice(0, 60); if (!/^[\p{L}][\p{L} .'-]{1,}$/u.test(q)) return send(res, 200, { ok: true, people: [] }); const a = await tfsApi(); if (a.error) return send(res, 200, { ok: false, people: [], error: a.error })
+    try { const { found } = await tfsPeople(a, q, words(q)); return send(res, 200, { ok: true, people: found.slice(0, 12) }) } catch (e) { return send(res, 200, { ok: false, people: [], error: 'TFS not reachable: ' + (e.code || e.message) }) }
+  }
   if (req.method === 'GET' && (pth === '/api/tfs/mine' || pth === '/api/tfs/of' || pth === '/api/tfs/similar' || pth === '/api/tfs/version' || pth === '/api/tfs/item')) {
     // Read-only TFS queries (WIQL): the work items assigned to you, and older tickets that look like one (who handled them). Nothing is written.
     const api = await tfsApi(); if (api.error) return send(res, 200, { ok: false, configured: api.configured, items: [], error: api.error })

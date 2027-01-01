@@ -23,13 +23,14 @@ import { briefDo, briefInit, teamsLevel } from './brief.mjs'
 import { triage, triageInit } from './teams-triage.mjs'
 import { KINDS, alertOk, alertRules, alertSet } from './alert-rules.mjs'
 import { worksAbout, worksDo, worksInit, worksState } from './works/index.mjs'
+import { roster } from './roster.mjs'
 import { tfsDrop, tfsEdit, tfsFind, tfsInit, tfsKinds, tfsNew, tfsRead, tfsRoute } from './tfs.mjs'
 import { azCheck, azDirect, azDirectDetail, azInit } from './azdirect.mjs'
 import { ownReview, reviewBrief, reviewDetail, reviewInit, reviewLoad, reviewSize, reviewTick } from './review.mjs'
 import { manageInit, prManage } from './prmanage.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { statfs, readFile, stat, writeFile, readdir, open, mkdir } from 'node:fs/promises'
+import { statfs, readFile, stat, writeFile, readdir, open, mkdir, rename } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -1059,12 +1060,14 @@ http.createServer(async (req, res) => {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { ok: false, error: 'missing header' }); if (req.method === 'GET') return send(res, 200, await briefDo())
       let body = ''; for await (const c of req) { body += c; if (body.length > 2000) break } let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, why: 'bad json' }) } return send(res, 200, await briefDo(j))
     }
+    if (pth === '/api/roster' && req.method === 'GET') return send(res, 200, isOn('azure') ? await roster(new URL(req.url, 'http://x').searchParams.has('now')) : { ok: false, at: 0, teams: [] }) // everyone in the Azure teams
     // the alert settings: your team, the repositories whose pull requests ring, and a switch for every kind of alert
     if (pth === '/api/alerts') {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { ok: false, error: 'missing header' })
       if (req.method === 'POST') { let body = ''; for await (const c of req) { body += c; if (body.length > 60000) break } let b; try { b = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, error: 'bad json' }) } const r = alertSet(b); return send(res, r.ok ? 200 : 500, r) }
       const a = azCache.data?.ok ? azCache.data : null, prs = a?.prs || [], count = (xs) => { const m = new Map(); for (const x of xs) if (x) m.set(x, (m.get(x) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1]).map(([name, n]) => ({ name, n })) }
-      return send(res, 200, { ok: true, ...alertRules(), kinds: KINDS, me: a?.me || profile().name || '', known: { repos: count(prs.map((p) => p.repo)), people: count(prs.flatMap((p) => [p.author, ...(p.reviewers || []).map((r) => r.name)])).filter((p) => p.name !== a?.me).slice(0, 300) } })
+      const ro = isOn('azure') ? await roster() : { teams: [] }, onPr = count(prs.flatMap((p) => [p.author, ...(p.reviewers || []).map((r) => r.name)])), had = new Set(onPr.map((p) => p.name.toLowerCase())), rest = [...new Set(ro.teams.flatMap((t) => t.people.map((p) => p.name)))].filter((n) => !had.has(n.toLowerCase())).sort().map((name) => ({ name, n: 0 }))
+      return send(res, 200, { ok: true, ...alertRules(), kinds: KINDS, me: a?.me || profile().name || '', known: { repos: count(prs.map((p) => p.repo)), people: [...onPr, ...rest].filter((p) => p.name !== a?.me && !/^\[/.test(p.name)).slice(0, 600), teams: ro.teams.map((t) => ({ name: t.name, people: t.people.map((p) => p.name).filter((n) => n !== a?.me) })).filter((t) => t.people.length) } })
     }
     if (pth === '/api/notify' && req.method === 'GET') {
       const u = new URL(req.url, 'http://127.0.0.1'), since = Number(u.searchParams.get('since')) || 0, st = await noteLoad()
@@ -1088,6 +1091,17 @@ http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, how: 'ai', goal: String(out.goal || '').slice(0, 300), items })
       }
       return send(res, 200, { ok: false, error: 'The assistant did not answer (' + (o.err || 'no output').slice(0, 160) + ').' })
+    }
+    if (pth === '/api/kept') { // notes, ideas and reminders: a copy of what the Cortex window holds. Nothing leaves this machine
+      const f = CDIR + '/kept.json'
+      if (req.method === 'GET') { try { return send(res, 200, JSON.parse(await readFile(f, 'utf8'))) } catch { return send(res, 200, { notes: [], rem: [] }) } }
+      if (req.method === 'POST') {
+        if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+        let body = ''; for await (const c of req) { body += c; if (body.length > 2e6) return send(res, 413, { error: 'too much' }) }
+        let j; try { j = JSON.parse(body) } catch { return send(res, 400, { error: 'not readable' }) } if (!Array.isArray(j?.notes) || !Array.isArray(j?.rem)) return send(res, 400, { error: 'notes and rem are lists' })
+        // written beside it and then moved into place: a stop half way never leaves a broken file
+        await mkdir(CDIR, { recursive: true }); await writeFile(f + '.new', JSON.stringify({ notes: j.notes, rem: j.rem }, null, 1), { mode: 0o600 }); await rename(f + '.new', f); return send(res, 200, { ok: true })
+      }
     }
     if (pth === '/api/day') {
       // My Day: the plan, time entries and close-out for one date, kept as a plain file under ~/.cortex/day. Nothing leaves this machine.
