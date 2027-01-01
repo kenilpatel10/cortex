@@ -47,8 +47,7 @@ export function mountCast(root: HTMLElement): ViewInstance {
   const el = h('div', 'cast'); root.appendChild(el)
   el.innerHTML = `<div class="cbig" aria-hidden="true"></div><canvas class="ccv" aria-label="The team, one person at a time"></canvas>
     <div class="cinfo"></div><aside class="clist" aria-label="Connected work"></aside>
-    <button class="carr l" data-step="-1" aria-label="Previous person">${li('chevron', 18).replace('<svg ', '<svg style="transform:rotate(180deg)" ')}</button><button class="carr r" data-step="1" aria-label="Next person">${li('chevron', 18)}</button>
-    <div class="cthumbs" role="tablist" aria-label="People"></div><p class="chint">Double-click a person to open their laptop · drag to spin · scroll or ← → to switch</p>`
+    <div class="crow"><button class="carr l" data-step="-1" aria-label="Previous person">${li('chevron', 18).replace('<svg ', '<svg style="transform:rotate(180deg)" ')}</button><div class="cthumbs" role="tablist" aria-label="People"></div><button class="carr r" data-step="1" aria-label="Next person">${li('chevron', 18)}</button></div><p class="chint">Double-click a person to open their laptop · drag to spin · scroll or ← → to switch</p>`
   const cv = el.querySelector<HTMLCanvasElement>('.ccv')!, big = el.querySelector<HTMLElement>('.cbig')!, info = el.querySelector<HTMLElement>('.cinfo')!, list = el.querySelector<HTMLElement>('.clist')!, thumbs = el.querySelector<HTMLElement>('.cthumbs')!
 
   const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, powerPreference: 'high-performance' })
@@ -78,6 +77,9 @@ export function mountCast(root: HTMLElement): ViewInstance {
   let locked = false, soloId = '', homeZ = 9.6, figs: Fig[] = [], sig = '', sel = 0, selF = 0, chips: Chip[] = [], sprites: THREE.Sprite[] = [], spin = 0, gone = false, raf = 0, wheelAt = 0
   const ray = new THREE.Raycaster(), mouse = new THREE.Vector2()
 
+  /** The row of faces follows the person on stage, also when the window changes size. */
+  const follow = () => { const b = thumbs.children[sel] as HTMLElement | undefined; if (b) thumbs.scrollLeft += b.getBoundingClientRect().left + b.offsetWidth / 2 - thumbs.getBoundingClientRect().left - thumbs.clientWidth / 2 }
+  new ResizeObserver(() => follow()).observe(thumbs)
   const drawThumbs = (o: OrgSnapshot) => { patch(thumbs, o.members.map((m, i) => `<button role="tab" data-i="${i}" title="${esc(m.name)}" aria-label="${esc(m.name)}">${avatar(m.name, 34, m.presence)}</button>`).join('')) }
   const build = (o: OrgSnapshot) => {
     figs.forEach((f) => stage.remove(f.g)); figs = []
@@ -133,6 +135,7 @@ export function mountCast(root: HTMLElement): ViewInstance {
     if (tab === 'cad') { patch(list, tabs + cadHtml(m, cu, cs)); void loadCad(m) }
     else patch(list, tabs + (chips.length ? grp('Pull requests', chips.filter((c) => c.kind === 'pr' && c.why === 'Wrote')) + grp('Reviews waiting on them', chips.filter((c) => c.why === 'Review owed')) + grp('Work items', chips.filter((c) => c.kind === 'item')) : '<p class="cz">Nothing connected right now.</p>'))
     thumbs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-selected', String(i === sel)))
+    follow()
   }
   const go = (i: number, instant = false) => {
     if (!figs.length || (locked && !instant)) return; const n = figs.length; i = ((i % n) + n) % n; let d = i - (selF % n); d = ((d % n) + n) % n; if (d > n / 2) d -= n
