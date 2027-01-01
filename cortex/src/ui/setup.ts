@@ -3,7 +3,8 @@ import { store } from '../core/store'
 import { pullAlerts, saveAlerts, type Alerts } from '../core/myteam'
 import { esc as escText, h } from './dom'
 import { li } from './lucide'
-import { FIND, PREF_TABS, alertsHere, prefBody, prefChange, prefClick, pullDesk } from './prefs'
+import { FIND, LIVE_TABS, PREF_TABS, alertsHere, prefBody, prefChange, prefClick, prefDrawn, prefPicture, prefSort, prefState, pullDesk } from './prefs'
+import { patch } from './patch'
 import { setModules } from '../core/triage'
 import { postJson } from '../core/http'
 import { onLine } from '../core/events'
@@ -44,7 +45,7 @@ export function mountSetup(app: HTMLElement): void {
     const r = rrEdit ?? rr.rules, tick = (k: keyof Rules, t: string, sub = '') => `<label class="sck"><input type="checkbox" data-rr="${k}"${r[k] ? ' checked' : ''}${rr!.hub ? ' disabled' : ''}><span>${t}${sub ? `<small>${sub}</small>` : ''}</span></label>`, hrs = (k: 'from' | 'until', lo: number, hi: number) => `<select data-rr="${k}">${Array.from({ length: hi - lo + 1 }, (_, i) => i + lo).map((n) => `<option value="${n}"${r[k] === n ? ' selected' : ''}>${String(n).padStart(2, '0')}:00</option>`).join('')}</select>`
     return `<h4 class="sh4">Automatic reviews</h4><p class="slead">Reviews that Cortex starts by itself, checked each time the pull requests are read. One at a time, inside the hours and the daily limit below. Nothing is ever posted to Azure by these: you still choose and press Post.</p>
       ${rr.hub ? '<p class="snote">A review hub is switched on, so automatic reviews are set on the hub\'s own Settings page. Switch the hub off in Connections to use these.</p>' : ''}
-      ${tick('on', 'Review new pull requests', 'Every open pull request that has no review yet')}
+      ${tick('on', 'Review new pull requests', 'It starts as soon as this is on, one at a time, by the rules below. It uses your Claude plan')}
       <label class="sf"><span>Kind of review</span><select data-rr="type"><option value="quick"${r.type === 'quick' ? ' selected' : ''}>Quick: blockers and major problems only</option><option value="full"${r.type === 'full' ? ' selected' : ''}>Full review</option></select></label>
       ${tick('backlog', 'Include pull requests that are already open', 'Off: only those opened after you switch this on')}
       ${tick('recheck', 'Check again when the author pushes', 'Only while the last review still has open findings')}
@@ -53,18 +54,18 @@ export function mountSetup(app: HTMLElement): void {
       <small class="shelp">${rr.today} of ${r.perDay} started today. “Skip over” 0 means no limit; a size is known once Cortex has read the change.</small>
       ${tick('weekdays', 'Weekdays only')}${tick('skipBackports', 'Skip pull requests into a release branch', 'Those whose target starts with release/ or releases/')}
       ${rr.repos?.length ? `<label class="sf"><span>Only in these repositories</span><div class="rrrepos">${rr.repos.map((n) => `<label class="sck sm"><input type="checkbox" data-rrrepo="${esc(n)}"${r.repos.includes(n) ? ' checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div><small>None ticked means all of them.</small></label>` : ''}
-      <div class="sa"><button class="act pri" data-saverr ${rrEdit && !rrBusy && !rr.hub ? '' : 'disabled'}>${rrBusy ? 'Saving…' : 'Save automatic reviews'}</button>${rrNote ? `<em class="sp">${esc(rrNote)}</em>` : ''}</div>
+${rrNote && rrNote !== 'Saved' ? `<p class="serr">${esc(rrNote)}</p>` : ''}
       ${rr.recent.length ? `<h4 class="sh4">Recent automatic reviews</h4><ul class="rrl">${rr.recent.map((x) => `<li><b>#${x.pr}</b><span>${esc(x.title)}</span><em>${esc(x.status === 'done' ? x.verdict || 'done' : x.status)} · ${esc(x.mode)}${x.at ? ' · ' + ago(x.at, Date.now()) : ''}</em></li>`).join('')}</ul>` : ''}
       <h4 class="sh4">Learned from dropped findings</h4><p class="slead">A finding you drop is told to the next reviews in that repository (the newest 30), so the same false alarm is not raised again. Give a reason when you drop to make it stick. Forget one you dropped by mistake.</p>
       ${tick('learn', 'Tell reviews about the findings I dropped')}
       ${rr.drops.length ? `<ul class="rrl">${rr.drops.map((x) => `<li><b class="sev ${esc(x.sev.toLowerCase())}">${esc(x.sev[0] + x.sev.slice(1).toLowerCase())}</b><span>${esc(x.title)}<small>#${x.pr} · ${esc(x.file)}${x.why ? ' · ' + esc(x.why) : ''}</small></span><button class="act" data-rrforget="${x.rid}:${esc(x.fid)}"${rrBusy ? ' disabled' : ''}>Forget</button></li>`).join('')}</ul>` : '<p class="sempty">Nothing dropped yet.</p>'}`
   }
   let capId = '', capMsg = '' // the connection being connected through the browser, and what to tell the user while we wait for its sign-in
-  const TABS = [['look', 'Appearance', 'sparkles'], ['bars', 'Notch and navigation', 'full'], ['desk', 'Desktop and voice', 'mic'], ['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews and voice', 'search-check'], ['brain', 'Assistant', 'zap'], ['alerts', 'Alerts and my team', 'bell'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
+  const TABS = [['start', 'Start here', 'wand'], ['look', 'Appearance', 'sparkles'], ['notch', 'Notch', 'min'], ['nav', 'Navigation', 'grid'], ['desk', 'Desktop and voice', 'mic'], ['you', 'You', 'user'], ['conn', 'Connections', 'link'], ['repos', 'Projects', 'folder'], ['areas', 'Team areas', 'users'], ['ai', 'Reviews', 'search-check'], ['brain', 'Assistant', 'zap'], ['alerts', 'Alerts and my team', 'bell'], ['phone', 'Phone', 'link'], ['pc', 'This computer', 'term']] as const
   let ai: Ai | null = null // what you changed on the Reviews and voice tab and did not save yet
   // First run walks these steps in order, one at a time, with Back/Next; team areas are left for later. Once setup is finished the five tabs above are shown instead.
   /** The sections, by what they are about. */
-  const GROUPS: [string, string[]][] = [['Look and feel', ['look', 'bars', 'desk']], ['Your work', ['you', 'conn', 'repos', 'areas']], ['Cortex', ['ai', 'brain', 'alerts']], ['Devices', ['phone', 'pc']]]
+  const GROUPS: [string, string[]][] = [['', ['start']], ['Look and feel', ['look', 'notch', 'nav', 'desk']], ['Your work', ['you', 'conn', 'repos', 'areas']], ['Cortex', ['ai', 'brain', 'alerts']], ['Devices', ['phone', 'pc']]]
   let find = ''
   const WIZ = ['you', 'conn', 'repos', 'pc', 'finish'] as const
   const WIZ_META: Record<string, string> = { you: 'You', conn: 'Connect', repos: 'Projects', pc: 'This computer', finish: 'All set' }
@@ -72,6 +73,18 @@ export function mountSetup(app: HTMLElement): void {
   const wizard = () => !!st && !st.done
   const stepAt = () => Math.max(0, (WIZ as readonly string[]).indexOf(tab))
 
+  /** For the first page: each section, what it is for, and how it stands now. A '!' first means it needs you. */
+  const cards = (): [string, string, string, string, string][] => {
+    const WHAT: Record<string, string> = { look: 'Theme, accent colour and motion', notch: 'The bar at the top: which tools, in which order', nav: 'Side bar, round menu, and your screens', desk: 'Ask from any app, wallpaper, talking', you: 'Your name and team', conn: 'Azure DevOps, tickets, Teams and the rest', repos: 'The folders of your code', areas: 'Who owns what, to suggest an owner for a ticket', ai: 'Which model reviews, and reviews that start by themselves', brain: 'Morning brief, and what it remembers', alerts: 'What may ring, and for whom', phone: 'Use Cortex from your phone', pc: 'Is everything running' }
+    const now = (id: string): string => { const s = st; if (PREF_TABS.includes(id)) return prefState(id); if (!s) return ''
+      if (id === 'you') return s.profile.name; if (id === 'conn') { const bad = s.conns.filter((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)).length; return checking ? 'Checking…' : bad ? `!${bad} need${bad === 1 ? 's' : ''} attention` : `${s.conns.filter((c) => c.ok).length} connected` }
+      if (id === 'repos') { const bad = s.repos.filter((r) => !r.ok).length; return bad ? `!${bad} not found` : `${s.repos.length} ${s.repos.length === 1 ? 'folder' : 'folders'}` } if (id === 'areas') return s.areas.length ? `${s.areas.length} ${s.areas.length === 1 ? 'area' : 'areas'}` : 'Optional'; if (id === 'pc') { const n = (s.tools ?? []).filter((t) => !t.ok && !t.optional).length; return n ? `!${n} missing` : s.tools ? 'All there' : '' }
+      return '' }
+    return TABS.filter((t) => t[0] !== 'start').map(([id, n, ic]) => [id, ic, n, WHAT[id] ?? '', esc(now(id))])
+  }
+  // groups that are folded to one line until you open them
+  const folds = new Set<string>()
+  const fold = (id: string, name: string, sub: string, inner: string) => `<div class="fo${folds.has(id) ? ' open' : ''}"><button class="foh" data-fold="${id}" aria-expanded="${folds.has(id)}">${li('chevron', 15)}<b>${name}</b><small>${sub}</small></button>${folds.has(id) ? `<div class="fob">${inner}</div>` : ''}</div>`
   const pill = (c: Conn) => {
     if (c.sw && !c.on) return '<em class="sp soff">Off</em>'
     const need = c.fields.length > 0 && !c.fields.some((f) => f.has || f.value)
@@ -141,19 +154,22 @@ export function mountSetup(app: HTMLElement): void {
     if (!al) return `<h3>Alerts and my team</h3>${pload('Reading the settings…', 'sm')}`
     const a = al, groups = [...new Set(a.kinds.map((k) => k.group))], more = a.known.people.filter((p) => !a.team.some((t) => t.toLowerCase() === p.name.toLowerCase())), names = [...new Set([...more.map((p) => p.name), ...(store.get('org')?.members ?? []).map((m) => m.name)])].filter((n) => n !== a.me && !a.team.includes(n)).sort()
     const repos = [...a.known.repos, ...a.repos.filter((r) => !a.known.repos.some((k) => k.name === r)).map((name) => ({ name, n: 0 }))]
-    return `<h3>Alerts and my team</h3><p class="slead">Say once who your team is and what should reach you. This decides what rings on this computer, at the notch and on your phone. It hides nothing: every screen still shows everyone and every pull request.</p>
+    const FYI = ['reviewer.added', 'lead.started', 'aos.stage', 'aos.done'], all = a.kinds.map((k) => k.id), same = (x: string[]) => all.filter((k) => a.off.includes(k)).sort().join() === all.filter((k) => x.includes(k)).sort().join(), lv = same([]) ? 'all' : same(FYI) ? 'need' : same(all) ? 'none' : ''
+    return `<h3>Alerts and my team</h3><p class="slead">What may ring on this computer, at the notch and on your phone. Nothing is hidden by this: every screen still shows everything.</p>
+      <h4 class="sh4">How much reaches you</h4><div class="lvs" role="radiogroup" aria-label="How much reaches you">${([['all', 'Everything', 'Also news: a review started, a task moved on'], ['need', 'What needs me', 'Only when you have to look, answer or decide'], ['none', 'Nothing', 'Silent. The bell still lists reminders']] as const).map(([v, n, t]) => `<button class="lv" role="radio" aria-checked="${lv === v}" data-allevel="${v}"><b>${n}</b><small>${t}</small></button>`).join('')}</div>${lv ? '' : '<p class="shelp">You chose the kinds yourself, further down.</p>'}
       <h4 class="phh">My team</h4><p class="shelp" style="margin:0 0 8px">These people come first on People, Team Day and the other screens, and Team Day gets a “My team” filter.</p>
       <div class="alchips">${a.team.length ? a.team.map((t) => `<span class="alchip">${esc(t)}<button data-alrm="${esc(t)}" aria-label="Remove ${esc(t)}">×</button></span>`).join('') : '<span class="shelp">Nobody yet.</span>'}</div>
       <div class="aladd"><input type="text" data-aladd list="al-people" placeholder="Add a person: type a name" autocomplete="off"><datalist id="al-people">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist><button class="act" data-aladdgo>Add</button></div>
       <label class="sck"><input type="checkbox" data-alteam ${a.teamOnly ? 'checked' : ''} ${a.team.length ? '' : 'disabled'}><span>Alerts about people: only my team<small class="shelp">A pull request to review, a push after your review or a direct Teams message rings only when it is from someone on your team. Your own pull requests, your tickets and urgent Teams messages always ring.</small></span></label>
       <h4 class="phh">Pull request alerts</h4><p class="shelp" style="margin:0 0 8px">${a.repos.length ? `Only pull requests in ${a.repos.length === 1 ? 'this repository' : 'these ' + a.repos.length + ' repositories'} ring. The Reviews screen still lists all of them.` : 'Pull requests in every repository ring. Pick one or more to hear only about those.'}</p>
       <div class="alchips">${repos.length ? repos.map((r) => `<button class="alrepo" data-alrepo="${esc(r.name)}" aria-pressed="${a.repos.includes(r.name)}">${esc(r.name)}${r.n ? `<small>${r.n}</small>` : ''}</button>`).join('') : '<span class="shelp">No repository is known yet. Connect Azure DevOps first.</span>'}</div>
-      <h4 class="phh">Which alerts you get</h4><div class="algroups">${groups.map((g) => `<div><b>${esc(g)}</b>${a.kinds.filter((k) => k.group === g).map((k) => `<label class="sck"><input type="checkbox" data-alkind="${esc(k.id)}" ${a.off.includes(k.id) ? '' : 'checked'}><span>${esc(k.name)}</span></label>`).join('')}</div>`).join('')}</div>
+      <h4 class="sh4">Each kind of alert</h4>${groups.map((g) => { const l = a.kinds.filter((k) => k.group === g), n = l.filter((k) => !a.off.includes(k.id)).length; return fold('al' + g, esc(g), n === l.length ? 'all on' : n ? `${n} of ${l.length} on` : 'off', l.map((k) => `<label class="sck"><input type="checkbox" data-alkind="${esc(k.id)}" ${a.off.includes(k.id) ? '' : 'checked'}><span>${esc(k.name)}</span></label>`).join('')) }).join('')}
       ${alNote ? `<div class="sa"><span class="${al.ok ? 'sok' : 'serr'}">${esc(alNote)}</span></div>` : ''}`
   }
   const alAdd = () => { const i = box.querySelector<HTMLInputElement>('[data-aladd]'), v = i?.value.trim(); if (v && al && !al.team.some((t) => t.toLowerCase() === v.toLowerCase())) void alSave({ team: [...al.team, v] }) }
   box.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-alrm],[data-alrepo],[data-aladdgo]'); if (!b || !al) return
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-alrm],[data-alrepo],[data-aladdgo],[data-allevel]'); if (!b || !al) return
+    if (b.dataset.allevel) { const ids = al.kinds.map((k) => k.id), keep = al.off.filter((x) => !ids.includes(x)); void alSave({ off: [...keep, ...(b.dataset.allevel === 'all' ? [] : b.dataset.allevel === 'none' ? ids : ids.filter((x) => ['reviewer.added', 'lead.started', 'aos.stage', 'aos.done'].includes(x)))] }); return }
     if (b.dataset.alrm !== undefined) void alSave({ team: al.team.filter((t) => t !== b.dataset.alrm) }); else if (b.dataset.alrepo !== undefined) { const r = b.dataset.alrepo; void alSave({ repos: al.repos.includes(r) ? al.repos.filter((x) => x !== r) : [...al.repos, r] }) } else alAdd()
   })
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('[data-aladd]')) { e.preventDefault(); alAdd() } })
@@ -190,12 +206,12 @@ export function mountSetup(app: HTMLElement): void {
   }
   const body = () => {
     if (find.trim() && !wizard()) { const w = find.toLowerCase().split(/\s+/).filter(Boolean), l = FIND.filter(([n, k]) => w.every((x) => (n + ' ' + k).toLowerCase().includes(x))), nm = (id: string) => TABS.find((t) => t[0] === id)?.[1] ?? ''; return `<h3>Search</h3><p class="slead">${l.length ? `${l.length} ${l.length === 1 ? 'place' : 'places'} for “${esc(find.trim())}”` : `Nothing is called “${esc(find.trim())}”.`}</p><div class="cfl">${l.map(([n, , t]) => `<button class="cfr cfgo" data-goto="${t}" data-to="${esc(n)}"><span><b>${esc(n)}</b><small>${esc(nm(t))}</small></span>${li('chevron', 15)}</button>`).join('')}</div>` }
-    if (PREF_TABS.includes(tab) && !wizard()) return prefBody(tab)
+    if (PREF_TABS.includes(tab) && !wizard()) return prefBody(tab, tab === 'start' ? cards() : []) + (tab === 'desk' && st ? `<label class="sf"><span>Names to get right when you speak</span><textarea data-ainames rows="6" spellcheck="false" placeholder="One per line, for example:&#10;ServiceNow&#10;CMDB">${esc((ai ?? st.ai)?.names ?? '')}</textarea><small>Products, projects and people. A word that sounds like one of these becomes it (“cmdv” becomes CMDB). Saved when you click outside the box.</small></label>` : '')
     if (!st) return `<div class="sload">${down ? `<p class="serr">Cortex cannot reach its helper program on this computer. Close Cortex and open it again.</p><button class="act" data-check>Try again</button>` : pload('Reading your setup…', 'lg', { fill: true })}</div>`
     if (tab === 'you') return `<h3>${st.done ? 'You' : 'Welcome to Cortex'}</h3><p class="slead">${st.done ? 'Cortex uses this when it writes for you and when it talks to you.' : 'Cortex shows your team’s pull requests, tickets, day plans and Claude terminals in one place. Follow the steps on the left — everything you enter stays on this computer.'}</p>
       <label class="sf"><span>Your name</span><input data-p="name" autocomplete="off" placeholder="As your team writes it, for example Asha Rao" value="${esc(st.profile.name)}"></label>
       <label class="sf"><span>Company or team</span><input data-p="org" autocomplete="off" placeholder="For example Acme Engineering" value="${esc(st.profile.org)}"></label>
-      ${st.done ? `<div class="sa"><button class="act pri" data-prof>${busy === 'prof' ? 'Saving…' : 'Save'}</button></div>` : ''}${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
+      ${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
     if (tab === 'finish') return finishBody()
     if (tab === 'conn') {
       const live = st.conns.filter((c) => c.ok === true).length
@@ -215,14 +231,12 @@ export function mountSetup(app: HTMLElement): void {
       <div class="sa"><button class="act" data-adda>${li('plus', 14)} Add an area</button><button class="act pri" data-savea ${dirtyAreas ? '' : 'disabled'}>${busy === 'areas' ? 'Saving…' : 'Save'}</button></div>${bad ? `<p class="serr">${esc(bad)}</p>` : ''}`
     if (tab === 'phone') return phView()
     if (tab === 'brain') return asView()
-    if (tab === 'alerts') return alView() + alertsHere()
+    if (tab === 'alerts') return alView() + alertsHere(fold)
     if (tab === 'ai') {
       const a = ai ?? st.ai ?? { review: 'opus', quick: 'sonnet', names: '' }, pick = (k: 'review' | 'quick') => `<select data-ai="${k}">${[['opus', 'Opus: the most careful, slower'], ['sonnet', 'Sonnet: fast, good for most changes'], ['haiku', 'Haiku: the fastest, for a first look']].map(([v, t]) => `<option value="${v}"${a[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
-      return `<h3>Reviews and voice</h3><p class="slead">How Cortex reviews pull requests, and the names it should get right when you speak. Reviews are done by Claude on this computer with your Azure DevOps token; nothing is posted until you choose what and press Post.</p>
+      return `<h3>Reviews</h3><p class="slead">How Cortex reviews pull requests. Claude does it on this computer, and nothing is posted until you choose what and press Post.</p>
         <label class="sf"><span>A full review is done by</span>${pick('review')}<small>Used for “Review this pull request” and for a recheck.</small></label>
-        <label class="sf"><span>A quick review is done by</span>${pick('quick')}<small>Blockers and major problems only.</small></label>
-        <label class="sf"><span>Names to get right when you speak</span><textarea data-ainames rows="7" spellcheck="false" placeholder="One per line, for example:&#10;ServiceNow&#10;CMDB">${esc(a.names)}</textarea><small>Products, projects and people whose names the speech engine gets wrong. A word that sounds like one of these becomes it (“cmdv” becomes CMDB).</small></label>
-        <div class="sa"><button class="act pri" data-saveai ${ai ? '' : 'disabled'}>${busy === 'ai' ? 'Saving…' : 'Save'}</button></div>${rrView()}`
+        <label class="sf"><span>A quick review is done by</span>${pick('quick')}<small>Blockers and major problems only.</small></label>${rrView()}`
     }
     const tool = (n: string) => st!.tools?.find((t) => t.name === n), limits: string[] = []
     if (st.tools && tool('Hivemind') && !tool('Hivemind')!.ok) limits.push('Terminals and Works are hidden')
@@ -250,23 +264,27 @@ export function mountSetup(app: HTMLElement): void {
   // and without this every such moment would empty the box you are typing in.
   const typed = new Map<string, string>()
   const selOf = (t: HTMLElement): string => { const d = t.dataset, c = t.closest<HTMLElement>('[data-c]')?.dataset.c; return d.f && c ? `[data-c="${c}"] [data-f="${d.f}"]` : d.p ? `[data-p="${d.p}"]` : d.newrepo !== undefined ? '[data-newrepo]' : d.newroot !== undefined ? '[data-newroot]' : d.work !== undefined ? '[data-work]' : d.notes !== undefined ? '[data-notes]' : d.find !== undefined ? '[data-find]' : '' }
-  const draw = () => {
+  const draw = (fresh = false) => {
     const act = document.activeElement as HTMLInputElement | null, at = act && box.contains(act) && act.tagName === 'INPUT' ? selOf(act) : '', caret = at ? [act!.selectionStart, act!.selectionEnd] as const : null
     const i = stepAt(), last = i === WIZ.length - 1
     const nav = wizard()
       ? WIZ.map((id, n) => `<button role="tab" aria-selected="${tab === id}" data-tab="${id}" class="wstep${n < i ? ' wdone' : ''}${tab === id ? ' won' : ''}"><b>${n < i ? li('check', 13) : n + 1}</b><span>${WIZ_META[id]}</span></button>`).join('')
-      : GROUPS.map(([g, ids]) => `<h5>${g}</h5>` + TABS.filter((t) => ids.includes(t[0])).map(([id, name, ic]) => `<button role="tab" aria-selected="${tab === id && !find.trim()}" data-tab="${id}">${li(ic, 16)}<span>${name}</span>${id === 'conn' && st?.conns.some((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)) ? '<u></u>' : ''}</button>`).join('')).join('')
+      : GROUPS.map(([g, ids]) => (g ? `<h5>${g}</h5>` : '') + TABS.filter((t) => ids.includes(t[0])).map(([id, name, ic]) => `<button role="tab" aria-selected="${tab === id && !find.trim()}" data-tab="${id}">${li(ic, 16)}<span>${name}</span>${id === 'conn' && st?.conns.some((c) => c.ok === false && !c.idle && (!c.sw || c.on) && c.fields.some((f) => f.has || f.value)) ? '<u></u>' : ''}</button>`).join('')).join('')
     // In the wizard Back/Next stay put even when a restart is pending — the restart is offered on the last step instead, so a mid-setup change never traps the user.
     const foot = wizard()
       ? `<span class="sok">${note ? li('check', 14) + esc(note) : `Step ${i + 1} of ${WIZ.length} · kept on this computer only.`}</span>${i > 0 ? `<button class="act" data-back>Back</button>` : ''}${last ? `<button class="act pri" data-done>${busy === 'done' ? 'Finishing…' : 'Finish setup'}</button>` : `<button class="act pri" data-next>${tab === 'you' ? (busy === 'prof' ? 'Saving…' : 'Save and continue') : 'Next'} ${li('chevron', 14)}</button>`}`
       : restart
         ? `<span class="sre">${li('refresh', 14)} Some changes start working after Cortex restarts its helper.</span><button class="act pri" data-restart>${busy === 'restart' ? 'Restarting…' : 'Restart it now'}</button>`
         : note ? `<span class="sok">${li('check', 14)}${esc(note)}</span>` : ''
+    // sections made of buttons are changed in place: a switch slides, the pointer and the keyboard stay where they are
+    const inn = box.querySelector<HTMLElement>('.setb>.setin'), live = !wizard() && LIVE_TABS.includes(tab) && !find.trim()
+    if (live && !fresh && inn && box.querySelector<HTMLElement>('.setb')?.dataset.t === tab && !restart) { patch(inn, body()); prefDrawn(box); return }
     const was = box.querySelector<HTMLElement>('.setb'), y = was && was.dataset.t === tab + (find.trim() ? '?' : '') ? was.scrollTop : 0
     box.classList.toggle('setpg', !wizard()); box.innerHTML = `<div class="setc"><header>${wizard() ? '' : `<button class="setback" data-x>${li('chevron', 16)}Back to Cortex</button>`}<span>${li('settings', 17)}<b>${wizard() ? 'Setup' : 'Settings'}</b></span>${wizard() ? '' : `<label class="setfind">${li('search', 15)}<input type="search" data-find placeholder="Find a setting" aria-label="Find a setting" value="${esc(find)}" autocomplete="off"></label>`}<button class="pairx" data-x aria-label="Close">${li('x', 16)}</button></header>
       <nav role="tablist" aria-label="Sections">${nav}</nav>
-      <div class="setb" role="tabpanel" data-t="${tab + (find.trim() ? '?' : '')}"><div class="setin">${body()}</div></div>
+      <div class="setb" role="tabpanel" data-t="${tab + (find.trim() ? '?' : '')}"><div class="setin">${live ? '' : body()}</div></div>
       ${foot ? `<footer>${foot}</footer>` : ''}</div>`
+    if (live) { patch(box.querySelector('.setb>.setin')!, body()); prefDrawn(box) }
     { const n = box.querySelector<HTMLElement>('.setb'); if (n && y) n.scrollTop = y }
     for (const [sel, v] of typed) { const i = box.querySelector<HTMLInputElement>(sel); if (i) i.value = v }
     if (at) { const i = box.querySelector<HTMLInputElement>(at); if (i) { i.focus(); try { if (caret) i.setSelectionRange(caret[0], caret[1]) } catch { /* this kind of box has no caret to set */ } } }
@@ -306,10 +324,16 @@ export function mountSetup(app: HTMLElement): void {
     if (s.restart) restart = true
     take(s); note = done; typed.clear(); draw(); return true
   }
-  const show = async (to?: string) => { box.hidden = false; find = ''; void pullDesk().then(() => { if (!box.hidden && tab === 'desk') draw() }); if (to) tab = to; else if (tab === 'you') tab = 'look'; box.focus(); bad = ''; note = ''; sure = ''; draw(); if (take(await call())) { if (!st!.done && !(WIZ as readonly string[]).includes(tab)) tab = 'you'; draw(); void check() } else draw() }
+  const show = async (to?: string) => { box.hidden = false; ret.hidden = true; find = ''; void pullDesk().then(() => { if (!box.hidden && tab === 'desk') draw() }); if (to) tab = to; else if (tab === 'you') tab = 'start'; box.focus(); bad = ''; note = ''; sure = ''; draw(); if (take(await call())) { if (!st!.done && !(WIZ as readonly string[]).includes(tab)) tab = 'you'; draw(); void check() } else draw() }
   // a pending browser connect stops when Setup is closed
   const hide = () => { box.hidden = true; capId = ''; capMsg = ''; typed.clear(); find = '' }
 
+  prefSort(box, () => draw(true)); prefPicture(box)
+  const hit = (el: HTMLElement | null | undefined) => { el?.scrollIntoView({ block: 'center' }); el?.classList.add('cfhit') }
+  box.addEventListener('pref:go', (e) => { const { tab: t, id } = (e as CustomEvent<{ tab: string; id?: string }>).detail; if (tab !== t) { tab = t; draw() } if (id) hit(box.querySelector<HTMLElement>(`.cfr[data-id="${id}"]`)) })
+  // "See it in Cortex": the page steps aside, and a button brings you back to the same place
+  const ret = h('button', 'setret', `${li('settings', 15)}Back to Settings`); ret.hidden = true; app.append(ret); ret.onclick = () => { void show(tab) }
+  const away = () => { hide(); ret.hidden = false }
   box.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement, row = t.closest<HTMLElement>('.sar'), sel = selOf(t); if (t.dataset.find !== undefined) { find = t.value; return draw() } if (sel) typed.set(sel, t.value)
     if (row && t.dataset.a) { const a = areas[Number(row.dataset.i)]; if (a) { a[t.dataset.a as keyof Area] = t.value; if (!dirtyAreas) { dirtyAreas = true; box.querySelector<HTMLButtonElement>('[data-savea]')?.removeAttribute('disabled') } } }
@@ -324,8 +348,9 @@ export function mountSetup(app: HTMLElement): void {
     if (e.target === box) return hide()
     const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return
     const d = b.dataset
-    if (prefClick(b, draw)) return
-    if (d.goto) { const to = d.to; find = ''; tab = d.goto; draw(); void pulse(); const el = [...box.querySelectorAll<HTMLElement>('.setb h4,.setb b,.setb h3')].find((x) => x.textContent?.trim() === to), at = el?.closest<HTMLElement>('.cfr') ?? el; at?.scrollIntoView({ block: 'center' }); at?.classList.add('cfhit'); return }
+    if (d.fold) { if (!folds.delete(d.fold)) folds.add(d.fold); return draw() }
+    if (prefClick(b, () => draw(), away)) return
+    if (d.goto) { const to = d.to; find = ''; tab = d.goto; draw(); void pulse(); const el = [...box.querySelectorAll<HTMLElement>('.setb h4,.setb b,.setb h3')].find((x) => x.textContent?.trim() === to), at = el?.closest<HTMLElement>('.cfr') ?? el; hit(at); return }
     if ('x' in d) return hide()
     if ('next' in d) {
       if (tab === 'you') { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; void save({ profile: { name: v('name'), org: v('org') } }, 'prof').then((ok) => { if (ok) { tab = 'conn'; note = ''; draw() } }); return }
@@ -345,9 +370,7 @@ export function mountSetup(app: HTMLElement): void {
     if ('addroot' in d) { const v = box.querySelector<HTMLInputElement>('[data-newroot]')?.value.trim() ?? ''; if (!v) { bad = 'Type the full path of a folder first.'; return draw() } void save({ roots: [...(st?.folders?.roots.map((r) => r.path) ?? []), v] }, 'roots', 'Folder added'); return }
     if (d.rmroot) { void save({ roots: (st?.folders?.roots ?? []).map((r) => r.path).filter((p) => p !== d.rmroot) }, 'roots', 'Folder removed'); return }
     if ('savework' in d) { void save({ work: box.querySelector<HTMLInputElement>('[data-work]')?.value ?? '' }, 'work'); return }
-    if ('saverr' in d) { if (rrEdit) void rrDo({ do: 'setrules', rules: rrEdit }); return }
     if (d.rrforget) { const i = d.rrforget.indexOf(':'); void rrDo({ do: 'forget', rid: Number(d.rrforget.slice(0, i)), fid: d.rrforget.slice(i + 1) }); return }
-    if ('saveai' in d) { if (ai) void save({ ai }, 'ai').then((ok) => { if (ok) { ai = null; draw() } }); return }
     if ('savenotes' in d) { void save({ notes: box.querySelector<HTMLInputElement>('[data-notes]')?.value ?? '' }, 'notes'); return }
     if (d.rm) { void save({ repos: (st?.repos ?? []).map((r) => r.path).filter((p) => p !== d.rm) }, 'repos', 'Folder removed'); return }
     if ('adda' in d) { areas.push({ who: '', area: '', words: '' }); dirtyAreas = true; draw(); box.querySelector<HTMLInputElement>('.sar:last-child input')?.focus(); return }
@@ -366,14 +389,14 @@ export function mountSetup(app: HTMLElement): void {
   const pulse = async () => { if (box.hidden || tab !== 'pc') return; try { const r = await fetch('/api/health', { cache: 'no-store' }); hl = r.ok ? ((await r.json()) as Health) : null; hlBad = !r.ok } catch { hl = null; hlBad = true } if (!box.hidden && tab === 'pc' && !box.querySelector('input:focus')) draw() }
   hlTimer = window.setInterval(() => void pulse(), 5000); void hlTimer
   window.setInterval(() => void phPull(), 3000)
-  box.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (prefChange(t as unknown as HTMLSelectElement, draw)) return; if (t.dataset.phdesk !== undefined) void phDo({ desk: t.checked }, 'desk'); else if (t.dataset.bf) void bfSet({ [t.dataset.bf]: t.checked }); else if (t.dataset.bfat !== undefined && t.value) void bfSet({ at: t.value }); else if (t.dataset.bfteams !== undefined) void bfSet({ teams: t.value }) })
+  box.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.dataset.p && st?.done) { setTimeout(() => { const v = (k: string) => box.querySelector<HTMLInputElement>(`[data-p="${k}"]`)?.value ?? ''; if (tab === 'you' && !box.hidden) void save({ profile: { name: v('name'), org: v('org') } }, 'prof') }, 0); return } if (prefChange(t as unknown as HTMLSelectElement, () => draw())) return; if (t.dataset.phdesk !== undefined) void phDo({ desk: t.checked }, 'desk'); else if (t.dataset.bf) void bfSet({ [t.dataset.bf]: t.checked }); else if (t.dataset.bfat !== undefined && t.value) void bfSet({ at: t.value }); else if (t.dataset.bfteams !== undefined) void bfSet({ teams: t.value }) })
   onLine(() => { connected = true }, () => { connected = false })
   // the Reviews and voice tab keeps what you change until you save it, so a redraw never loses it
-  const aiEdit = (e: Event) => { const t = e.target as HTMLElement; if (t.dataset.ai === undefined && t.dataset.ainames === undefined) return; const was = !!ai; ai ??= { ...(st?.ai ?? { review: 'opus', quick: 'sonnet', names: '' }) }; if (t.dataset.ai) ai[t.dataset.ai as 'review' | 'quick'] = (t as HTMLSelectElement).value; else ai.names = (t as HTMLTextAreaElement).value; if (!was) box.querySelector<HTMLButtonElement>('[data-saveai]')?.removeAttribute('disabled') }
+  const aiEdit = (e: Event) => { const t = e.target as HTMLElement; if (t.dataset.ai === undefined && t.dataset.ainames === undefined) return; ai = { ...(ai ?? st?.ai ?? { review: 'opus', quick: 'sonnet', names: '' }) }; if (t.dataset.ai) ai[t.dataset.ai as 'review' | 'quick'] = (t as HTMLSelectElement).value; else ai.names = (t as HTMLTextAreaElement).value; if (e.type === 'change') { const mine = ai; setTimeout(() => void save({ ai: mine }, 'ai').then((ok) => { if (ok && ai === mine) { ai = null; draw() } }), 0) } }
   const rrChange = (e: Event) => { const t = e.target as HTMLInputElement, k = t.dataset.rr as keyof Rules | undefined, repo = t.dataset.rrrepo; if ((!k && repo === undefined) || !rr) return; const first = !rrEdit; rrEdit ??= { ...rr.rules, repos: [...rr.rules.repos] }; rrNote = ''
     if (repo !== undefined) rrEdit.repos = t.checked ? [...new Set([...rrEdit.repos, repo])] : rrEdit.repos.filter((x) => x !== repo); else if (t.type === 'checkbox') (rrEdit[k!] as boolean) = t.checked; else if (k === 'type') rrEdit.type = t.value; else (rrEdit[k!] as number) = Number(t.value) || 0
-    if (first || e.type === 'change') { if (t.type === 'number' && e.type !== 'change') box.querySelector('[data-saverr]')?.removeAttribute('disabled'); else draw() } }
-  box.addEventListener('input', rrChange); box.addEventListener('change', rrChange)
+    if (first || e.type === 'change') { if (t.type === 'number' && e.type !== 'change') void 0; else draw() } if (e.type === 'change' && !rr.hub) { const rules = { ...rrEdit, repos: [...rrEdit.repos] }; setTimeout(() => void rrDo({ do: 'setrules', rules }), 0) } }
+  box.addEventListener('change', rrChange)
   box.addEventListener('input', aiEdit); box.addEventListener('change', aiEdit)
   addEventListener('cortex:health', () => void pulse())
   // a link can open Setup at one tab: /?setup=pc is the health view

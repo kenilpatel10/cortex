@@ -1,5 +1,6 @@
 import { pload } from './pload'
 import { store } from '../core/store'
+import { TOOLS, tools } from '../core/places'
 import { copy, openUrl } from '../core/actions'
 import { cupDrink, cupFill, cupStop, paintLiquid, ripple, run } from './liquid'
 import { drink, laterWater, onWater, setWater, thirsty, water } from '../core/water'
@@ -29,6 +30,7 @@ interface T { id: string; end: number; total: number; label: string }
 export const timer = (): T | null => { try { const t = JSON.parse(localStorage.getItem(TKEY) || 'null') as T | null; return t && t.end > Date.now() ? t : null } catch { return null } }
 export function startTimer(min: number, label: string) { stopTimer(); const t: T = { id: 'r' + Date.now() + 't', end: Date.now() + min * 60000, total: min * 60000, label: label || 'Timer' }; localStorage.setItem(TKEY, JSON.stringify(t)); addReminder({ id: t.id, at: t.end, t: `${t.label}: ${min} min are up` }) }
 export function stopTimer() { const t = timer(); if (t) dropReminder(t.id); localStorage.removeItem(TKEY) }
+const TABS: Tab[] = ['now', 'claude', 'ideas', 'teams', 'screen']
 let players: Player[] = [], gotAt = 0
 const tints = new Map<string, string>()
 const artUrl = (p: Player) => (p.art ? `/api/media/art?id=${encodeURIComponent(p.id)}&v=${encodeURIComponent(p.art)}` : '')
@@ -58,8 +60,12 @@ const model = (m: string) => m.replace(/^claude-/, '').replace(/-(\d)-(\d).*$/, 
 const left = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}` }
 
 export function mountHub(app: HTMLElement): void {
-  const bar = document.querySelector('.topact.isl')!, chip = h('span', 'hubchip'), btn = h('button', 'hubw'); btn.dataset.hub = ''; chip.hidden = true
-  const tb = h('button', 'tmbtn', li('users', 17) + '<i class="nbadge" hidden></i>'); tb.dataset.hubtab = 'teams'; tb.title = 'Teams'; tb.setAttribute('aria-label', 'Teams'); bar.prepend(chip, btn, tb, h('span', 'isep'))
+  const bar = document.querySelector('.topact.isl')!, chip = h('span', 'hubchip'); chip.hidden = true
+  bar.prepend(chip)
+  for (const t of [...TOOLS.filter((x) => TABS.includes(x.id as Tab)), { id: 'more', name: 'More', icon: 'grid' }]) { const b = h('button', 'tb-' + t.id, li(t.icon, 17) + (t.id === 'teams' || t.id === 'more' ? '<i class="nbadge" hidden></i>' : '')); b.dataset.hubtab = t.id; b.title = t.name; b.setAttribute('aria-label', t.name); bar.append(b) }
+  const tb = bar.querySelector<HTMLElement>('.tb-teams')!, mb = bar.querySelector<HTMLElement>('.tb-more')!
+  let lastMore: Tab | '' = ''
+  const behind = () => tools().filter((t) => t.at === 'more' && TABS.includes(t.id as Tab)), moreTab = (): Tab => { const l = behind(); return (l.find((t) => t.id === lastMore) ?? l[0])?.id as Tab ?? 'now' }
   const panel = h('section', 'hubp glass'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Now'); app.append(panel)
   let tab: Tab = 'now', use: Usage | null = null, list: Idea[] | null = null, done: Record<string, string> = {}, shown = '', dragging = false
 
@@ -90,10 +96,12 @@ export function mountHub(app: HTMLElement): void {
     const you = hot.filter((c) => c.direct || c.tagged), imp = hot.filter((c) => !you.includes(c)), part = (t: string, a: Chat[], h2 = false) => (a.length ? `<h4 class="tmx">${t}<em>${a.length}</em></h4><ul class="tml">${a.map((c) => chatRow(c, h2)).join('')}</ul>` : '')
     return `<div class="tmtop"><button class="tmlive ${s.on && s.hearing ? 'on' : ''}" data-tlive role="switch" aria-checked="${s.on}" title="Uses the notices Teams shows on this computer. Other apps' notices are dropped">${li('live', 14)}${s.on ? (s.hearing ? 'Live' : 'Starting…') : 'Live is off'}</button><span></span>${hot.length || nw.length ? '<button class="act" data-tseen>Mark all read</button>' : ''}<button class="act" data-chat="">Open Teams</button></div>${hot.length ? part('For you', you, true) + part('Important in groups', imp, true) : '<p class="tmok">' + li('check-circle', 16) + 'No important message is waiting.</p>'}${part('New', nw)}${part('Earlier', old.slice(0, 12))}${s.helperOld ? '<p class="tmok" style="color:#ffcf7a;background:rgba(255,200,90,.08)">The Chrome helper has an update. Open <b>chrome://extensions</b>, press the round arrow on “Cortex for Teams”, then reload your Teams tab.</p>' : ''}${s.helper ? '<p class="hnil">Connected to your open Teams tab. Messages are sent only when you press Send.</p>' : `<details class="tmcon"><summary>Connect Chrome: use the open Teams tab, see tags, and send from here</summary><ol><li>In Chrome open <code>chrome://extensions</code></li><li>Turn on <b>Developer mode</b> (top right)</li><li>Press <b>Load unpacked</b> and choose<br><code>${esc(s.helperDir ?? 'the teams-helper folder inside the cortex folder')}</code></li><li>Reload your Teams tab once</li></ol><p>It works only on Teams and talks only to Cortex on this computer. Until then each click opens a new tab. Chat list from ${s.at ? ago(s.at) : 'never'}.</p></details>`}`
   }
+  /** Tabs only for what stands behind More. A tool with an icon of its own shows its name, so nothing is offered twice. */
+  const head = (): string => { const l = behind(), here = l.some((t) => t.id === tab); return here && l.length > 1 ? `<nav class="hubt" role="tablist">${l.map((t) => `<button role="tab" data-tab2="${t.id}" aria-selected="${tab === t.id}">${t.id === 'claude' ? 'Claude' : t.name}${t.id === 'teams' && teamsCount() ? `<em class="tmn">${teamsCount()}</em>` : ''}</button>`).join('')}</nav>` : `<b class="hubn">${TOOLS.find((t) => t.id === tab)?.name ?? ''}</b>` }
   const draw = () => {
     const keep = panel.querySelector<HTMLInputElement>('.hyt input')?.value ?? '', open = panel.querySelector('details')?.open, foc = document.activeElement as HTMLElement | null
     if (foc && panel.contains(foc) && foc.matches('input:not([type=range]):not([type=checkbox]),textarea,select')) return // never redraw under your typing
-    const html = `<header><nav class="hubt" role="tablist">${([['now', 'Now'], ['claude', 'Claude'], ['ideas', 'Ideas'], ['teams', 'Teams'], ['screen', 'DeskDive']] as [Tab, string][]).map(([k, n]) => `<button role="tab" data-tab2="${k}" aria-selected="${tab === k}">${n}${k === 'teams' && teamsCount() ? `<em class="tmn">${teamsCount()}</em>` : ''}</button>`).join('')}</nav><button data-x aria-label="Close">${li('x', 15)}</button></header><div class="hubb">${{ now, claude, ideas: ideasHtml, teams: teamsHtml, screen: screenHtml }[tab]()}</div>`
+    const html = `<header>${head()}<button data-x aria-label="Close">${li('x', 15)}</button></header><div class="hubb">${{ now, claude, ideas: ideasHtml, teams: teamsHtml, screen: screenHtml }[tab]()}</div>`
     const key = html.replace(/value="\d+" data-seek|--p:[\d.]+%"><div>|data-(?:pos|rem|left)>[^<]*/g, ''); if (key === shown && panel.childElementCount) return; shown = key
     // a full redraw of the tab you are on puts every list back at its top: where each one was scrolled to is kept and put back
     const same = panel.dataset.tab === tab, scrolled = same ? [panel, ...panel.querySelectorAll<HTMLElement>('*')].filter((e) => e.scrollTop > 0 && e.className).map((e) => [e.className, e.scrollTop] as const) : []
@@ -102,8 +110,7 @@ export function mountHub(app: HTMLElement): void {
     paintLiquid(); run(); const i = panel.querySelector<HTMLInputElement>('.hyt input'); if (i) i.value = keep; const d = panel.querySelector('details'); if (d && open) d.open = true
   }
   paint = () => {
-    const w = water(), t = timer(), p = players.find((x) => x.state === 'Playing')
-    if (!btn.firstChild) btn.innerHTML = '<canvas class="liq" data-liq="day"></canvas>'; btn.title = `Water ${w.n} of ${w.goal} · playing, timer, Claude usage, ideas`; btn.setAttribute('aria-label', btn.title)
+    const t = timer(), p = players.find((x) => x.state === 'Playing')
     const html = t ? `<button data-hub class="hct" title="${esc(t.label)}">${li('timer', 14)}<b data-left>${left(t.end - Date.now())}</b></button>` : p ? `<button data-hub class="hcm" title="${esc(p.title)}">${artUrl(p) ? `<img src="${esc(artUrl(p))}" alt="">` : ''}<i class="eq"><u></u><u></u><u></u></i><b>${esc(p.title)}</b></button><button data-m="PlayPause" data-p="${esc(p.id)}" aria-label="Pause">${li('pause', 14)}</button>` : weekMax() >= 80 ? `<button data-hubtab="claude" class="hct" title="Claude weekly limit">${li('gauge', 14)}<b>${Math.round(weekMax())}% of week</b></button>` : ''
     if (chip.dataset.k !== html.replace(/<b data-left>[^<]*/, '')) { chip.innerHTML = html; chip.dataset.k = html.replace(/<b data-left>[^<]*/, '') } chip.hidden = !html
     if (!panel.hidden && tab === 'now') draw()
@@ -114,14 +121,14 @@ export function mountHub(app: HTMLElement): void {
     if (tab === 'teams') { await pullTeams(); draw() }
     if (tab === 'screen') { await pullScreen(); draw() }
   }
-  const show = (t: Tab = 'now') => { tab = t; panel.hidden = false; draw(); void load(); void pullMedia() }
+  const show = (t: Tab | 'more' = 'now') => { tab = t === 'more' ? moreTab() : t; if (behind().some((x) => x.id === tab)) lastMore = tab; panel.hidden = false; draw(); void load(); void pullMedia() }
   const seek = async (p: Player, to: number) => { const t = Math.max(0, Math.min((p.len ?? 1) - 1, to)); p.pos = t; gotAt = Date.now(); moveBar(); await fetch('/api/media', { method: 'POST', headers: HDR, body: JSON.stringify({ id: p.id, cmd: 'Seek', to: t }) }).catch(() => null); setTimeout(() => void pullMedia(), 700) }
   const moveBar = () => panel.querySelectorAll<HTMLInputElement>('[data-seek]').forEach((i) => { const p = players.find((x) => x.id === i.dataset.seek); if (!p?.len) return; const t = dragging ? +i.value : posOf(p), m = i.closest('.mus')!; if (!dragging) i.value = String(Math.floor(t)); i.style.setProperty('--p', (t / p.len) * 100 + '%'); m.querySelector('[data-pos]')!.textContent = clock(t); m.querySelector('[data-rem]')!.textContent = '-' + clock(p.len - t) })
   panel.addEventListener('input', (e) => { if ((e.target as HTMLElement).dataset.seek) { dragging = true; moveBar() } })
-  document.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest?.<HTMLElement>('[data-hubtab]'); if (b) setTimeout(() => show(b.dataset.hubtab as Tab), 0) })
+  document.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest?.<HTMLElement>('[data-hubtab]'); if (!b) return; const k = b.dataset.hubtab as Tab | 'more', same = !panel.hidden && bar.contains(b) && tab === (k === 'more' ? moreTab() : k); setTimeout(() => { if (same) panel.hidden = true; else show(k) }, 0) })
   const click = async (e: MouseEvent) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return; const d = b.dataset
-    if ('hset' in d) { panel.hidden = true; dispatchEvent(new CustomEvent('cortex:setup', { detail: 'bars' })) } else if ('hub' in d) { if (panel.hidden) show(); else panel.hidden = true }
+    if ('hset' in d) { panel.hidden = true; dispatchEvent(new CustomEvent('cortex:setup', { detail: 'alerts' })) } else if ('hub' in d) { if (panel.hidden) show(); else panel.hidden = true }
     else if (d.tab2) show(d.tab2 as Tab); else if ('x' in d) panel.hidden = true
     else if (d.w) { drink(+d.w); ripple(0.5, +d.w > 0 ? -0.05 : 0.03) } else if (d.t) { startTimer(+d.t, +d.t >= 25 ? 'Focus' : 'Timer'); paint() } else if ('tstop' in d) { stopTimer(); paint() }
     else if (d.m) { await fetch('/api/media', { method: 'POST', headers: HDR, body: JSON.stringify({ id: d.p, cmd: d.m }) }).catch(() => null); setTimeout(() => void pullMedia(), 400) }
@@ -141,7 +148,7 @@ export function mountHub(app: HTMLElement): void {
   panel.addEventListener('submit', (e) => { e.preventDefault(); if (!(e.target as HTMLElement).matches('.hyt')) return; const i = (e.target as HTMLFormElement).querySelector('input')!; if (i.value.trim()) openUrl('https://www.youtube.com/results?search_query=' + encodeURIComponent(i.value.trim())); i.value = '' })
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); panel.hidden = true } })
   document.addEventListener('click', (e) => { if (!panel.hidden && !e.composedPath().includes(panel) && !e.composedPath().includes(bar)) panel.hidden = true })
-  addEventListener('cortex:hub', (e) => { const t = (e as CustomEvent<Tab>).detail; setTimeout(() => show(t), 0) })
+  addEventListener('cortex:hub', (e) => { const t = (e as CustomEvent<Tab | 'more'>).detail; setTimeout(() => show(t), 0) })
   /**
    * The water reminder grows out of the notch: a stream pours into a glass, which fills and stays, rippling, until you double-click it.
    * Then the glass empties and the notch's own water rises by one. "Later" asks again in 15 minutes.
@@ -161,9 +168,9 @@ export function mountHub(app: HTMLElement): void {
   const nudge = () => { if (!isle && !isleBusy() && thirsty() && !document.querySelector('.notch.show')) showWater() }
   addEventListener('cortex:water', () => showWater(true))
   panel.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).matches('canvas.liq')) { drink(); ripple(0.5, -0.06) } })
-  bar.prepend(Object.assign(document.createElement('canvas'), { className: 'liq islq' })); bar.querySelector<HTMLElement>('.islq')!.dataset.liq = 'bar'
+  addEventListener('cortex:setting', () => { if (!panel.hidden) draw() })
   onWater(() => { paint(); run() }); onMemory(() => paint())
-  onTeams(() => { const n = teamsCount(), b = tb.querySelector<HTMLElement>('.nbadge')!; b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n); if (!panel.hidden) draw() })
+  onTeams(() => { const n = teamsCount(); for (const [e, on] of [[tb, true], [mb, behind().some((t) => t.id === 'teams')]] as const) { const b = e.querySelector<HTMLElement>('.nbadge')!; b.hidden = !n || !on; b.textContent = n > 9 ? '9+' : String(n) } if (!panel.hidden) draw() })
   startScreenState(); wireScreen(panel, () => draw(), () => !panel.hidden && tab === 'screen')
   onLimits(() => { paint(); if (!panel.hidden && tab === 'claude') draw() })
   let was = !!timer(), n = 0

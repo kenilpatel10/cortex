@@ -47,6 +47,8 @@ import { mountHub } from './ui/hub'
 import { startTeams } from './core/teams'
 import { mountIsle } from './ui/isle'
 import { mountHover } from './ui/hover'
+import { mountRound } from './ui/round'
+import { spots } from './core/places'
 import { fullFor, mountEdges } from './ui/edges'
 import { mountJobs } from './ui/jobs'
 import { pullLimits } from './core/claude'
@@ -118,17 +120,18 @@ async function show(id: string) {
 /** One flat row of screens: icons, with the name shown on the one you are in. Keys: 1–8, or G then a letter. */
 const GO_KEY: Record<string, string> = Object.fromEntries(GO.map(([k, v]) => [v, k.toUpperCase()]))
 const tabs = views().filter((v) => !v.fallback && !v.parked)
-/** A 3D screen the person switched off in Settings. */
-function off3d(id: string) { return !!getView(id)?.own3d && (store.get('settings').hide ?? []).includes(id) }
-/** The screens in the navigation right now, in order: this is what the number keys count. */
-const shownTabs = () => tabs.filter((v) => !gated(v) && !off3d(v.id))
+const spotOf = () => spots(tabs.map((v) => v.id))
+/** A 3D screen that stands nowhere is switched off: it is never drawn. Home always stays. */
+function off3d(id: string) { const s = id !== 'brain' && getView(id)?.own3d ? spotOf().find((x) => x.id === id) : null; return !!s && !s.side && !s.round }
+/** The screens you can go to, in your order: this is what the number keys count. */
+const shownTabs = () => spotOf().filter((s) => s.side || s.round || s.id === 'brain').map((s) => tabs.find((v) => v.id === s.id)!).filter((v) => !gated(v))
 function paintDock(id: string) { dock.querySelectorAll<HTMLElement>('button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === id))) }
 tabs.forEach((v, i) => {
   const b = h('button', 'tab', `${icon(v.icon)}<span>${v.name}</span><em hidden></em>`); b.dataset.v = v.id
   b.setAttribute('aria-label', v.name); b.onclick = () => void show(v.id); dock.appendChild(b); void i
 })
 function paintTabs() {
-  const on = shownTabs(); tabs.forEach((v) => { const b = dock.querySelector<HTMLElement>(`button[data-v="${v.id}"]`); if (!b) return; const n = on.indexOf(v); b.hidden = n < 0; b.title = `${v.id === 'brain' && store.get('settings').home === 'lean' ? 'Home' : v.name}${n >= 0 && n < 9 ? ' · ' + (n + 1) : ''}${GO_KEY[v.id] ? ' · G then ' + GO_KEY[v.id] : ''}` })
+  const on = shownTabs(), all = spotOf(); tabs.forEach((v) => { const b = dock.querySelector<HTMLElement>(`button[data-v="${v.id}"]`); if (!b) return; const n = on.indexOf(v); const at = all.findIndex((x) => x.id === v.id); b.hidden = n < 0 || !all[at]!.side; b.style.order = String(at); b.title = `${v.id === 'brain' && store.get('settings').home === 'lean' ? 'Home' : v.name}${n >= 0 && n < 9 ? ' · ' + (n + 1) : ''}${GO_KEY[v.id] ? ' · G then ' + GO_KEY[v.id] : ''}` })
   const cur = getView(curId); if (cur && (gated(cur) || off3d(cur.id))) void show('brain')
 }
 // A screen whose program is missing on this computer (Terminals, Works without Hivemind) is taken out of the dock, and leaving it on lands you back on Brain.
@@ -146,11 +149,11 @@ mountPair(app)
 mountSetup(app)
 mountPrefs((keys) => {
   if (keys.includes('anim')) engine?.setAnimLevel(store.get('settings').anim)
-  if (keys.includes('hide')) paintTabs()
-  if (keys.includes('bars') || keys.includes('side')) fullFor()
+  if (keys.includes('screens')) paintTabs()
+  if (keys.some((k) => ['bars', 'side', 'top'].includes(k))) fullFor()
   if (keys.includes('home')) { paintHome(); paintTabs(); void show('brain') }
 })
-mountHover()
+mountHover(); mountRound(app, { screens: () => shownTabs().map((v) => v.id), cur: () => curId, go: (id) => void show(id) })
 mountKeys(app, (v) => void show(v), () => shownTabs().map((t) => t.id), () => curId)
 mountFront()
 // the team is read once at the start; when it changes in Setup the people list is laid out again

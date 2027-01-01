@@ -1,3 +1,4 @@
+import { shownToo } from '../core/places'
 import '../ui/deck/deck.css'
 import { esc, h } from '../ui/dom'
 import { li } from '../ui/lucide'
@@ -104,7 +105,7 @@ register({
     /** The Map and the Overview show every session themselves, so the list stays away there unless you ask for it. */
     // with the list put away, the pointer at the left edge brings it out over the panes for as long as it is there
     let railT = 0; const railPeek = (on: boolean, ms: number) => { clearTimeout(railT); railT = window.setTimeout(() => { railT = 0; el.classList.toggle('railpeek', on) }, ms) }
-    el.addEventListener('pointermove', (e) => { const out = el.classList.contains('railpeek'), r = el.getBoundingClientRect(), x = e.clientX - r.left; if (!el.classList.contains('norail')) { if (out) el.classList.remove('railpeek'); return } if (document.documentElement.dataset.side === 'left') return; if (!out && x < 7 && !e.buttons && e.clientY > r.top + 50) { if (!railT) railPeek(true, 130) } else if (out && x > 300) { if (!railT) railPeek(false, 300) } else if (railT) { clearTimeout(railT); railT = 0 } }, { passive: true })
+    el.addEventListener('pointermove', (e) => { const out = el.classList.contains('railpeek'), r = el.getBoundingClientRect(), x = e.clientX - r.left; if (!el.classList.contains('norail')) { if (out) el.classList.remove('railpeek'); return } if (document.documentElement.dataset.side === 'left' || !shownToo('rail')) return; if (!out && x < 7 && !e.buttons && e.clientY > r.top + 50) { if (!railT) railPeek(true, 130) } else if (out && x > 300) { if (!railT) railPeek(false, 300) } else if (railT) { clearTimeout(railT); railT = 0 } }, { passive: true })
     el.addEventListener('pointerleave', () => { if (el.classList.contains('railpeek')) railPeek(false, 700) })
     const railOff = () => (view === 'map' || view === 'all' ? keep('dk.railmap') !== 'on' : keep('dk.rail') === 'off')
     const isOne = () => open().length === 1 || !!max
