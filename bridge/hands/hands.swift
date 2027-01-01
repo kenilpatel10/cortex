@@ -212,9 +212,41 @@ func picked() -> [String: Any] {
   return ["ok": true, "text": String(t.prefix(40000)), "app": app]
 }
 
+// ---- Command+C twice ----
+/** Says when something was copied twice in a row by hand. It looks only at two numbers macOS gives to every program: how often the clipboard changed, and how many keys were
+ *  pressed in all (not which). What was copied is never read here, and no permission is needed. */
+struct Twice {
+  var count = -1, keys: UInt32 = 0, at = -10.0
+  mutating func step(_ now: Double, _ c: Int, _ k: UInt32) -> Bool {
+    if count < 0 { count = c; keys = k; return false }
+    if c == count { return false }
+    count = c; let gap = now - at
+    if gap < 0.09 { return false } // one copy that the app wrote in several goes
+    let hit = gap <= 0.6 && k != keys // no key in between: a clipboard program wrote it again, not you
+    at = hit ? -10 : now; keys = k; return hit
+  }
+}
+/** One line for each time: the app in front, and whether a password program marked the text as secret. Runs until the Cortex that started it is gone. */
+func copies() {
+  var t = Twice(); let pb = NSPasteboard.general, born = getppid()
+  while getppid() == born {
+    autoreleasepool {
+      if t.step(ProcessInfo.processInfo.systemUptime, pb.changeCount, CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)) {
+        nap(60); let kinds = (pb.types ?? []).map { $0.rawValue }
+        say(["twice": true, "app": frontWindow()?.app ?? "", "secure": kinds.contains { $0.contains("ConcealedType") || $0.contains("TransientType") }])
+      }
+    }
+    nap(40)
+  }
+}
+/** For the test: lines of "seconds changes keys"; says for each whether that was twice. */
+func copiesTry() { var t = Twice(); while let l = readLine() { let p = l.split(separator: " "); if p.count == 3 { print(t.step(Double(p[0]) ?? 0, Int(p[1]) ?? 0, UInt32(p[2]) ?? 0) ? 1 : 0) } } }
+
 @main struct Hands {
   static func main() {
     setvbuf(stdout, nil, _IONBF, 0)
+    if CommandLine.arguments.contains("--copies") { return copies() }
+    if CommandLine.arguments.contains("--copies-try") { return copiesTry() }
     while let line = readLine(strippingNewline: true) {
       guard let d = line.data(using: .utf8), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
       var o: [String: Any]

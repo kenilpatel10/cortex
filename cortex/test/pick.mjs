@@ -28,4 +28,6 @@ for (const f of readdirSync('src').filter((x) => x.endsWith('.ts') && x !== 'mai
 { const m = readFileSync('src/main.ts', 'utf8'); is('base styles before the theme', m.indexOf("'./ui/style.css'") < m.indexOf("'./ui/theme.css'"), true) }
 { const { allowHow } = (await import('../../bridge/mac-allow.cjs')).default // macOS moved this permission in 27.3
   for (const [v, page] of [['26.5', 'Accessibility'], ['27.2.1', 'Accessibility'], ['27.3', 'Override'], ['27.3.1', 'Override'], ['28.0', 'Override'], ['', 'Accessibility']]) is('where macOS ' + (v || 'unknown') + ' asks', allowHow(v).includes(page), true) }
+// Electron gives the clipboard as a promise: used as text at once, the menu never came up
+{ const m = readFileSync('desktop/pick.cjs', 'utf8').split('\n').filter((l) => /clipboard\.(selection\??\.)?readText/.test(l)); is('the clipboard is read in one place, and waited for', m.length === 1 && /await \(kind/.test(m[0]), true) }
 console.log(`pick: ${n - bad} of ${n} passed`); process.exit(bad ? 1 : 0)

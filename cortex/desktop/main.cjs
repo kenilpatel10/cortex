@@ -234,7 +234,7 @@ app.whenReady().then(async () => {
   // The keys of the bar are in quick.cjs. GNOME on Wayland does not give apps global shortcuts: there, a system shortcut runs --log, --note and so on instead.
   // A held shortcut repeats like any held key on macOS, so only the first press counts.
   quick = require('./quick.cjs').init({ port: PORT, icon: path.join(__dirname, 'icon.png'), openOut, mainFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(), toMain, pick: () => pick?.run() })
-  pick = require('./pick.cjs').init({ port: PORT, bport: BPORT, keyh, icon: path.join(__dirname, 'icon.png'), openOut, toMain, main: () => win })
+  pick = require('./pick.cjs').init({ on: () => quick?.caps().find((x) => x.id === 'pick')?.v !== 'off', port: PORT, bport: BPORT, keyh, icon: path.join(__dirname, 'icon.png'), openOut, toMain, main: () => win })
   { const k = quickKeys(); if (!k.ask) keysLost.push('the Ask shortcut'); if (!k.voice) keysLost.push('the Ask by voice shortcut'); if (tray) buildTrayMenu?.() }
   if (MAC) {
     const once = (ev) => { let last = 0; return () => { const now = Date.now(), held = now - last < 450; last = now; if (!held) say(ev) } }

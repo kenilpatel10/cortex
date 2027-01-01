@@ -27,9 +27,9 @@ const word = (x: number, y: number, html: string, ms: number) => { document.quer
 shell?.onShow((d) => {
   up = true; had = false; void pullTeams(); document.querySelectorAll('.pkb').forEach((e) => e.remove())
   const key = MAC ? '⌘C' : 'Ctrl+C'
-  const show = () => { if (d.text.trim().length > 1) menu.open({ id: '', name: d.app, agent: false, cwd: folder() }, d.text, d.x, d.y); else word(d.x, d.y, d.why === 'secure' ? 'Password fields are never read' : d.why === 'off' ? 'Cortex is still starting. Try again in a moment' : `Nothing is selected here. Select some text, then press it again`, 2600) }
+  const show = () => { if (d.text.trim().length > 1) menu.open({ id: '', name: d.app, agent: false, cwd: folder() }, d.text, d.x, d.y); else word(d.x, d.y, d.why === 'secure' ? 'Passwords are never read' : d.why === 'off' ? 'Cortex is still starting. Try again in a moment' : `Nothing is selected here. Select some text, then press it again`, 2600) }
   if (d.why === 'perm') { // without the permission only copied text can be used
-    const b = word(d.x, d.y, `${li('lock', 14)}<span>macOS must allow Cortex to read selected text</span><button data-s>Allow it</button>${d.text.trim() ? `<button data-c title="${esc(d.text.slice(0, 120))}">Use what I copied (${key})</button>` : ''}<small>In Privacy &amp; Security, ${esc(d.how)}. Then quit Cortex and open it again.</small>`, 30000)
+    const b = word(d.x, d.y, `${li('lock', 14)}<span>macOS must allow Cortex to read selected text</span><button data-s>Allow it</button>${d.text.trim() ? `<button data-c title="${esc(d.text.slice(0, 120))}">Use what I copied (${key})</button>` : ''}<small>No permission needed: select the text and press ${key} twice. To use this shortcut without copying, in Privacy &amp; Security, ${esc(d.how)}. Then quit Cortex and open it again.</small>`, 30000)
     b.addEventListener('click', (e) => { const t = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!t) return; b.remove(); if ('s' in t.dataset) shell.allow(); else show() }); return
   }
   void readAgents().finally(show)

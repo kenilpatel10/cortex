@@ -54,7 +54,8 @@ a copy of the Electron this folder installed, told to run the code in this folde
   Privacy & Security: Screen & System Audio Recording, Accessibility and Input Monitoring, and the microphone when it asks. Then open
   Cortex again. On macOS 27.3 and later, Accessibility for Cortex is on the page System & App Protection Override: press +, choose Cortex,
   then Override System Protections. `deskdive-app/README.md` has the details.
-- **Selected text** (Option+S in any app) needs that same Accessibility permission. Without it, only text you copied can be used.
+- **Selected text**: in any app, select text and press Command+C twice. This needs no permission: Cortex sees only that the clipboard changed
+  twice, and reads it then. Option+S does it without copying, and needs that same Accessibility permission.
 - **After an update**: when `./update.sh` brings a newer Electron it makes Cortex.app again. macOS takes the new app for a new program,
   so switch Cortex off and on again in those same lists (under System & App Protection Override: remove it and add it again).
 - Start Cortex from Applications rather than with `./start.sh` when you use screen control or the microphone: macOS gives its
