@@ -23,7 +23,7 @@ interface Turn { q: string; a: string; bad?: boolean; job?: Job; gone?: string; 
 type Mode = 'ask' | 'log' | 'remind' | 'note' | 'idea'
 interface Note { /** a reminder that rings: its id */ rem?: string; type: string; tone?: string; title: string; body?: string; ask?: string; act?: string; chat?: string; url?: string }
 interface Lay { at: string; notch: boolean; nh: number; nw: number; stay?: boolean }
-interface Shell { peek(): void; hide(): void; rest(): void; focus(): void; rect(r: { x: number; y: number; w: number; h: number } | null): void; place(where: string): void; open(turns: { q: string; a: string }[]): void; kept?(): void; main?(ev: string, detail: unknown): void; onWater?(f: (d: Lay & { asked: boolean }) => void): void; onShow(f: (d: Lay & { voice: boolean; again: boolean; mini: boolean; mode?: Mode; keys?: Record<string, string> }) => void): void; onLay(f: (d: Lay) => void): void; onBlur(f: () => void): void; onOver?(f: (on: boolean) => void): void }
+interface Shell { peek(): void; hide(): void; rest(): void; focus(): void; rect(r: { x: number; y: number; w: number; h: number } | null): void; place(where: string): void; open(turns: { q: string; a: string }[]): void; kept?(): void; main?(ev: string, detail: unknown): void; onWater?(f: (d: Lay & { asked: boolean }) => void): void; onShow(f: (d: Lay & { voice: boolean; again: boolean; mini: boolean; mode?: Mode; keys?: Record<string, string> }) => void): void; onLay(f: (d: Lay) => void): void; onBlur(f: () => void): void; onOver?(f: (on: boolean, right?: number) => void): void }
 const shell = (window as unknown as { cortexQuick?: Shell }).cortexQuick, $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!
 const stage = $('#stage'), isle = $('#isle'), card = $('#card'), box = $<HTMLInputElement>('#q'), out = $('#out'), micB = $('#mic'), goB = $('#go'), minB = $('#min'), orb = $('#orb'), lv = $('#lv'), fullB = $('#full'), mst = $('#mst'), mdot = $('#mdot'), toast = $('#toast')
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -79,14 +79,15 @@ function fit() {
   stage.dataset.at = L.at; stage.style.setProperty('--nh', nh + 'px'); isle.style.setProperty('--w', w + 'px'); isle.style.setProperty('--h', h + 'px'); isle.style.setProperty('--sh', sh + 'px')
   // tell Cortex where the island is on the sheet, so only it takes clicks
   { const W = innerWidth, Hh = innerHeight, y = L.at === 'top' ? 0 : L.at === 'center' ? (Hh - h) / 2 : L.at === 'bottom' ? Hh - 16 - h : 10; shell?.rect(state === 'closed' ? null : { x: (W - w) / 2, y, w, h }) }
-  isle.className = state + (snap ? ' now' : '') + (L.notch ? ' notch' : '') + (busy || ear ? ' busy' : '') + (fresh && state === 'mini' ? ' ping' : '')
+  isle.className = state + (snap ? ' now' : '') + (L.notch ? ' notch' : '') + (busy || ear ? ' busy' : '') + (fresh && state === 'mini' ? ' ping' : '') + (hot && state === 'mini' ? ' hot' : '')
   document.querySelectorAll<HTMLElement>('[data-at]').forEach((x) => { if (x !== stage) x.setAttribute('aria-pressed', String(x.dataset.at === L.at)) })
   brain.busy(busy ? 3 : ear ? 2 : 0.7); brain2.busy(busy ? 3 : 0.7); brain.on(state === 'open'); brain2.on(state === 'mini')
   // resting at the notch it stands still: a sign that redraws all day would keep the graphics processor busy for nothing. It moves while Cortex works, and when the pointer is on it
   clearTimeout(restT); if (state === 'mini' && !busy && !hot) restT = window.setTimeout(() => brain2.on(false), 1400)
   // the small sign says in one word what is going on
   mst.textContent = ear ? 'Listening…' : busy ? turns[turns.length - 1]?.step || 'Thinking…' : fresh ? 'Answer ready' : unseen ? `${unseen} new` : 'Ask Cortex'
-  mdot.innerHTML = ear ? '<i class="dot rec"></i>' : busy ? pload('', 'xs') : fresh ? `<i class="dot ${turns[turns.length - 1]?.bad ? 'bad' : 'ok'}"></i>` : (unseen ? `<i class="cnt">${unseen}</i>` : waitDrop() ? waitDrop() : soonest() ? `<i class="cnt soon" title="${esc(soonest()!.t)}">${Math.max(1, Math.ceil((soonest()!.at - Date.now()) / 60000))}m</i>` : '') + '<button type="button" class="away" data-away title="Put it away" aria-label="Put it away">×</button>'
+  const dots = ear ? '<i class="dot rec"></i>' : busy ? pload('', 'xs') : fresh ? `<i class="dot ${turns[turns.length - 1]?.bad ? 'bad' : 'ok'}"></i>` : (unseen ? `<i class="cnt">${unseen}</i>` : waitDrop() ? waitDrop() : soonest() ? `<i class="cnt soon" title="${esc(soonest()!.t)}">${Math.max(1, Math.ceil((soonest()!.at - Date.now()) / 60000))}m</i>` : '') + '<button type="button" class="away" data-away title="Put it away" aria-label="Put it away">×</button>'
+  if (mdot.dataset.k !== dots) { mdot.dataset.k = dots; mdot.innerHTML = dots } // not redrawn for nothing: a click needs the same button under press and release
 }
 /** A puff of particles out of the notch (or the middle) as it opens. */
 function burst() {
@@ -181,18 +182,27 @@ const hush = () => { if (ear) { const e = ear; ear = null; e.cancel(); lv.style.
 minB.innerHTML = IC.min; minB.addEventListener('click', (e) => { e.stopPropagation(); go('mini') }); 
 // ---- it opens under the pointer: rest on the sign and it comes out (the alerts that wait, or the ask bar), move away and it goes back in. A click or a key keeps it
 let glance = false, overT = 0
+/** It opens under a pointer that rests, never under one on its way: every move starts the wait again, and on the × (or the water drop) it does not open at all. */
+let onX = false
+const rest = () => {
+  clearTimeout(overT); if (!hot || state !== 'mini' || onX) return; const p = prefsNow(); if (p.hover === 'off') return
+  overT = window.setTimeout(() => { if (!hot || state !== 'mini' || onX) return; glance = true; if (notes.length && !fresh && !busy) showNotes(true); else go('open', true, true) }, { quick: 150, normal: 280, slow: 550 }[p.hoverMs ?? 'normal'] ?? 280)
+}
+const moved = (right: number) => { if (state !== 'mini') return; onX = right < (waitDrop() ? mdot.offsetWidth + 18 : 46); rest() }
+const putAway = () => { clearTimeout(overT); glance = false; hush(); if (mode !== 'log') busy?.abort(); turns = []; fresh = false; box.value = ''; go('closed') }
 const prefsNow = () => { try { return JSON.parse(localStorage.getItem('cortex.settings.v1') || '{}') as { hover?: string; hoverMs?: 'quick' | 'normal' | 'slow' } } catch { return {} } }
 const stayOpen = () => { if (!glance) return; glance = false; clearTimeout(overT); shell?.focus(); if (state === 'open') box.focus() }
 const pointer = (on: boolean) => {
   if (on === hot) return; hot = on; clearTimeout(overT)
-  if (on && state === 'mini') { fit(); const p = prefsNow(); if (p.hover === 'off') return; overT = window.setTimeout(() => { if (!hot || state !== 'mini') return; glance = true; if (notes.length && !fresh && !busy) showNotes(true); else go('open', true, true) }, { quick: 150, normal: 280, slow: 550 }[p.hoverMs ?? 'normal'] ?? 280) }
+  if (on && state === 'mini') { fit(); rest() }
   else if (!on && glance) overT = window.setTimeout(() => { if (hot || !glance) return; glance = false; if (!box.value && !busy && !ear && (state === 'open' || state === 'note')) go('mini', true, true) }, 420)
   else if (state === 'mini') fit()
 }
-isle.addEventListener('mouseenter', () => pointer(true)); isle.addEventListener('mouseleave', () => pointer(false)); shell?.onOver?.(pointer)
+isle.addEventListener('mouseenter', () => pointer(true)); isle.addEventListener('mouseleave', () => pointer(false)); isle.addEventListener('mousemove', (e) => moved(isle.getBoundingClientRect().right - e.clientX)); shell?.onOver?.((on, right) => { if (on && right !== undefined) { onX = false; moved(right); if (hot) return } pointer(on) })
+$('#shut').addEventListener('click', (e) => { e.stopPropagation(); putAway() })
 isle.addEventListener('pointerdown', stayOpen, true); addEventListener('keydown', stayOpen, true)
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && state === 'note') { e.stopImmediatePropagation(); if (wet) return wet.later(); go('mini', true, true) } }, true)
-isle.addEventListener('click', (e) => { if (state === 'mini' && (e.target as Element).closest('[data-water]')) return showWater(true); if (state === 'note') return noteClick(e.target as Element); if (state !== 'mini') return; if ((e.target as Element).closest('[data-away]')) { turns = []; fresh = false; return go('closed') }
+isle.addEventListener('click', (e) => { if (state === 'mini' && (e.target as Element).closest('[data-water]')) return showWater(true); if (state === 'note') return noteClick(e.target as Element); if (state !== 'mini') return; if ((e.target as Element).closest('[data-away]')) return putAway()
   // alerts wait: the sign opens them first. Otherwise it opens the ask bar
   // the Cortex icon always opens the ask bar; the rest of the sign opens what waits
   if (notes.length && !fresh && !busy && e.clientX - isle.getBoundingClientRect().left > 62) return showNotes(true); go('open', true) })

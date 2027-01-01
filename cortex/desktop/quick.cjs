@@ -41,11 +41,14 @@ function moved() {
 }
 // Only the island takes clicks; the rest of the sheet lets them through to the app behind. The page says where the island is, and the pointer is looked at
 // a few times a second while the sheet is up. (Asking the system to pass the pointer's moves on to a see-through window proved unreliable for a panel.)
+let lastAt = ''
 function watch() {
   if (poll) return; poll = setInterval(() => {
     if (!win || win.isDestroyed() || !win.isVisible()) { clearInterval(poll); poll = null; inside = null; return }
     const p = screen.getCursorScreenPoint(), b = win.getBounds(), on = !!rect && p.x >= b.x + rect.x - 6 && p.x <= b.x + rect.x + rect.w + 6 && p.y >= b.y + rect.y - 2 && p.y <= b.y + rect.y + rect.h + 6
-    if (on !== inside) { inside = on; win.webContents.send('quick:over', on); try { win.setIgnoreMouseEvents(!on) } catch { /* the window is going away */ } }
+    // where on the island the pointer is, counted from its right edge (the × sits there), each time it moves
+    const at2 = on ? p.x + ',' + p.y : ''; if (on && inside && at2 !== lastAt) win.webContents.send('quick:over', true, b.x + rect.x + rect.w - p.x); lastAt = at2
+    if (on !== inside) { inside = on; win.webContents.send('quick:over', on, on ? b.x + rect.x + rect.w - p.x : undefined); try { win.setIgnoreMouseEvents(!on) } catch { /* the window is going away */ } }
   }, 45)
 }
 /** Bring the island up. Pressed again while it is in front, the page decides: put it away, or shrink it if it holds an answer. `voice` starts listening at once. */

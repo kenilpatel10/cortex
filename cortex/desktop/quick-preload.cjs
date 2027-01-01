@@ -7,5 +7,5 @@ contextBridge.exposeInMainWorld('cortexQuick', {
   place: (where) => ipcRenderer.send('quick:place', String(where)), open: (turns) => ipcRenderer.send('quick:open', turns), main: (ev, detail) => ipcRenderer.send('quick:main', ev, detail), kept: () => ipcRenderer.send('quick:kept'),
   onShow: (f) => { ipcRenderer.on('quick:show', (_e, d) => f({ voice: d?.voice === true, again: d?.again === true, mini: d?.mini === true, mode: MODES.includes(d?.mode) ? d.mode : 'ask', keys: keys(d?.keys), ...lay(d) })) },
   onWater: (f) => { ipcRenderer.on('quick:water', (_e, d) => f({ asked: d?.asked === true, ...lay(d) })) },
-  onLay: (f) => { ipcRenderer.on('quick:lay', (_e, d) => f(lay(d))) }, onOver: (f) => { ipcRenderer.on('quick:over', (_e, on) => f(on === true)) }, onBlur: (f) => { ipcRenderer.on('quick:blur', () => f()) },
+  onLay: (f) => { ipcRenderer.on('quick:lay', (_e, d) => f(lay(d))) }, onOver: (f) => { ipcRenderer.on('quick:over', (_e, on, right) => f(on === true, Number.isFinite(right) ? right : undefined)) }, onBlur: (f) => { ipcRenderer.on('quick:blur', () => f()) },
 })
