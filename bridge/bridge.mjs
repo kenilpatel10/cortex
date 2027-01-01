@@ -15,7 +15,8 @@ import { connectConfirm, connectCookie, connectPending, connectStart, connectSta
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
-import { driveDo, driveHealth, driveListen, driveRouter, driveState } from './drive.mjs'
+import { driveDo, driveHealth, driveListen, driveRouter, driveState, nameList } from './drive.mjs'
+import { fixDo, fixInit } from './fix.mjs'
 import { allowHow } from './mac-allow.cjs'
 import { deskHealth, deskPeek, deskPicked, deskReady, deskWhy } from './desk.mjs'
 import { aosCreate, aosCreateTask, aosLive, aosSignin, aosSignout, aosStart, ticketOf } from './aos.mjs'
@@ -633,6 +634,8 @@ async function noteNow(e) {
 }
 const aosTask = async (t) => { const c = await aosCreateTask(t); aosCache.at = 0; return c.ok ? { ...c, url: `${AOS_URL}/squad/${c.task.id}` } : c }
 // one way in: work that is said in live control goes to the same planner as Ask, and the planner can hand a request to the screen
+// names that must survive a correction: the ones you listed in Setup, and the people you have chats with
+fixInit({ on: async () => (await caps()).claude !== false, names: () => [...new Set([...nameList(), ...(teamsState().chats || []).map((c) => String(c.name || '').replace(/[^\p{L}\d .&'-]/gu, '').trim()).filter((n) => n.length > 2 && n.length < 40)])].slice(0, 120) })
 driveRouter((text, o) => jobsDo({ do: 'plan', text, ctx: { spoken: !!o?.spoken, auto: true } }))
 if (process.env.CORTEX_TEST !== '1') briefInit({ get: (p) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-lead-hub': '1', ...KEYH } }).then((r) => r.json()).catch(() => null), note: (e) => noteNow(e).catch(() => {}) })
 void jobsInit({ ...(process.env.CORTEX_TEST === '1' ? {} : { deckSend: (tile, text) => deckSend(sh, tile, text), deckStart: (folder, name, prompt) => deckStart(sh, folder, name, prompt) }), teamsLive: () => teamsState().live, people: (q) => prManage.people(q).people, prDo: (act, id, o) => (!isOn('azure') ? { ok: false, why: 'Azure DevOps is switched off in Settings.' } : act === 'vote' ? prManage.vote(id, o) : act === 'reviewer' ? prManage.reviewer(id, o) : prManage.comment(id, o)), chats: () => teamsState().chats, screen: (task, from) => (fakeDrive ? fakeDrive.do : driveDo)({ do: 'start', task, from }), review, reviewOn: async () => isOn('azure'), prDetail, note: (e) => { void noteNow(e).catch(() => {}) }, aosTask: AOS_FAKE ? (t) => fakeAos('add', 'free-' + t.title.replace(/\W+/g, '-').toLowerCase(), t.title) : aosTask, sh, aos, aosAdd: AOS_FAKE ? (id) => fakeAos('add', id, 'Ticket ' + id) : aosAddTicket, aosStart: AOS_FAKE ? (id) => fakeAos('start', id) : aosStart, post: selfPost, tfsNew, tfsEdit, tfsRead, tfsFind, tfsDrop, tfsKinds, teamsSend, teamsOn: () => (TEAMS_FAKE ? TEAMS_FAKE !== 'off' : helperOn()), cached, emit, port: PORT, fresh: () => { cache.at = 0 } })
@@ -860,6 +863,12 @@ http.createServer(async (req, res) => {
       if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
       let body = ''; for await (const c of req) { body += c; if (body.length > 80000) break }
       return send(res, 200, await worksDo(JSON.parse(body || '{}')))
+    }
+    if (req.method === 'POST' && pth === '/api/fix') { // what is typed in Ask, with its spelling put right. Nothing is kept
+      if (req.headers['x-lead-hub'] !== '1') return send(res, 403, { error: 'missing header' })
+      let body = ''; for await (const c of req) { body += c; if (body.length > 16000) break }
+      let j; try { j = JSON.parse(body || '{}') } catch { return send(res, 400, { ok: false, error: 'bad json' }) }
+      return send(res, 200, await fixDo(j))
     }
     if (pth === '/api/jobs') { // work started from Ask: branch folder, local server, Claude terminal, followed live
       if (req.method === 'GET') return send(res, 200, await jobsState())

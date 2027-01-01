@@ -2,6 +2,7 @@
  *  Same standard as on the computer: the card shows what goes out, it can be changed, it counts down, and what reaches other people waits for a press.
  *  It talks only to /p/work/* of the computer's phone server. */
 import { pload } from './ui/pload'
+import { watchFix } from './core/fix'
 import { startOrb, startSky } from './phone-orb'
 import { pi } from './phone-icons'
 import { listen, tidy, voiceCan, VOICE_WHY, type Listening } from './phone-voice'
@@ -22,7 +23,7 @@ interface Line { n: number; t: string; who: string; ini: string; repo: string; t
 interface Row { go?: string; id?: string; t: string; sub?: string; at?: number; tags?: { t: string; c: string }[]; pct?: number; q?: string; n?: number; dot?: string }
 interface Glance { review: number; prs: number; tickets: number; reach: boolean; aos?: number; aosAll?: number; alerts?: number; people?: number; limit?: number }
 interface Desk { phase: string; task: string; say: string; error: string; ready: string; steps: { text: string; state: string; why?: string }[]; ask: { id: string; kind: string; text: string; why?: string; typed?: string } | null }
-interface Got { pr?: Pr; hint?: string; team?: TeamV; m?: Member; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[]; filters?: { k: string; t: string; n: number }[]; prs?: Line[] }
+interface Got { /** the corrected sentence */ text?: string; pr?: Pr; hint?: string; team?: TeamV; m?: Member; plan?: Plan; results?: { key: string; ok: boolean; why: string }[]; url?: string; img?: string; desk?: Desk; deskAsk?: string; deskGo?: string; ok?: boolean; say?: string; why?: string; job?: Card; jobs?: Card[]; sessions?: Ses[]; day?: DayV; glance?: Glance; list?: Listing; talk?: { r: string; t: string; at?: number; name?: string; err?: boolean }[]; note?: string; now?: number; error?: string; title?: string; sub?: string; groups?: { name: string; none?: string; items: Row[] }[]; filters?: { k: string; t: string; n: number }[]; prs?: Line[] }
 interface Turn { you?: string; html?: string; job?: string; /** the job's title, for when the job itself is gone */ jt?: string; wait?: boolean; at?: number; /** a task for the computer's screen that waits for Start */ dk?: string; /** one that was started */ dl?: string; /** a short confirmation (`c`), or Cortex asking you something back (`q`) */ k?: 'c' | 'q' }
 export type Tab = 'brain' | 'work' | 'sessions' | 'home'
 type Seg = 'need' | 'run' | 'done'
@@ -485,7 +486,7 @@ async function talk() {
   if (!text) return vo('idle', r.error ?? (r.text ? 'I did not hear anything.' : '')); vo('idle'); void ask(text, true)
 }
 const STAGE = ['Understanding what you mean…', 'Looking at your work…', 'Still on it…']
-async function ask(text: string, spoken = false) {
+async function ask(text: string, spoken = false, typed?: string) {
   if (!text) return
   const to = /^(?:open|go to|show)(?: the| my)? (brain|home|work|jobs|sessions?|terminals?|me|day|today|reviews?|tickets?|agent os|alerts?|team|usage)(?: (?:tab|page|screen))?$/i.exec(text)?.[1]?.toLowerCase()
   if (to && !scr) { askOpen(false); const pg = /review/.test(to) ? 'reviews' : /ticket/.test(to) ? 'tickets' : /agent/.test(to) ? 'agentos' : /alert/.test(to) ? 'alerts' : /team|usage/.test(to) ? to : ''; return pg ? void openPage(pg) : go(/brain|home/.test(to) ? 'brain' : /work|jobs/.test(to) ? 'work' : /session|terminal/.test(to) ? 'sessions' : 'home') }
@@ -494,7 +495,7 @@ async function ask(text: string, spoken = false) {
   // the last lines of this conversation go along, so a follow-up is understood
   const said2 = thread.filter((t) => !t.wait && t.you && Date.now() - (t.at ?? 0) < 1800000).slice(-6).map((t) => `You: ${t.you}\nCortex: ${t.dk ?? t.dl ? 'Screen task: ' + (t.dk ?? t.dl) : t.job ? 'Made a job: ' + (t.jt ?? '') : (t.html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)}`).join('\n').slice(-1500)
   const w: Turn = { you: text, html: STAGE[0], wait: true }; sayTurn(w); let n = 0, live = ''; const tick = setInterval(() => { n++; void call('thinking').then((x) => { if (!w.wait) return; if (x.say) live = x.say; w.html = live ? esc(live) : STAGE[Math.min(Math.floor(n / 2), STAGE.length - 1)]; drawThread() }) }, 1300)
-  const r = await call('ask', { text, ...(said2 ? { chat: said2 } : {}), auto: !spoken && $<HTMLInputElement>('#wauto').checked, ...(scr ? { desk: true, auto: !spoken, step: localStorage.getItem('cx.step') === '1' } : {}) }); clearInterval(tick); busy = false; $<HTMLButtonElement>('#ask button').disabled = false; vorb?.busy(0); w.wait = false
+  const r = await call('ask', { text, ...(typed && typed !== text ? { typed } : {}), ...(said2 ? { chat: said2 } : {}), auto: !spoken && $<HTMLInputElement>('#wauto').checked, ...(scr ? { desk: true, auto: !spoken, step: localStorage.getItem('cx.step') === '1' } : {}) }); clearInterval(tick); busy = false; $<HTMLButtonElement>('#ask button').disabled = false; vorb?.busy(0); w.wait = false
   if (r.deskGo) { w.dl = r.deskGo; w.html = undefined; scrSet(true); navigator.vibrate?.(12) } else if (r.deskAsk) { w.dk = r.deskAsk; w.html = undefined } else if (r.job) { w.job = r.job.id; w.jt = r.job.title; w.html = undefined; segPick = false; navigator.vibrate?.(12) } else if (r.list) w.html = listHtml(r.list); else { const t = r.say ?? r.why ?? 'That did not work.'; if (t.length < 170 && !t.includes('\n')) { w.html = esc(t); w.k = /\?\s*$/.test(t) || !r.ok ? 'q' : 'c' } else w.html = md(t) }
   if (spoken && localStorage.getItem('cx.speak') !== '0' && 'speechSynthesis' in window) { const t = (r.deskGo ? 'Started on your screen.' : r.deskAsk ? 'Press Start to work the screen.' : r.job ? r.job.title + (needs(r.job) ? '. It waits for your press.' : '. Started.') : r.list ? r.list.title : r.say ?? r.why ?? '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').slice(0, 420); if (t) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)) } }
   talkAdd(w); keepChat(); drawThread(true, 2); draw()
@@ -539,7 +540,8 @@ export const heroRot = (r: number): void => { orb?.rot(r) }
 export function startWork(tok: () => string, goTab: (t: Tab) => void, cap: (t: string) => string | null, ready: () => void) {
   onReady = ready; token = tok; go = goTab; capture = cap; const lite = localStorage.getItem('cx.lite') === '1', few = lite ? { n: 1500 } : {}
   orb = startOrb($<HTMLCanvasElement>('#brain canvas'), { dust: false, ...few }); vorb = startOrb($<HTMLCanvasElement>('.vo canvas'), { ...few }); dorb = startOrb($<HTMLCanvasElement>('#orb canvas'), { n: lite ? 280 : 700, spin: 4, scale: 1, dot: lite ? 1.4 : 1, dust: false }); if (!lite) startSky($<HTMLCanvasElement>('#sky'))
-  $('#ask').addEventListener('submit', (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#ask input'), t = i.value.trim(); if (!t) return; i.value = ''; i.blur(); void ask(t) })
+  const fix = watchFix($<HTMLInputElement>('#ask input'), (b) => call('fix', b), () => !scr); $('#ask input').addEventListener('focus', () => fix.warm())
+  $('#ask').addEventListener('submit', (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#ask input'), t = i.value.trim(); if (!t || i.readOnly) return; void fix.take(t).then((text) => { i.value = ''; i.blur(); void ask(text, false, t) }) })
   $<HTMLInputElement>('#wauto').checked = localStorage.getItem('cx.auto') !== '0'; $('#wauto').addEventListener('change', () => localStorage.setItem('cx.auto', $<HTMLInputElement>('#wauto').checked ? '1' : '0'))
   // the dock's middle button: a tap opens Ask, holding it starts listening right away
   const o = $('#orb'); let hold = 0, held = false

@@ -29,4 +29,6 @@ export const change = () => { tell(); save().catch(() => {}) }
 /** The work item that was created, changed or read last: what "it" means in the next sentence. */
 export const recent = { id: '', at: 0 }
 export const step = (kind, text, detail) => ({ kind, text, ...(detail ? { detail } : {}), state: 'todo' })
+/** What was typed, when Ask corrected its spelling: for the AI, in case the correction missed the meaning. */
+export const typedAs = (ctx, text) => { const t = str(ctx?.typed, 1500); return t && t !== text ? ` (typed as: "${t}"; where the two differ in meaning, what was typed counts)` : '' }
 export const str = (v, n = 200) => String(v ?? '').trim().slice(0, n)

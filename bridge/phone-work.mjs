@@ -8,6 +8,7 @@
 // What it is given: jobs, terminal names and conversations, your tickets, open pull requests, Agent OS tasks and bell notices as short lines, today's plan, usage numbers.
 //   and open one person of the team: their Cadence day (tasks, hours, standup, overdue), their open tickets and their pull requests. The lead asked for this on 2026-12-23; before that, other people's days stayed on the computer.
 // What it never gets: chats, leave, files, a shell, or any other route of the bridge. The pages only read; nothing in them changes anything.
+import { fixDo } from './fix.mjs'
 let D = {}
 export const workInit = (deps) => { D = deps }
 const s = (v, n = 1500) => String(v ?? '').trim().slice(0, n)
@@ -288,6 +289,7 @@ async function answer(p, b, t) {
     return { ok: !!r.ok, say: r.say || r.why || (r.job?.grave ? 'This can reach other people or cannot be undone, so it waits for your press under Work.' : 'Passed on.'), job: r.job ? card(r.job) : undefined, jobs: await list() }
   }
   if (p === 'thinking') return { ok: true, say: s(D.agentNow?.('phone'), 120) } // what the AI is doing right now, for the phone that waits
+  if (p === 'fix') return fixDo({ text: b.text, recent: b.recent, draft: b.draft === true, warm: b.warm === true }) // the spelling of what is typed on the phone
   if (p === 'ask') {
     const text = s(b.text), chat = s(b.chat, 1500); if (!text) return { ok: false, why: 'Say what to do.' }
     // A first request for the screen starts nothing: the phone shows the task with a Start button. After that the phone is in its screen mode (b.desk) until you leave it:
@@ -300,7 +302,7 @@ async function answer(p, b, t) {
       return { ok: true, deskAsk: task, say: 'This works your computer’s screen. Press Start when you are ready.', jobs: await list() }
     }
     const first = (await message(text)) || dayLine(text, t) || await tickets(text); if (first && !first.job) return { ...first, jobs: await list() }
-    let r = first || await D.jobsDo({ do: 'plan', text, ctx: { auto: b.auto !== false, phone: true, ...(chat ? { chat } : {}) }, form: b.form }) // form: only the tests use it
+    let r = first || await D.jobsDo({ do: 'plan', text, ctx: { auto: b.auto !== false, phone: true, ...(typeof b.typed === 'string' ? { typed: s(b.typed) } : {}), ...(chat ? { chat } : {}) }, form: b.form }) // form: only the tests use it
     if (r.none) return { ...(await question(text, chat)), jobs: await list() }
     return { ok: !!r.ok, say: r.say || r.why, job: r.job ? card(r.job) : undefined, jobs: await list() }
   }

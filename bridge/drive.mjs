@@ -357,6 +357,8 @@ function vocab() {
   const all = [...NAMES, ...own.split('\n').map((x) => x.trim()).filter((x) => /^[\p{L}\d][\p{L}\d .+#-]{2,30}$/u.test(x)), ...(String(opt.notes || '').match(/\b[A-Z][A-Za-z0-9]{3,}\b/g) || [])]
   names = [...new Map(all.map((x) => [x.toLowerCase().replace(/\s+/g, ''), x])).entries()].map(([k, v]) => ({ k, v })); return names
 }
+/** The names to get right, for the other parts that read what you write. */
+export const nameList = () => vocab().map((x) => x.v)
 /** What was heard, with your names put right. Two words that together are one of the names are joined; a word one letter away from a name (two, for long names) becomes the name. Ordinary words are left alone. */
 export function fixNames(text) {
   const V = vocab(), w = String(text || '').split(/(\s+)/), bare = (x) => x.toLowerCase().replace(/[^\p{L}\d]/gu, ''), tail = (x) => /[^\p{L}\d]+$/u.exec(x)?.[0] || ''

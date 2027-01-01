@@ -23,6 +23,8 @@ import { li } from './lucide'
 import { renderAI } from './airender'
 import { fillJobs, followHtml, holdJobs, jobSlot } from './jobs'
 import { route } from '../core/route'
+import { watchFix } from '../core/fix'
+import { postJson } from '../core/http'
 import { following, makeJob, onJobs } from '../core/jobs'
 import { autoSwitch, countActs, countLine } from './countdown'
 import { boardAnswer } from '../core/boardask'
@@ -199,7 +201,7 @@ function paint() {
     if (fol !== null) { patch(body, followHtml(fol)); fillJobs(body); panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length; body.scrollTop = scroll; return }
     if (hist) { patch(body, histHtml()); panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length; return }
     patch(body, log.length
-      ? log.map((m, i) => { const html = m.me ? `<div class="msg me">${esc(m.me)}${m.via === 'notch' ? `<small class="via">From the notch${m.at ? ' · ' + fmt(m.at) : ''}</small>` : ''}</div>` : answerHtml(m.a!, i); return i >= seen ? html.replace('class="msg ', 'class="msg in ') : html }).join('') + (follow.length ? `<div class="afollow"><span>Try next</span>${follow.map((x) => `<button class="jchip" data-chip="${esc(x.q)}">${li(x.icon, 13)}${esc(x.title)}</button>`).join('')}</div>` : '')
+      ? log.map((m, i) => { const html = m.me ? `<div class="msg me"${m.typed ? ` title="You typed: ${esc(m.typed)}"` : ''}>${esc(m.me)}${m.via === 'notch' ? `<small class="via">From the notch${m.at ? ' · ' + fmt(m.at) : ''}</small>` : ''}</div>` : answerHtml(m.a!, i); return i >= seen ? html.replace('class="msg ', 'class="msg in ') : html }).join('') + (follow.length ? `<div class="afollow"><span>Try next</span>${follow.map((x) => `<button class="jchip" data-chip="${esc(x.q)}">${li(x.icon, 13)}${esc(x.title)}</button>`).join('')}</div>` : '')
       : `<div class="ahero"><span class="aorb big"><i></i><i></i><i></i></span><h2>Ask Cortex</h2><p>Answers come from your live PRs, people, tickets and terminals. Nothing is sent or changed unless you approve it.</p></div><div class="acards">${STARTERS.map((x) => `<button class="acard" data-chip="${esc(x.q)}"><i>${li(x.icon, 17)}</i><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></button>`).join('')}</div>`)
     panel.querySelector<HTMLElement>('[data-newchat]')!.hidden = !log.length
   }
@@ -293,32 +295,32 @@ async function deliver(m: Tmsg) {
   if (panel.hidden) pushLocal({ type: 'teams.msg', tone: r.ok ? 'good' : 'bad', title: r.ok ? `Sent to ${to.name}` : `Not sent to ${to.name}`, body: r.ok ? m.message : r.why, key: to.id })
 }
 const holdMsgs = (): boolean => { let any = false; for (const x of log) if (x.a?.kind === 'tmsg' && (x.a.state === 'wait' || x.a.state === 'fixing')) { x.a.state = undefined; x.a.note = 'Not sent. Change it if you like, then press Send.'; any = true } if (any) paint(); return any }
-async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
+async function ask(text: string, o2: { work?: boolean; wait?: boolean; /** what you typed, when `text` is that with its spelling put right */ typed?: string } = {}) {
   if (o2.work && busy) { stopAsk(); await new Promise((r) => setTimeout(r, 60)) } // a button asked for work: it comes before an answer still being written
   const o = store.get('org'); if (!o || !text.trim()) return
-  hist = false; fol = null
+  hist = false; fol = null; const ty = o2.typed && o2.typed !== text ? { typed: o2.typed } : {}
   const rx = { busy: !!busy, hasChat: (r: string) => !!messageCard(r) }; let rt = o2.work ? { to: 'work' as const, text, forced: true } as ReturnType<typeof route> : route(text, o, rx); if (rt.to === 'screen') { text = '/do ' + rt.text; rt = route(text, o, rx) } // what this sentence is: core/route.ts
   const card = rt.to === 'message' ? messageCard(rt.rest) : null
   const spoken = document.documentElement.dataset.spoken === '1'; delete document.documentElement.dataset.spoken
-  if (card) { const mine = { me: text }, en = { a: card }; log.push(mine, en); log = log.slice(-LINES); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text) } return }
+  if (card) { const mine = { me: text, ...ty }, en = { a: card }; log.push(mine, en); log = log.slice(-LINES); paint(); if (card.kind === 'tmsg' && card.to.length === 1 && card.message && !(await prepare(card, text, !spoken))) { log = log.filter((x) => x !== mine && x !== en); return ask('/ask ' + text, { ...ty }) } return }
   // "8.7.10 items running, done, in arch review": tickets from TFS beside their Agent OS stage, read and counted here, not by the AI
   const bq = rt.to === 'board' ? rt.ask : null
-  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text }, en); log = log.slice(-LINES); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
+  if (bq && !busy) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Reading TFS and Agent OS…', pending: true } }; log.push({ me: text, ...ty }, en); log = log.slice(-LINES); paint(); en.a = await boardAnswer(bq, o); paint(); return void setTimeout(() => [...panel.querySelectorAll<HTMLElement>('.msg.me')].pop()?.scrollIntoView({ block: 'start' }), 60) }
   // work, not a question: a ticket, a branch, a server, a Claude terminal. The AI reads the sentence; what it plans is shown as a card that starts by itself unless you stop it
   const wk = rt.to === 'work' && rt.forced ? rt.text : undefined
   // going somewhere, or a plain reminder or note: at once, no AI. All else is thought about
   const AT_ONCE = ['remember', 'remind', 'forgetall', 'go', 'workspace', 'open'], think = rt.to === 'think' && hasCap('claude') && !AT_ONCE.includes(answer(o, text, store.get('activity')).kind)
   if (rt.to === 'work' || think) {
-    const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text }, entry); log = log.slice(-LINES)
+    const said = wk ?? text, entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }; log.push({ me: text, ...ty }, entry); log = log.slice(-LINES)
     const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, said) }; paint()
     const pr = [...said.matchAll(/\b(\d{3,7})\b/g)].map((x) => o.prs.find((p) => p.id === x[1])).find(Boolean), shown = document.querySelector<HTMLElement>('.drawer.open [data-aosadd], .tgp [data-aosadd]')?.dataset.aosadd
     const offStep = onEvent('agent', (m) => { let e: { from?: string; step?: string } = {}; try { e = JSON.parse(m.data) } catch { return } if (e.from === 'desk' && e.step && busy === mine && (entry.a as { pending?: boolean } | undefined)?.pending) { entry.a = { kind: 'text', text: e.step, pending: true }; paint() } })
-    const r = await planJob(said, { spoken, auto: !o2.wait && autoSend(), ...(think ? { reason: true } : {}), open: openNow(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
+    const r = await planJob(said, { spoken, ...ty, auto: !o2.wait && autoSend(), ...(think ? { reason: true } : {}), open: openNow(), ticket: shown, chat: log.slice(-8, -2).map((m) => m.me ?? m.a?.text ?? '').join('\n').slice(0, 1200), ...(pr ? { pr: `#${pr.id} "${pr.title}" in ${pr.repo}` } : {}) }, mine.ctl.signal)
     offStep(); clearInterval(mine.timer); busy = null; const k = log.indexOf(entry); seen = k < 0 ? log.length : k
     if (r.show) dispatchEvent(new CustomEvent('cortex:terminal', { detail: r.show }))
     if (r.why === 'stopped') { entry.a = { kind: 'text', text: 'Stopped. Nothing was started.' }; return paint() }
     if (think && !r.ok && /^The AI did not answer/.test(r.why ?? '')) { const byData = answer(o, text, store.get('activity')); if (!(byData.kind === 'text' && byData.unknown)) { entry.a = byData; return paint() } } // no AI just now: what the fixed rules know
-    if (r.none && !wk) { log.splice(Math.max(0, k - 1), 2); return ask('/ask ' + text) }
+    if (r.none && !wk) { log.splice(Math.max(0, k - 1), 2); return ask('/ask ' + text, { ...ty }) }
     entry.a = r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: r.say ?? r.why ?? 'That is not something I can start. Say which ticket, branch or project.' }
     return paint()
   }
@@ -331,14 +333,14 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
     const r: Result = runCommand(o, sl[1]!.toLowerCase(), sl[2]!)
     if ('clear' in r) { newChat(); return paint() }
     if ('ai' in r) { forced = r.ai; a = { kind: 'text', text: '' } }
-    else if ('run' in r) { log.push({ me: text }, { a: { kind: 'text', text: r.text } }); log = log.slice(-LINES); r.run(); return paint() }
-    else if ('wait' in r) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: r.text } }; log.push({ me: text }, en); log = log.slice(-LINES); paint(); en.a = await r.wait; return paint() }
+    else if ('run' in r) { log.push({ me: text, ...ty }, { a: { kind: 'text', text: r.text } }); log = log.slice(-LINES); r.run(); return paint() }
+    else if ('wait' in r) { const en: { me?: string; a?: Answer } = { a: { kind: 'text', text: r.text } }; log.push({ me: text, ...ty }, en); log = log.slice(-LINES); paint(); en.a = await r.wait; return paint() }
     else { a = r; local = true }
   } else a = answer(o, text, store.get('activity'))
   if (forced !== null) text = forced
   // Explicit navigation/memory commands stay instant and local (the AI itself never takes actions).
   if (local || a.kind === 'remember' || a.kind === 'remind' || a.kind === 'forgetall' || a.kind === 'go' || a.kind === 'workspace' || a.kind === 'open') {
-    log.push({ me: text }, { a }); log = log.slice(-LINES)
+    log.push({ me: text, ...ty }, { a }); log = log.slice(-LINES)
     if (a.kind === 'remember') addNote(a.note, a.idea)
     else if (a.kind === 'remind') addReminder(a.reminder)
     else if (a.kind === 'forgetall') forgetAll()
@@ -350,11 +352,11 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
   // Everything else is a question → answered by the real AI (Claude CLI via the bridge), read-only.
   // What the fixed rules already worked out from your data. It is shown when there is no AI here, or when the AI cannot be reached.
   const byRules = forced === null && !(a.kind === 'text' && a.unknown) ? a : null
-  if (byRules && !hasCap('claude')) { log.push({ me: text }, { a: byRules }); log = log.slice(-LINES); return paint() }
-  if (busy) { log.push({ me: text }, { a: { kind: 'text', text: 'I am still answering the question before this one. Press Stop, or ask again when it is done.' } }); log = log.slice(-LINES); return paint() }
+  if (byRules && !hasCap('claude')) { log.push({ me: text, ...ty }, { a: byRules }); log = log.slice(-LINES); return paint() }
+  if (busy) { log.push({ me: text, ...ty }, { a: { kind: 'text', text: 'I am still answering the question before this one. Press Stop, or ask again when it is done.' } }); log = log.slice(-LINES); return paint() }
   // kept by reference: commands you run meanwhile add messages after it
   const entry: { me?: string; a?: Answer } = { a: { kind: 'text', text: 'Thinking…', pending: true } }
-  log.push({ me: text }, entry); log = log.slice(-LINES)
+  log.push({ me: text, ...ty }, entry); log = log.slice(-LINES)
   const mine = busy = { ctl: new AbortController(), t0: Date.now(), timer: window.setInterval(tickThink, 400), about: subjectsOf(o, text) }; paint()
   await loadCad2()
   const r = mine.ctl.signal.aborted ? { ok: false, stopped: true } as Awaited<ReturnType<typeof askAI>> : await askAI(text, aiContext(o, text), mine.ctl.signal)
@@ -367,9 +369,10 @@ async function ask(text: string, o2: { work?: boolean; wait?: boolean } = {}) {
   if (sp?.msgs.length) { const k = log.indexOf(entry); log.splice(k < 0 ? log.length : k + 1, 0, ...sp.msgs.map((a2) => ({ a: a2 }))) }
   paint()
 }
+let askFix: ReturnType<typeof watchFix> | null = null
 const stopSpeech = () => { try { speechSynthesis.cancel() } catch { /* none */ } speaking = false }
 /** `glance`: it came out under the pointer, so the keyboard stays where it was. */
-export function open(m: Mode = mode, glance = false) { if (m === 'ask') follow(); mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') void jobDo({ do: 'warm' }); if (m === 'ask' && !glance) requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
+export function open(m: Mode = mode, glance = false) { if (m === 'ask') follow(); mode = m; document.documentElement.dataset.motion = store.get('settings').anim; panel.hidden = false; pressed(); paint(); const bd = panel.querySelector<HTMLElement>('.asst-body')!; bd.classList.remove('enter'); void bd.offsetWidth; bd.classList.add('enter'); setTimeout(() => bd.classList.remove('enter'), 1100); if (m === 'ask') { void jobDo({ do: 'warm' }); askFix?.warm() } if (m === 'ask' && !glance) requestAnimationFrame(() => panel.querySelector<HTMLInputElement>('.askform input')?.focus()) }
 export function close() { panel.hidden = true; stopSpeech(); pressed() }
 const pressed = () => document.querySelectorAll<HTMLElement>('.isl [data-open]').forEach((b) => b.setAttribute('aria-pressed', String(!panel.hidden && b.dataset.open === mode)))
 
@@ -447,6 +450,7 @@ export function mountAssistant(parent: HTMLElement) {
     menu.innerHTML = mitems.map((c, i) => `<button type="button" role="option" aria-selected="${i === msel}" data-cmd="${c.name}"><i>${li(c.icon, 15)}</i><b>/${c.name}</b><span>${esc(c.desc)}</span><small>${esc(c.args)}</small></button>`).join('')
   }
   const pickCmd = (c: (typeof COMMANDS)[number]) => { inp.value = `/${c.name}${c.args || c.needsArg ? ' ' : ''}`; menu.hidden = true; inp.focus(); if (!c.args && !c.needsArg) panel.querySelector<HTMLFormElement>('.askform')!.requestSubmit() }
+  const fix = askFix = watchFix(inp, (b) => postJson('/api/fix', b).then((r) => r.json()), () => hasCap('claude'), () => [...log].reverse().find((m) => m.a?.text)?.a?.text ?? '')
   inp.addEventListener('input', () => { msel = 0; drawMenu() })
   inp.addEventListener('keydown', (e) => {
     if (menu.hidden) return
@@ -455,7 +459,7 @@ export function mountAssistant(parent: HTMLElement) {
     else if (e.key === 'Escape') { e.stopPropagation(); menu.hidden = true }
   })
   menu.addEventListener('mousedown', (e) => { e.preventDefault(); const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cmd]'); const c = COMMANDS.find((x) => x.name === b?.dataset.cmd); if (c) pickCmd(c) })
-  panel.querySelector('.askform')!.addEventListener('submit', (e) => { e.preventDefault(); const i = panel.querySelector<HTMLInputElement>('.askform input')!; if (busy) return stopAsk(); const v = i.value; i.value = ''; menu.hidden = true; ask(v) })
+  panel.querySelector('.askform')!.addEventListener('submit', (e) => { e.preventDefault(); const i = panel.querySelector<HTMLInputElement>('.askform input')!; if (i.readOnly) return; if (busy) return stopAsk(); const v = i.value.trim(); menu.hidden = true; void fix.take(v).then((text) => { i.value = ''; return ask(text, { typed: v }) }) })
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable
     if (e.key === 'Escape' && !panel.hidden && [holdMsgs(), holdJobs()].some(Boolean)) { e.stopPropagation(); return }

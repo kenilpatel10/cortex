@@ -1,6 +1,7 @@
 // The ask-from-anywhere bar (quick.html, shown by desktop/quick.cjs on a system-wide shortcut): type or say a request, see Cortex think, read the answer, without leaving the app you are in.
 // It sends the sentence to the same planner as Ask. An answer is shown here; work that Cortex starts (a terminal, a review, a message) is shown as a short card with its countdown.
 import { postJson } from './core/http'
+import { watchFix } from './core/fix'
 import { addAsked, CHATS, lastAsked, NOW, setNow, tail } from './core/chats'
 import { phaseOf, tellJob } from './core/jobtell'
 import type { Job as Live } from './core/jobs'
@@ -21,7 +22,7 @@ interface Job { kind?: string; make?: { text?: string }; id: string; title: stri
 /** A ticket or a pull request the answer is about. */
 interface Card { k: 'ticket' | 'pr'; id: string; title: string; type?: string; state?: string; who?: string; pri?: string; repo?: string; target?: string; url?: string; done?: string }
 interface Told { ok: boolean; none?: boolean; say?: string; why?: string; held?: boolean; job?: Job; jobs?: string[]; did?: string[]; cards?: Card[] }
-interface Turn { q: string; a: string; bad?: boolean; job?: Job; gone?: string; wait?: boolean; step?: string; did?: string[]; cards?: Card[]; said?: boolean; /** kept by the bar itself (a log, a reminder, a note): its lines, and how to take it back */ rows?: { t: string; r?: string; s?: string }[]; undo?: () => boolean | Promise<boolean>; own?: boolean }
+interface Turn { q: string; /** what you typed, when its spelling was put right */ typed?: string; a: string; bad?: boolean; job?: Job; gone?: string; wait?: boolean; step?: string; did?: string[]; cards?: Card[]; said?: boolean; /** kept by the bar itself (a log, a reminder, a note): its lines, and how to take it back */ rows?: { t: string; r?: string; s?: string }[]; undo?: () => boolean | Promise<boolean>; own?: boolean }
 /** What the bar does with your words. Each has a tab here and a key of its own in every app (desktop/quick.cjs). */
 type Mode = 'ask' | 'log' | 'remind' | 'note' | 'idea'
 interface Note { /** a reminder that rings: its id */ rem?: string; type: string; tone?: string; title: string; body?: string; ask?: string; act?: string; chat?: string; url?: string }
@@ -128,7 +129,7 @@ function go(to: State, quiet = false, soft = false) {
   clearTimeout(byeT); const from = state; state = to; if (to !== 'note') dry()
   // out of nothing: start from the notch's own shape, then grow
   if (from === 'closed' && to !== 'closed') { state = 'closed'; snap = true; fit(); void isle.offsetWidth; snap = false; fit(); void isle.offsetWidth; state = to; if (to === 'open') brain.intro() }
-  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); if (!soft) { shell?.focus(); box.focus() } }
+  if (to === 'open') { if (from !== 'open' && !quiet) burst(); fresh = false; clearTimeout(noteT); paint(); if (!soft) { shell?.focus(); box.focus(); fix.warm() } }
   else if (to === 'note') { fit(); if (from === 'closed') burst() }
   else if (to === 'mini') { if (!box.value && !busy && !ear) { mode = 'ask'; box.placeholder = MODES.ask.ph } box.blur(); fit(); if (!soft) shell?.rest() }
   else { fit(); byeT = window.setTimeout(() => { if (state === 'closed') shell?.hide() }, 380) }
@@ -150,7 +151,7 @@ function cardHtml(c: Card): string {
   return c.url ? `<a class="cd" href="${esc(c.url)}" target="_blank" rel="noopener" title="Open in the browser">${body}</a>` : `<div class="cd">${body}</div>`
 }
 function turnHtml(t: Turn, i: number): string {
-  const me = !t.q ? '' : `<div class="me"><span>${t.said ? '<i class="sd" title="You said this"></i>' : ''}${esc(t.q)}</span></div>`
+  const me = !t.q ? '' : `<div class="me"${t.typed ? ` title="You typed: ${esc(t.typed)}"` : ''}><span>${t.said ? '<i class="sd" title="You said this"></i>' : ''}${esc(t.q)}</span></div>`
   if (t.wait) return me + `<div class="a wait">${pload(t.step || 'Thinking…', 'sm')}</div>`
   const un = t.undo ? `<div class="un"><span>${t.a ? md(t.a).replace(/^<p>|<\/p>$/g, '') : ''}</span><button class="btn sm" data-un="${i}">Undo</button></div>` : ''
   if (t.rows) return me + `<div class="ai"><div class="lg">${t.rows.map((x) => `<div><i class="tk">✓</i><b>${esc(x.t)}${x.s ? `<br><small>${esc(x.s)}</small>` : ''}</b>${x.r ? `<em>${esc(x.r)}</em>` : ''}</div>`).join('')}</div>${un}</div>`
@@ -164,23 +165,23 @@ function paint() {
   fullB.hidden = mode !== 'ask' || !turns.some((t) => !t.wait && !t.own); out.scrollTop = out.scrollHeight; fit()
   clearInterval(tick); if (turns.some((t) => t.job && !t.gone && t.job.state === 'ready' && left(t.job) > 0)) tick = window.setInterval(paint, 500)
 }
-async function ask(text: string, auto = true) {
-  text = text.trim(); if (!text || busy) return; const t: Turn = { q: text, a: '', wait: true }, ctl = busy = new AbortController(), wasSpoken = spoken, chat = tail(); spoken = false; turns.push(t); turns = turns.slice(-8); box.value = ''; paint()
+async function ask(text: string, auto = true, typed?: string) {
+  text = text.trim(); if (!text || busy) return; if (typed === text) typed = undefined; const t: Turn = { q: text, a: '', wait: true, typed }, ctl = busy = new AbortController(), wasSpoken = spoken, chat = tail(); spoken = false; turns.push(t); turns = turns.slice(-8); box.value = ''; paint()
   const off = onEvent('agent', (m) => { try { const e = JSON.parse(m.data) as { from?: string; step?: string }; if (e.from === 'desk' && e.step && t.wait) { t.step = e.step; paint() } } catch { /* not ours */ } })
-  t.said = wasSpoken; let r: Told; try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, chat } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } }
+  t.said = wasSpoken; let r: Told; try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, chat, typed } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } }
   t.wait = false; if (busy === ctl) busy = null
   // a sentence the planner has no ready plan for is thought through instead, here: the bar never needs the Cortex window to answer
-  if (r.none && !ctl.signal.aborted) { t.wait = true; busy = ctl; paint(); try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, reason: true, chat } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } } t.wait = false; if (busy === ctl) busy = null }
+  if (r.none && !ctl.signal.aborted) { t.wait = true; busy = ctl; paint(); try { r = (await (await postJson('/api/jobs', { do: 'plan', text, ctx: { spoken: wasSpoken, auto, reason: true, chat, typed } }, { signal: ctl.signal })).json()) as Told } catch { r = { ok: false, why: ctl.signal.aborted ? 'Stopped. Nothing was started.' : 'Cortex did not answer. Is it running?' } } t.wait = false; if (busy === ctl) busy = null }
   // several cards were prepared (two people, one message each): each gets its own, under the answer
   if (r.jobs && r.jobs.length > 1) { try { const l = ((await (await fetch('/api/jobs', { cache: 'no-store' })).json()) as { jobs: Job[] }).jobs; for (const id of r.jobs) { const j = l.find((x) => x.id === id); if (j && id !== r.job?.id) turns.push({ q: '', a: '', job: j }) } } catch { /* they are in Cortex all the same */ } }
   off(); t.did = r.did; t.cards = r.cards; if (r.job) { t.job = r.job; t.a = r.say ?? '' } else { t.a = r.say ?? r.why ?? 'That is not something I can do from here.'; t.bad = !r.say }
   // the same talk is in Cortex: kept with what you asked there
-  if (!ctl.signal.aborted) addAsked(text, r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: t.a, src: 'Answered at the notch' })
+  if (!ctl.signal.aborted) addAsked(text, r.job ? { kind: 'job', text: r.say ?? (r.held ? 'This one needs your OK first.' : 'Here is what I will do:'), ids: r.jobs?.length ? r.jobs : [r.job.id] } : { kind: 'text', text: t.a, src: 'Answered at the notch' }, typed)
   // answered while it was shrunk: the small sign lights up, and waits for you
   fresh = state === 'mini'; paint(); if (state === 'open') box.focus()
 }
 /** What you typed or said goes where the open tab says. */
-const send = (text: string) => (mode === 'ask' ? ask(text) : mode === 'log' ? logIt(text) : keepIt(text))
+const send = (text: string, typed?: string) => (mode === 'ask' ? ask(text, true, typed) : mode === 'log' ? logIt(text) : keepIt(text))
 /** A short thing was kept: show it, then go back to the notch by itself, unless you are going on. */
 const leave = () => { clearTimeout(byeMode); byeMode = window.setTimeout(() => { if (state !== 'open' || box.value || busy || ear) return; if (hot) return leave(); turns = turns.filter((t) => !t.own); fresh = false; go(L.stay ? 'mini' : 'closed') }, 2600) }
 function keepIt(text: string) {
@@ -239,7 +240,9 @@ isle.addEventListener('click', (e) => { if (state === 'mini' && (e.target as Ele
   // the Cortex icon always opens the ask bar; the rest of the sign opens what waits
   if (notes.length && !fresh && !busy && e.clientX - isle.getBoundingClientRect().left > 62) return showNotes(true); go('open', true) })
 $('#modes').addEventListener('click', (e) => { const m = (e.target as Element).closest<HTMLElement>('[data-m]')?.dataset.m as Mode | undefined; if (m) { setMode(m); box.focus() } })
-$('#f').addEventListener('submit', (e) => { e.preventDefault(); void send(box.value) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
+// corrected while you type, in every tab; what was said has its own corrections
+const fix = watchFix(box, (b) => postJson('/api/fix', b).then((r) => r.json()), () => !ear, () => turns.at(-1)?.a ?? '')
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); if (box.readOnly || busy || ear) return; const v = box.value.trim(); if (spoken) return void send(v); void fix.take(v).then((text) => send(text, v)) }); box.addEventListener('input', () => { clearTimeout(byeMode); if (mode !== 'log') { if (mode === 'ask') keptList(); else tabs(); fit() } goB.hidden = !box.value.trim() || !!busy })
 micB.addEventListener('click', talk); goB.innerHTML = IC.go; fullB.addEventListener('click', () => shell?.open(turns.filter((t) => !t.wait && !t.own).map((t) => ({ q: t.q, a: t.a || (t.job ? `Started: ${t.job.title}` : '') }))))
 out.addEventListener('click', (e) => { const el = e.target as HTMLElement, cp = el.closest<HTMLElement>('[data-copy]'); if (el.closest('[data-undo]')) return void ask('undo that'); const ub = el.closest<HTMLElement>('[data-un]'); if (ub) return void takeBack(Number(ub.dataset.un)); if (cp) { void navigator.clipboard.writeText(turns[Number(cp.dataset.copy)]?.a ?? '').then(() => { cp.querySelector('span')!.textContent = 'Copied'; setTimeout(() => { const x = cp.querySelector('span'); if (x) x.textContent = 'Copy' }, 1400) }).catch(() => {}); return }
   const jb = el.closest<HTMLElement>('[data-job]'); if (jb) return shell?.main?.('cortex:job', jb.dataset.job)

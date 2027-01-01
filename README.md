@@ -88,6 +88,12 @@ A list only reads. Only the columns a list names leave the bridge, and a secret 
 A file with a mistake is skipped and named on the Connected screen; the rest of Cortex is not affected.
 A file in `~/.cortex/connections` is a program that runs with your rights, so only put files there that you trust.
 
+## Spelling in Ask
+
+What you type in Ask, at the notch and on the phone is corrected while you type, so it is mostly ready when you press Enter; it never holds
+Enter for more than a second and a half. Each time you pause, the draft goes to Claude (Sonnet), also when you do not send it, and counts
+toward your Claude usage. Numbers, branches, paths, links and text in quotes stay as typed. Point at a sentence to see what you typed.
+
 ## Where things are kept
 
 - `~/.cortex/settings.json`: your name, addresses, switches, project folders. Nothing secret.
@@ -112,6 +118,7 @@ takes a session cookie for Setup keeps nothing after Cortex quits.
 ## For developers
 
     cd bridge && node test/run.mjs         # bridge tests, against pretend services only
+    cd bridge && node test/fix.mjs         # the spelling correction in Ask (--live: with the real Claude)
     cd bridge && node test/key.mjs         # only the Cortex app may change things or use the screen
     cd cortex && npm test && npm run build
     cd cortex && npm run dev              # the screen alone on http://localhost:5180

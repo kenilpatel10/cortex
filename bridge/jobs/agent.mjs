@@ -4,7 +4,7 @@
 import { claude } from '../drive.mjs'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { D, HOME, jobs, pub, recent, str } from './core.mjs'
+import { D, HOME, jobs, pub, recent, str, typedAs } from './core.mjs'
 import { self } from './local.mjs'
 import { onTeam } from '../alert-rules.mjs'
 import message from './kinds/message.mjs'
@@ -215,7 +215,7 @@ export async function agent(text, ctx = {}, ask) {
     const kinds = /cre|add|new|raise|log|make/i.test(text) ? await D.tfsKinds().catch(() => []) : []
     tell('Thinking')
     const first = !t || t.turns === 1
-    let msg = `${first && notes.length ? `WHAT YOU KNOW ABOUT THIS TEAM (the lead told you; use it):\n${notes.map((n) => '- ' + n).join('\n')}\n\n` : ''}${first && less.length ? `UNDERSTOOD WRONG BEFORE (what was said, and what was meant; do not repeat the mistake):\n${less.map((l) => `- "${l.said}" meant: ${l.meant}`).join('\n')}\n\n` : ''}NOW: ${clock()}.\n${first && ctx.chat ? `LAST LINES OF THE CHAT (background):\n${str(ctx.chat, 1200)}\n` : ''}${recent.id && Date.now() - recent.at < 7200000 ? `The work item talked about last: ${recent.id}.\n` : ''}${kinds.length ? `Kinds of item this TFS has: ${kinds.join(', ')}.\n` : ''}${ctx.phone ? '' : around(ctx)}The lead says: "${text}"`
+    let msg = `${first && notes.length ? `WHAT YOU KNOW ABOUT THIS TEAM (the lead told you; use it):\n${notes.map((n) => '- ' + n).join('\n')}\n\n` : ''}${first && less.length ? `UNDERSTOOD WRONG BEFORE (what was said, and what was meant; do not repeat the mistake):\n${less.map((l) => `- "${l.said}" meant: ${l.meant}`).join('\n')}\n\n` : ''}NOW: ${clock()}.\n${first && ctx.chat ? `LAST LINES OF THE CHAT (background):\n${str(ctx.chat, 1200)}\n` : ''}${recent.id && Date.now() - recent.at < 7200000 ? `The work item talked about last: ${recent.id}.\n` : ''}${kinds.length ? `Kinds of item this TFS has: ${kinds.join(', ')}.\n` : ''}${ctx.phone ? '' : around(ctx)}The lead says: "${text}"${typedAs(ctx, text)}`
     for (let i = 0; i < 40; i++) {
       const r = await say(msg); if (!r.ok) return { ok: false, why: 'The AI did not answer: ' + (r.error || 'unknown') }
       const raw = String(r.text || '').trim(), m = /\{[\s\S]*"tool"\s*:[\s\S]*\}/.exec(raw); let call = null; if (m) { try { call = JSON.parse(m[0]) } catch { /* not a tool line after all */ } }

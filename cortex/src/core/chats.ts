@@ -1,7 +1,7 @@
 import type { Answer } from './intel'
 
 /** The conversation with Cortex, kept on this computer. The Ask window and the bar at the notch are two windows on one page address, so both read and write it here: what you ask in one is in the other. */
-export interface Line { me?: string; a?: Answer; /** its own number, so a line taken over from the other window is taken once */ k?: string; via?: 'notch'; at?: number }
+export interface Line { me?: string; /** what you typed, when its spelling was put right */ typed?: string; a?: Answer; /** its own number, so a line taken over from the other window is taken once */ k?: string; via?: 'notch'; at?: number }
 export interface Chat { id: string; at: number; title: string; log: Line[] }
 export const CHATS = 'cortex.chats.v1', NOW = 'cortex.chat.now', LINES = 60
 const SAME = 8 * 3600000 // a talk left alone for longer is over: the next question starts a new one
@@ -12,9 +12,9 @@ export const setNow = (id: string): void => { try { if (localStorage.getItem(NOW
 export const nowChat = (): Chat | undefined => { let id: string | null = ''; try { id = localStorage.getItem(NOW) ?? readChats()[0]?.id ?? '' } catch { /* blocked */ } const c = id ? readChats().find((x) => x.id === id) : undefined; return c && Date.now() - c.at < SAME ? c : undefined }
 export const titleOf = (l: Line[]): string => (l.find((m) => m.me)?.me ?? 'Chat').replace(/\s+/g, ' ').slice(0, 90)
 /** A question asked at the notch, with its answer: added to the talk that is going on, or the start of a new one. */
-export function addAsked(q: string, a: Answer): void {
+export function addAsked(q: string, a: Answer, typed?: string): void {
   const at = Date.now(), k = 'n' + at.toString(36) + Math.random().toString(36).slice(2, 6), all = readChats(), c = nowChat() ?? { id: 'c' + k.slice(1), at, title: '', log: [] }
-  const log = [...c.log, { me: q, k, via: 'notch' as const, at }, { a, k: k + 'a', via: 'notch' as const, at }].slice(-LINES); writeChats([{ ...c, at, title: c.title || titleOf(log), log }, ...all.filter((x) => x.id !== c.id)]); setNow(c.id)
+  const log = [...c.log, { me: q, ...(typed ? { typed } : {}), k, via: 'notch' as const, at }, { a, k: k + 'a', via: 'notch' as const, at }].slice(-LINES); writeChats([{ ...c, at, title: c.title || titleOf(log), log }, ...all.filter((x) => x.id !== c.id)]); setNow(c.id)
 }
 /** What the notch added and this window does not have yet. */
 export const newFrom = (c: Chat, had: Set<string>): Line[] => c.log.filter((m) => m.via === 'notch' && m.k && !had.has(m.k))

@@ -543,6 +543,8 @@ export default [
   { name: 'phone: a sentence becomes the same job, and Wait, Start and Cancel work from the phone',
     say: 'phone', fixed: true, make: { kind: 'none' }, expect: {},
     async check(t) {
+      if ((await t.phone('/p/work/fix', { text: 'chekc it now' })).text) return 'a phone that is not paired had its spelling corrected'
+      const fx = await t.phone('/p/work/fix', { text: 'chekc it now' }, t.token); if (fx.text !== 'chekc it now') return 'no correction for the phone: ' + JSON.stringify(fx)
       const a = await t.phone('/p/work/ask', { text: 'add 37200 to agent os' }, t.token); if (!a.job || a.job.kind !== 'agent-os' || a.job.how !== 'rules' || !a.job.startsAt) return 'no counting job: ' + JSON.stringify(a).slice(0, 200)
       const h = await t.phone('/p/work/do', { do: 'hold', id: a.job.id }, t.token); if (h.jobs.find((j) => j.id === a.job.id).startsAt) return 'Wait did not stop the countdown'
       const n = t.aos().length; await t.phone('/p/work/do', { do: 'start', id: a.job.id }, t.token); let j
@@ -918,6 +920,9 @@ export default [
         const d = await rv.reviewDetail(p); if (!d.last.findings.find((f) => f.id === 'f1')?.posted || d.last.findings.find((f) => f.id === 'f2')?.state !== 'drop' || d.last.verdict !== 'CHANGES_REQUESTED') return 'the review does not show what was posted and dropped: ' + JSON.stringify(d).slice(0, 300)
       } finally { for (const [k, v] of [['CORTEX_TFS_FILE', keep.f], ['CORTEX_DIR', keep.d], ['CORTEX_REVIEW_FAKE', keep.r]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
     } },
+  { name: 'correct: the spelling of what is typed is asked for only by Cortex itself, never by a web page', async run(t) {
+      const r = await t.bridge('/api/fix', { text: 'chekc it now' }); if (!r.ok || r.text !== 'chekc it now') return 'no answer: ' + JSON.stringify(r)
+      if ((await fetch(t.url + '/api/fix', { method: 'POST', body: '{}' })).status !== 403) return 'a web page could ask it' } },
   { name: 'one way in: a request for the screen that reaches the planner is handed to screen control, and no job is made',
     say: 'open the downloads page in the browser and scroll to the end', fixed: true, form: F({ act: 'none', screen: 'open the downloads page in the browser and scroll to the end' }), expect: { say: /Doing that on your screen/ },
     async check(t, r) { const d = await fetch(t.url + '/api/drive').then((x) => x.json()); await t.bridge('/api/drive', { do: 'stop' }); const e = await fetch(t.url + '/api/drive').then((x) => x.json()); if (r.job || !r.screen || d.task !== 'open the downloads page in the browser and scroll to the end') return 'it did not reach screen control: ' + JSON.stringify({ r, task: d.task }).slice(0, 300); if (e.phase === 'waiting' || e.phase === 'running') return 'it could not be stopped again' } },
